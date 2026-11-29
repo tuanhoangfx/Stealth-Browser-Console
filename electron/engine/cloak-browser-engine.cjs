@@ -411,7 +411,8 @@ function resolveWindowMode(profile) {
 
 function buildProfileMarkerArgs(profile, userDataRoot = "") {
   const profileId = String(profile?.id || "").trim();
-  const rootTag = path.basename(path.resolve(String(userDataRoot || ""))).trim().toLowerCase();
+  const envTag = String(process.env.STEALTH_USER_DATA_TAG || "").trim().toLowerCase();
+  const rootTag = envTag || path.basename(path.resolve(String(userDataRoot || ""))).trim().toLowerCase();
   const args = [];
   if (profileId) args.push(`--stealth-profile-id=${profileId}`);
   if (rootTag) args.push(`--stealth-user-data-tag=${rootTag}`);

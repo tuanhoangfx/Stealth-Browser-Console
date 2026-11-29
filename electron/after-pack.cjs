@@ -7,7 +7,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { CLOAK_ESM_DEPS } = require("./lib/cloakbrowser-esm-deps.cjs");
-const { afterPack: runPackGuardAfterPack } = require("./lib/electron-builder-pack-guard.cjs");
+const {
+  afterPack: runPackGuardAfterPack,
+  assertPackagedAsarSizeWithinLimit,
+} = require("./lib/electron-builder-pack-guard.cjs");
 
 function copyDir(src, dest) {
   fs.mkdirSync(dest, { recursive: true });
@@ -18,6 +21,8 @@ function copyDir(src, dest) {
     else fs.copyFileSync(from, to);
   }
 }
+
+exports.assertPackagedAsarSizeWithinLimit = assertPackagedAsarSizeWithinLimit;
 
 exports.default = async function afterPack(context) {
   await runPackGuardAfterPack(context);

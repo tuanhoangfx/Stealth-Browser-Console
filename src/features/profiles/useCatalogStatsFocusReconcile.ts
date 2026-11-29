@@ -12,23 +12,29 @@ export function shouldReconcileCatalogStatsOnFocus(
   return nowMs - lastAtMs >= intervalMs;
 }
 
-/** Refresh catalog stats when the Profiles window regains focus (debounced). */
+/** Refresh catalog stats when returning to a hidden tab (visibilitychange-only, deferred past restore paint). */
 export function useCatalogStatsFocusReconcile(refreshCatalogStats: () => Promise<void>) {
   const lastAtRef = useRef(0);
 
   useEffect(() => {
+    let deferTimer: ReturnType<typeof setTimeout> | undefined;
     const maybeReconcile = () => {
       if (document.visibilityState !== "visible") return;
       const now = Date.now();
       if (!shouldReconcileCatalogStatsOnFocus(lastAtRef.current, now)) return;
       lastAtRef.current = now;
-      void refreshCatalogStats();
+      if (deferTimer) clearTimeout(deferTimer);
+      deferTimer = setTimeout(() => {
+        deferTimer = undefined;
+        if (document.visibilityState === "visible") {
+          void refreshCatalogStats();
+        }
+      }, 180);
     };
 
-    window.addEventListener("focus", maybeReconcile);
     document.addEventListener("visibilitychange", maybeReconcile);
     return () => {
-      window.removeEventListener("focus", maybeReconcile);
+      if (deferTimer) clearTimeout(deferTimer);
       document.removeEventListener("visibilitychange", maybeReconcile);
     };
   }, [refreshCatalogStats]);

@@ -374,15 +374,23 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
             return sendJson(res, 200, out);
           }
         }
-        const { loadAndroidStealthBridge } = require("./lib/android-bridge-loader.cjs");
+        const {
+          loadAndroidStealthBridge,
+          getCachedMobileVaultProfiles,
+          invalidateMobileProfilesCache,
+        } = require("./lib/android-bridge-loader.cjs");
         const iosBridge = require("./lib/ios-stealth-bridge.cjs");
+        if (req.method === "GET" && urlPath === "/api/mobile-stealth/profiles") {
+          const augmented = await getCachedMobileVaultProfiles({
+            electronDir: __dirname,
+            iosBridge,
+            forceRefresh: query.get("refresh") === "1",
+          });
+          if (!augmented) return sendJson(res, 404, { ok: false, error: "android_bridge_not_found" });
+          return sendJson(res, 200, augmented);
+        }
         const bridge = await loadAndroidStealthBridge(__dirname);
         if (bridge) {
-          if (req.method === "GET" && urlPath === "/api/mobile-stealth/profiles") {
-            const out = await bridge.listMobileVaultProfiles();
-            const augmented = await iosBridge.augmentMobileProfilesResponse(out).catch(() => out);
-            return sendJson(res, 200, augmented);
-          }
           if (req.method === "GET" && urlPath === "/api/mobile-stealth/status") {
             const profileCode = query.get("profile") || query.get("code") || "0001";
             const status = await bridge.getMobileVaultProfileStatus(profileCode);
@@ -417,12 +425,14 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
                 customNote: body.customNote || "",
                 autoSync: body.autoSync !== false,
               });
+              invalidateMobileProfilesCache();
               return sendJson(res, 200, out);
             }
             if (urlPath === "/api/mobile-stealth/delete") {
               const out = await bridge.deleteMobileVaultProfiles({
                 codes: Array.isArray(body.codes) ? body.codes : [profileCode],
               });
+              invalidateMobileProfilesCache();
               return sendJson(res, 200, out);
             }
             const targetIsIos = iosBridge.isIosSerial(body.serial) || (!body.serial && Boolean(iosBridge.getActiveIosDeviceSerial()));

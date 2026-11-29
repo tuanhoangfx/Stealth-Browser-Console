@@ -83,7 +83,7 @@ function StealthConsoleScreens({
         dataScreen="profiles"
       >
         <Suspense fallback={<StealthScreenLoadingView screen="profiles" enabled={view === "profiles"} />}>
-          <ViewChunkErrorBoundary viewName="Profiles">
+          <ViewChunkErrorBoundary viewName="Profile">
             <ProfilesView headerActions={headerActions} engineStatus={engineStatus} />
           </ViewChunkErrorBoundary>
         </Suspense>

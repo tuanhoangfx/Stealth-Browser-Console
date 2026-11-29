@@ -76,6 +76,7 @@ const { startAgentWorkerMemoryGuard } = require("../electron/lib/agent-worker-me
 const WORKER_PORT = Number(process.env.STEALTH_AGENT_WORKER_PORT || process.env.STEALTH_API_PORT || 6004);
 process.env.STEALTH_API_PORT = String(WORKER_PORT);
 process.env.STEALTH_DEV_ISOLATED = "1";
+process.env.STEALTH_USER_DATA_TAG = process.env.STEALTH_USER_DATA_TAG || `stealth-agent-worker-${WORKER_PORT}`;
 process.env.STEALTH_AGENT_WORKER = "1";
 process.env.STEALTH_AGENT_SMOKE = "1";
 process.env.STEALTH_HEADLESS_SMOKE = "1";

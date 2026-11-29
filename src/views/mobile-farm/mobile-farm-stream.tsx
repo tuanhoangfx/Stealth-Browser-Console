@@ -513,7 +513,12 @@ export async function fetchFarmApi(path: string, init?: RequestInit) {
   const altPath = path.startsWith("/api/mobile-stealth/")
     ? path.replace("/api/mobile-stealth/", "/api/android-vault/")
     : path;
-  const candidatePaths = altPath !== path ? [path, altPath] : [path];
+  const candidatePaths =
+    altPath === path
+      ? [path]
+      : path === "/api/mobile-stealth/profiles"
+        ? [altPath, path]
+        : [path, altPath];
   const isViteBoardRoute =
     typeof window !== "undefined" &&
     window.location?.port === "5175" &&
@@ -934,6 +939,61 @@ export const H264PhoneStreamCanvas = memo(function H264PhoneStreamCanvas({
         className={`h-full w-full object-cover pointer-events-none ${hasFrame ? "block" : "hidden"}`}
       />
     </>
+  );
+});
+
+export function resolveIosMjpegStreamUrl(serial: string, fps = 12): string {
+  const cleanSerial = String(serial || "").trim();
+  if (!cleanSerial) return "";
+  const bases = getOrderedApiBases();
+  const base = _preferredApiBase ?? bases[0] ?? "http://127.0.0.1:6003";
+  return `${base}/api/mobile-stealth/ios-mjpeg?serial=${encodeURIComponent(cleanSerial)}&fps=${Math.max(4, Math.min(18, fps))}`;
+}
+
+export const IosLiveMjpegViewport = memo(function IosLiveMjpegViewport({
+  serial,
+  enabled,
+  fps = 12,
+  alt,
+  fallbackImgUrl,
+  className = "h-full w-full object-cover pointer-events-none select-none",
+}: {
+  serial?: string;
+  enabled: boolean;
+  fps?: number;
+  alt: string;
+  fallbackImgUrl?: string | null;
+  className?: string;
+}) {
+  const [streamErrored, setStreamErrored] = useState(false);
+  const [retrySeq, setRetrySeq] = useState(0);
+
+  useEffect(() => {
+    setStreamErrored(false);
+  }, [serial, enabled]);
+
+  useEffect(() => {
+    if (!streamErrored || !enabled) return;
+    const t = window.setTimeout(() => {
+      setStreamErrored(false);
+      setRetrySeq((n) => n + 1);
+    }, 2500);
+    return () => window.clearTimeout(t);
+  }, [streamErrored, enabled]);
+
+  const mjpegUrl = enabled && serial && !streamErrored ? `${resolveIosMjpegStreamUrl(serial, fps)}&r=${retrySeq}` : "";
+  const src = mjpegUrl || fallbackImgUrl || "";
+  if (!src) return null;
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className={className}
+      onError={() => {
+        if (mjpegUrl) setStreamErrored(true);
+      }}
+    />
   );
 });
 

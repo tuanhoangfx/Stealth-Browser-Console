@@ -50,9 +50,14 @@ export function useStealthVersionMetaItems() {
         pickHigherSemver(baseVersion, metaVer),
         win.__HUB_ELECTRON_VERSION__,
       );
-      setLiveVersion((prev) => pickHigherSemver(prev, immediate));
+      setLiveVersion((prev) => {
+        const next = pickHigherSemver(prev, immediate);
+        return next === prev ? prev : next;
+      });
       if (win.__HUB_ELECTRON_VERSION_AT__) {
-        setLivePublishedAt(win.__HUB_ELECTRON_VERSION_AT__);
+        setLivePublishedAt((prev) =>
+          prev === win.__HUB_ELECTRON_VERSION_AT__ ? prev : win.__HUB_ELECTRON_VERSION_AT__,
+        );
       }
       if (typeof win.stealthApi?.appInfo === "function") {
         win.stealthApi
@@ -61,7 +66,10 @@ export function useStealthVersionMetaItems() {
             if (info?.version) {
               const best = pickHigherSemver(immediate, info.version);
               win.__HUB_ELECTRON_VERSION__ = best;
-              setLiveVersion((prev) => pickHigherSemver(prev, best));
+              setLiveVersion((prev) => {
+                const next = pickHigherSemver(prev, best);
+                return next === prev ? prev : next;
+              });
             }
           })
           .catch(() => {});
@@ -69,10 +77,8 @@ export function useStealthVersionMetaItems() {
     };
     syncVersion();
     window.addEventListener("hub:electron-dev-ready", syncVersion);
-    window.addEventListener("focus", syncVersion);
     return () => {
       window.removeEventListener("hub:electron-dev-ready", syncVersion);
-      window.removeEventListener("focus", syncVersion);
     };
   }, [baseVersion]);
 

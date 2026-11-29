@@ -114,6 +114,25 @@ export function writeJsonStateAtomic(stateFile, payload) {
  *   stateEnvVar?: string,
  * }} config
  */
+export function resolveRealUserHomeDir({
+  homedir = os.homedir(),
+  env = process.env,
+  existsSync = fs.existsSync,
+} = {}) {
+  const hd = String(homedir || "").trim() || os.homedir();
+  if (hd.toLowerCase().includes("antigravity-sxs")) {
+    if (env.HOMEDRIVE && env.HOMEPATH) {
+      const homePathCandidate = path.resolve(env.HOMEDRIVE + env.HOMEPATH);
+      if (existsSync(homePathCandidate)) return homePathCandidate;
+    }
+    if (env.APPDATA) {
+      const candidate = path.resolve(env.APPDATA, "../..");
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return hd;
+}
+
 export function createSovereignRuntimeBridge(config) {
   const productRoot = path.resolve(config.productRoot);
   const rawMonorepoRoot = path.resolve(productRoot, "..", "..");
@@ -122,7 +141,7 @@ export function createSovereignRuntimeBridge(config) {
     : ([process.env.DEV_ROOT, "E:\\Dev"].find(
         (p) => p && fs.existsSync(path.join(p, "Tool", "scripts")),
       ) || rawMonorepoRoot);
-  const appHomeDir = path.join(os.homedir(), config.homeDirName || ".hub_desktop_app");
+  const appHomeDir = path.join(resolveRealUserHomeDir(), config.homeDirName || ".hub_desktop_app");
   const stateFileName = config.stateFileName || "state.json";
   const stateEnvVar = config.stateEnvVar || "";
   const require = createRequire(import.meta.url);

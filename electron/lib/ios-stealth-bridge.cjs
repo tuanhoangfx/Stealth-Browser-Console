@@ -699,38 +699,49 @@ async function getIosBatteryDiagnostics(
   }
 }
 
-async function captureIosScreenDataUrl({
+async function captureIosScreenFrameRaw({
   udid = "",
   deviceInfo = null,
   mcpUrl = "",
   wdaUrl = DEFAULT_WDA_URL,
   fetchFn = fetch,
   execFileFn = execFileAsync,
-  cacheMs = 700,
 } = {}) {
   const cleanUdid = stripIosSerialPrefix(udid);
-  const now = Date.now();
-  const cached = _iosCache.screenByUdid.get(cleanUdid);
-  if (cached && now - cached.ts < cacheMs && cached.dataUrl) {
-    return cached.dataUrl;
-  }
-
-  // 1) Fastest path: wireless/SSH-tunneled ios-mcp :8090 screenshot (~150ms)
   const tx = resolveTransportConfig({ serial: cleanUdid ? makeIosSerial(cleanUdid) : "", deviceInfo, mcpUrl, wdaUrl });
   const isProdTransport = fetchFn === fetch && execFileFn === execFileAsync;
   const isWifiMcpOnlyDevice = Boolean(isProdTransport && deviceInfo?.isWireless && deviceInfo?.device === "wifi" && tx.mcpUrl);
+
+  const commitFrame = (mime, base64Data, rawBuf = null) => {
+    const buffer = rawBuf || Buffer.from(base64Data, "base64");
+    const dataUrl = `data:${mime};base64,${base64Data || buffer.toString("base64")}`;
+    const now = Date.now();
+    _iosCache.screenByUdid.set(cleanUdid, { ts: now, dataUrl });
+    const serialKey = cleanUdid ? makeIosSerial(cleanUdid) : "";
+    if (serialKey) {
+      const bg = _iosCache.bgStateBySerial.get(serialKey);
+      if (bg?.state) {
+        bg.state = {
+          ...bg.state,
+          screenDataUrl: dataUrl,
+          displayScreenshots: { ...(bg.state.displayScreenshots || {}), "0": dataUrl },
+        };
+        bg.ts = now;
+      }
+    }
+    return { mime, buffer, dataUrl };
+  };
+
+  // 1) Fastest path: wireless/SSH-tunneled ios-mcp :8090 screenshot (~55–80ms)
   if (tx.mcpUrl) {
-    const mcpRes = await callIosMcpTool(tx.mcpUrl, "screenshot", {}, { fetchFn, timeoutMs: 3200 });
+    const mcpRes = await callIosMcpTool(tx.mcpUrl, "screenshot", {}, { fetchFn, timeoutMs: 2800 });
     const imgItem = mcpRes?.content?.find?.((c) => c?.type === "image" && c?.data);
     if (imgItem?.data) {
       const mime = String(imgItem.mimeType || "image/jpeg").trim();
-      const dataUrl = `data:${mime};base64,${imgItem.data}`;
-      _iosCache.screenByUdid.set(cleanUdid, { ts: Date.now(), dataUrl });
-      return dataUrl;
+      return commitFrame(mime, imgItem.data, null);
     }
-    // Wi-Fi-only MCP nodes have no local USB WDA (:8100) or USB DVT tunnel — skip 5s of dead fallbacks
     if (isWifiMcpOnlyDevice) {
-      return cached?.dataUrl || null;
+      return null;
     }
   }
 
@@ -742,9 +753,7 @@ async function captureIosScreenDataUrl({
     if (res?.ok) {
       const json = await res.json().catch(() => null);
       if (json?.value && typeof json.value === "string") {
-        const dataUrl = `data:image/png;base64,${json.value}`;
-        _iosCache.screenByUdid.set(cleanUdid, { ts: now, dataUrl });
-        return dataUrl;
+        return commitFrame("image/png", json.value, null);
       }
     }
   } catch {
@@ -762,9 +771,7 @@ async function captureIosScreenDataUrl({
     if (fs.existsSync(tmpPng)) {
       const buf = fs.readFileSync(tmpPng);
       if (buf.length > 0) {
-        const dataUrl = `data:image/png;base64,${buf.toString("base64")}`;
-        _iosCache.screenByUdid.set(cleanUdid, { ts: now, dataUrl });
-        return dataUrl;
+        return commitFrame("image/png", null, buf);
       }
     }
   } catch {
@@ -776,7 +783,33 @@ async function captureIosScreenDataUrl({
       /* ignore */
     }
   }
-  return cached?.dataUrl || null;
+  return null;
+}
+
+async function captureIosScreenDataUrl({
+  udid = "",
+  deviceInfo = null,
+  mcpUrl = "",
+  wdaUrl = DEFAULT_WDA_URL,
+  fetchFn = fetch,
+  execFileFn = execFileAsync,
+  cacheMs = 700,
+} = {}) {
+  const cleanUdid = stripIosSerialPrefix(udid);
+  const now = Date.now();
+  const cached = _iosCache.screenByUdid.get(cleanUdid);
+  if (cached && now - cached.ts < cacheMs && cached.dataUrl) {
+    return cached.dataUrl;
+  }
+  const frame = await captureIosScreenFrameRaw({
+    udid: cleanUdid,
+    deviceInfo,
+    mcpUrl,
+    wdaUrl,
+    fetchFn,
+    execFileFn,
+  });
+  return frame?.dataUrl || cached?.dataUrl || null;
 }
 
 async function getIosLiveScreenState(
@@ -1221,6 +1254,166 @@ function refreshSingleIosBgState(dev, opts = {}) {
   entry = { state: prevState, ts: entry?.ts || 0, inFlight: p };
   _iosCache.bgStateBySerial.set(dev.serial, entry);
   return p;
+}
+
+const IOS_MJPEG_BOUNDARY = "p0003iosmjpeg";
+const _iosMjpegHubs = new Map();
+
+function formatIosMjpegPart(mime, buf) {
+  const header = Buffer.from(
+    `--${IOS_MJPEG_BOUNDARY}\r\nContent-Type: ${mime || "image/jpeg"}\r\nContent-Length: ${buf.length}\r\n\r\n`,
+    "ascii",
+  );
+  return Buffer.concat([header, buf, Buffer.from("\r\n", "ascii")]);
+}
+
+async function subscribeIosMjpegStream(
+  req,
+  res,
+  {
+    serial = "",
+    fps = 12,
+    fetchFn = fetch,
+    execFileFn = execFileAsync,
+    maxFrames = 0,
+  } = {},
+) {
+  let devs = _iosCache.devices || [];
+  if (devs.length === 0) {
+    devs = await listConnectedIosDevices({ execFileFn, fetchFn }).catch(() => []);
+  }
+  const cleanSerial = String(serial || "").trim();
+  const cleanUdid = stripIosSerialPrefix(cleanSerial);
+  const dev =
+    devs.find(
+      (d) =>
+        d.serial === cleanSerial ||
+        d.udid === cleanUdid ||
+        (cleanUdid && d.wifiHost === cleanUdid),
+    ) || devs[0];
+  if (!dev) {
+    if (!res.headersSent) {
+      res.writeHead(404, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
+      res.end(JSON.stringify({ ok: false, reason: "ios_device_not_found" }));
+    }
+    return;
+  }
+
+  if (!res.headersSent) {
+    res.writeHead(200, {
+      "Content-Type": `multipart/x-mixed-replace; boundary=${IOS_MJPEG_BOUNDARY}`,
+      "Cache-Control": "no-cache, no-store, must-revalidate",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+      "Access-Control-Allow-Origin": "*",
+    });
+  }
+
+  let hub = _iosMjpegHubs.get(dev.serial);
+  if (!hub) {
+    hub = {
+      serial: dev.serial,
+      dev,
+      clients: new Set(),
+      alive: true,
+      loopTimer: null,
+      idleTimer: null,
+      lastPart: null,
+      frameSeq: 0,
+    };
+    _iosMjpegHubs.set(dev.serial, hub);
+  }
+  if (hub.idleTimer) {
+    clearTimeout(hub.idleTimer);
+    hub.idleTimer = null;
+  }
+  hub.dev = dev;
+  hub.clients.add(res);
+
+  if (hub.lastPart && !res.writableEnded) {
+    try {
+      res.write(hub.lastPart);
+    } catch {
+      /* ignore closed stream */
+    }
+  }
+
+  const targetFps = Math.min(18, Math.max(2, Number(fps) || 12));
+  const frameIntervalMs = Math.max(55, Math.round(1000 / targetFps));
+  const limitFrames = Math.max(0, Number(maxFrames) || 0);
+
+  if (!hub.loopRunning) {
+    hub.loopRunning = true;
+    const pump = async () => {
+      while (hub.alive && hub.clients.size > 0) {
+        const startedAt = Date.now();
+        try {
+          const frame = await captureIosScreenFrameRaw({
+            udid: hub.dev.udid || stripIosSerialPrefix(hub.serial),
+            deviceInfo: hub.dev,
+            fetchFn,
+            execFileFn,
+          });
+          if (frame?.buffer?.length > 0) {
+            const part = formatIosMjpegPart(frame.mime, frame.buffer);
+            hub.lastPart = part;
+            hub.frameSeq += 1;
+            for (const clientRes of [...hub.clients]) {
+              if (clientRes.writableEnded) {
+                hub.clients.delete(clientRes);
+                continue;
+              }
+              try {
+                clientRes.write(part);
+              } catch {
+                hub.clients.delete(clientRes);
+              }
+            }
+            if (limitFrames > 0 && hub.frameSeq >= limitFrames) {
+              for (const clientRes of [...hub.clients]) {
+                try {
+                  if (!clientRes.writableEnded) clientRes.end();
+                } catch {
+                  /* ignore */
+                }
+                hub.clients.delete(clientRes);
+              }
+              break;
+            }
+          }
+        } catch {
+          /* retry next tick */
+        }
+        if (!hub.alive || hub.clients.size === 0) break;
+        const elapsed = Date.now() - startedAt;
+        const waitMs = Math.max(15, frameIntervalMs - elapsed);
+        await new Promise((resolve) => {
+          hub.loopTimer = setTimeout(resolve, waitMs);
+          if (typeof hub.loopTimer.unref === "function") hub.loopTimer.unref();
+        });
+      }
+      hub.loopRunning = false;
+    };
+    void pump();
+  }
+
+  const cleanup = () => {
+    hub.clients.delete(res);
+    if (hub.clients.size === 0 && !hub.idleTimer) {
+      hub.idleTimer = setTimeout(() => {
+        hub.idleTimer = null;
+        if (hub.clients.size === 0) {
+          hub.alive = false;
+          if (hub.loopTimer) clearTimeout(hub.loopTimer);
+          _iosMjpegHubs.delete(hub.serial);
+        }
+      }, 6000);
+      if (typeof hub.idleTimer.unref === "function") hub.idleTimer.unref();
+    }
+  };
+  req?.once?.("close", cleanup);
+  req?.once?.("aborted", cleanup);
+  res?.once?.("close", cleanup);
 }
 
 function stopIosBackgroundPoller() {
@@ -3059,8 +3252,10 @@ module.exports = {
   probeIosEndpointHealth,
   ensureIosUsbmuxTunnels,
   getIosBatteryDiagnostics,
+  captureIosScreenFrameRaw,
   captureIosScreenDataUrl,
   getIosLiveScreenState,
+  subscribeIosMjpegStream,
   dispatchIosLiveControlAction,
   augmentMobileProfilesResponse,
   augmentLiveScreenResponse,

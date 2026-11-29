@@ -211,11 +211,20 @@ function hideWindowMenuBar(win) {
   }
 }
 
+function stripDesktopTitleVersionSuffix(title) {
+  return String(title || "")
+    .replace(/\s+[—–-]\s*v\d+(?:\.\d+)*(?:[-+][^\s]+)?$/i, "")
+    .replace(/\s+v\d+(?:\.\d+)*(?:[-+][^\s]+)?$/i, "")
+    .trim();
+}
+
 function buildRendererChromeInjectScript(win, state = null) {
   const menuBarVisible = typeof win.isMenuBarVisible === "function" ? Boolean(win.isMenuBarVisible()) : false;
   const autoHideMenuBar = typeof win.isMenuBarAutoHide === "function" ? Boolean(win.isMenuBarAutoHide()) : true;
   const appMenuIsNull = process.platform !== "darwin";
-  const rawTitle = typeof win.getTitle === "function" ? String(win.getTitle() || "").trim() : "";
+  const rawTitle = stripDesktopTitleVersionSuffix(
+    typeof win.getTitle === "function" ? win.getTitle() : "",
+  );
   const opts = state?.options || {};
   const resolvedVer = resolveDesktopChromeVersion(opts.version);
   const resolvedIsDev = resolveDesktopChromeIsDev(opts.isDev);
@@ -249,7 +258,11 @@ function buildRendererChromeInjectScript(win, state = null) {
       ].join("\\n");
       document.head.appendChild(styleEl);
     }
-    const labelText = ${JSON.stringify(rawTitle)} || document.title || "Console";
+    const labelText =
+      String(${JSON.stringify(rawTitle)} || document.title || "Console")
+        .replace(/\\s+[—–-]\\s*v\\d+(?:\\.\\d+)*(?:[-+][^\\s]+)?$/i, "")
+        .replace(/\\s+v\\d+(?:\\.\\d+)*(?:[-+][^\\s]+)?$/i, "")
+        .trim() || "Console";
     const syncBar = () => {
       const curVer = String(window.__HUB_ELECTRON_VERSION__ || ver || "").trim();
       const curDev = Boolean(window.__HUB_ELECTRON_DEV__ || isDev);

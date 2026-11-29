@@ -22,6 +22,13 @@ import { fileURLToPath } from "node:url";
 import { resolveNodeExe, winSpawnOpts } from "./lib/win-spawn.mjs";
 
 const require = createRequire(import.meta.url);
+const {
+  electronLibHashesDiffer,
+  copyDistWithIntegrityRetry,
+  assertAsarTreeHasDist,
+  parseAsarHeader,
+  readAsarEntryBytes,
+} = require("../../scripts/lib/electron-asar-sync-guard.cjs");
 
 const rawRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const root = typeof fs.realpathSync?.native === "function" ? fs.realpathSync.native(rawRoot) : fs.realpathSync(rawRoot);
@@ -298,14 +305,14 @@ function maxTreeMtimeMs(dir) {
   return max;
 }
 
-function electronSharedDirtySince(asarPath) {
+function electronSharedDirtySince(asarPath, asarApi = null) {
   const asarMtime = fs.statSync(asarPath).mtimeMs;
   for (const rel of ["electron", "shared"]) {
     const src = path.join(root, rel);
     if (!fs.existsSync(src)) continue;
     if (maxTreeMtimeMs(src) > asarMtime) return true;
   }
-  return false;
+  return electronLibHashesDiffer(asarPath, root, asarApi);
 }
 
 function seedIconsIntoTree(treeRoot) {
@@ -371,7 +378,10 @@ function syncUnpackedBundledExtensions(unpackedDir) {
   }
 }
 
-function createAsarFromTree(treeRoot, asarPath) {
+function createAsarFromTree(treeRoot, asarPath, { requireDist = true, expectedVersion = "" } = {}) {
+  if (requireDist) {
+    assertAsarTreeHasDist({ treeRoot, expectedVersion, label: "run-electron-package" });
+  }
   const tmpAsar = path.join(os.tmpdir(), `p0003-app-${Date.now()}.asar`);
   const create = spawnSync(
     node,
@@ -417,7 +427,7 @@ function patchAsarShellIconsOnly(asarPath, unpackedDir, asarApi) {
   }
   try {
     seedIconsIntoTree(tmp);
-    createAsarFromTree(tmp, asarPath);
+    createAsarFromTree(tmp, asarPath, { requireDist: true });
     writeAppIcoFallback(unpackedDir);
     return true;
   } finally {
@@ -439,35 +449,34 @@ function refreshUnpackedAppAsar(unpackedDir) {
     throw new Error("run-electron-package: @electron/asar required for Fast prepackaged UI refresh");
   }
 
+  const hasValidAsarIcon = () => {
+    try {
+      const parsed = parseAsarHeader(asarPath);
+      const res = readAsarEntryBytes(asarPath, parsed, "build/icons/app.ico", `${asarPath}.unpacked`);
+      return Boolean(res.found && res.buffer && res.buffer.length >= 1024);
+    } catch {
+      return false;
+    }
+  };
+
   try {
     const raw = asarApi.extractFile(asarPath, "package.json");
     const asarPkg = JSON.parse(Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw));
     const distIndex = path.join(root, "dist", "index.html");
-    let hasShellIcon = false;
-    try {
-      const ico = asarApi.extractFile(asarPath, "build/icons/app.ico");
-      hasShellIcon = Buffer.isBuffer(ico) ? ico.length >= 1024 : Buffer.byteLength(String(ico)) >= 1024;
-    } catch {
-      hasShellIcon = false;
-    }
-    if (!hasShellIcon) {
+    let hasShellIcon = hasValidAsarIcon();
+    const distNewer = !fs.existsSync(distIndex) || fs.statSync(distIndex).mtimeMs > fs.statSync(asarPath).mtimeMs;
+    const needsFullRefresh =
+      asarPkg.version !== version ||
+      distNewer ||
+      electronSharedDirtySince(asarPath, asarApi);
+
+    if (!hasShellIcon && !needsFullRefresh) {
       console.log("run-electron-package: app.asar missing build/icons/app.ico — patching icons only");
       if (patchAsarShellIconsOnly(asarPath, unpackedDir, asarApi)) {
-        try {
-          const ico = asarApi.extractFile(asarPath, "build/icons/app.ico");
-          hasShellIcon = Buffer.isBuffer(ico) ? ico.length >= 1024 : Buffer.byteLength(String(ico)) >= 1024;
-        } catch {
-          hasShellIcon = false;
-        }
+        hasShellIcon = hasValidAsarIcon();
       }
     }
-    if (
-      hasShellIcon &&
-      asarPkg.version === version &&
-      fs.existsSync(distIndex) &&
-      fs.statSync(distIndex).mtimeMs <= fs.statSync(asarPath).mtimeMs &&
-      !electronSharedDirtySince(asarPath)
-    ) {
+    if (hasShellIcon && !needsFullRefresh) {
       const warm = path.join(os.tmpdir(), `p0003-app-warm-${Date.now()}.asar`);
       fs.copyFileSync(asarPath, warm);
       const appIcoSrc = path.join(root, "build", "icons", "app.ico");
@@ -479,7 +488,7 @@ function refreshUnpackedAppAsar(unpackedDir) {
       console.log(`run-electron-package: skip asar rebuild (v${version}, dist older than asar, shell icon ok)`);
       return warm;
     }
-    if (!hasShellIcon) {
+    if (!hasShellIcon && !needsFullRefresh) {
       console.log("run-electron-package: shell icon still missing after icon-only patch — full asar refresh");
     }
   } catch {
@@ -540,8 +549,14 @@ function refreshUnpackedAppAsar(unpackedDir) {
     seedAsarTreeFromDisk(tmp);
   }
   const distDest = path.join(tmp, "dist");
-  rmDir(distDest);
-  copyDir(path.join(root, "dist"), distDest);
+  copyDistWithIntegrityRetry({
+    srcDistDir: path.join(root, "dist"),
+    destDistDir: distDest,
+    copyDirFn: copyDir,
+    rmDirFn: rmDir,
+    expectedVersion: version,
+    label: "run-electron-package",
+  });
   seedIconsIntoTree(tmp);
   if (fs.existsSync(pkgFile)) {
     const asarPkg = JSON.parse(fs.readFileSync(pkgFile, "utf8"));
@@ -553,7 +568,7 @@ function refreshUnpackedAppAsar(unpackedDir) {
   }
   const uiOnly = process.env.DESKTOP_RELEASE_UI_ONLY === "1";
   const forceMain = process.env.DESKTOP_RELEASE_REFRESH_MAIN === "1";
-  const mainDirty = electronSharedDirtySince(asarPath);
+  const mainDirty = electronSharedDirtySince(asarPath, asarApi);
   if (!uiOnly && (mainDirty || forceMain)) {
     for (const rel of ["electron", "shared"]) {
       const src = path.join(root, rel);
@@ -575,7 +590,7 @@ function refreshUnpackedAppAsar(unpackedDir) {
   } else {
     console.log("run-electron-package: skip electron+shared (unchanged since asar; UI-only Fast path)");
   }
-  createAsarFromTree(tmp, asarPath);
+  createAsarFromTree(tmp, asarPath, { requireDist: true, expectedVersion: version });
   const headerBytes = Math.min(fs.statSync(asarPath).size, 6_000_000);
   const header = fs.readFileSync(asarPath).subarray(0, headerBytes).toString("latin1");
   if (!header.includes('"node_modules"')) {

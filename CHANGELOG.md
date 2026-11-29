@@ -1,11 +1,124 @@
 # Changelog
 
+## 2026-11-29 - Sync desktop-host-kit Run-entry hygiene + windowsHide gate
+
+- Version: `9.2.596`
+- Timestamp: 2026-11-29 10:25 (UTC+7)
+- Type: Patch
+- Status: Committed
+
+### Changes
+
+- Sync desktop-host-kit duplicate HKCU Run cleanup and pass scripts/ electron/ host/ windowsHide gate
+
+### Verification
+
+- desktop-hot-patch.test.mjs (13/13), tsc --noEmit, verify-desktop-exe-ssot
+
+---
+## 2026-11-29 - Fix P0003 taskbar focus/restore lag and eliminate double ASAR icon rebuild
+
+- Version: `9.2.595`
+- Timestamp: 2026-11-29 10:12 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Removed window focus IPC/stats storm and yielded taskbar visibilitychange reconcile; gated icon-only ASAR patch with header lookup so P0003 rebuilds app.asar once.
+
+### Verification
+
+- tsc + lint + vitest + verify-desktop-exe-ssot --strict-packaged --smoke
+
+---
+## 2026-11-29 - Resolve drifted Pixel DHCP aliases in Mobile Farm execution board
+
+- Version: `9.2.594`
+- Timestamp: 2026-11-29 10:06 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Collapse drifted Pixel 6a/7 DHCP endpoints from worker-endpoints.json & resolved-android-hosts.json with canonical serials in collectMobileFarmExecutionBoard (12/12 pass).
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/mobile-farm-execution-board.test.cjs (12/12)
+
+---
+## 2026-11-28 - Match Mobile Farm Wall cards by hardwareKey across drifted DHCP IPs
+
+- Version: `9.2.593`
+- Timestamp: 2026-11-28 19:00 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Match physical Wall cards by hardwareKey in MobileFarmView alongside serials so drifted DHCP endpoints remain live without duplicate or missing cards
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/ios-stealth-bridge.test.cjs (7/7 pass) + tsc + lint
+
+---
+## 2026-11-28 - Worker tag STEALTH_USER_DATA_TAG + unpacked NUL self-heal kit
+
+- Version: `9.2.592`
+- Timestamp: 2026-11-28 18:57 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Support STEALTH_USER_DATA_TAG=stealth-agent-worker-6004 in cloak-browser-engine buildProfileMarkerArgs + stealth-agent-worker-daemon and sync desktop-host-kit NUL self-healing
+
+### Verification
+
+- cloak-browser-engine.test.cjs, desktop-exe-ssot.test.mjs, tsc --noEmit, sync-electron-shared-libs --verify
+
+---
+## 2026-11-28 - Stream realtime 12-15fps MJPEG for Wi-Fi/USB iOS on Mobile Farm Wall & Theater
+
+- Version: `9.2.591`
+- Timestamp: 2026-11-28 18:53 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add shared /api/mobile-stealth/ios-mjpeg multipart stream endpoint and IosLiveMjpegViewport component for smooth 12-15fps iPhone 6s / 6s Plus rendering across Wall and Theater overlay
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/ios-stealth-bridge.test.cjs (7/7 pass) + tsc + lint
+
+---
+## 2026-11-28 - Strip version suffix from Electron titlebar and hash-verify electron/lib in ASAR
+
+- Version: `9.2.590`
+- Timestamp: 2026-11-28 18:39 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Removed version suffix from system-and-runtime-routes window title and shared desktop-app-menu titlebar; added SHA-256 electron/lib diff check in run-electron-package.mjs.
+
+### Verification
+
+- desktop-app-menu.test.cjs + P0003 lint/typecheck
+
+---
 ## 2026-11-28 - Sync compressed brand-icons (-5.8MB dist) & compact ASAR
 
 - Version: `9.2.589`
 - Timestamp: 2026-11-28 18:21 (UTC+7)
 - Type: Patch
-- Status: Committed
+- Status: Verified
+- Release: https://github.com/tuanhoangfx/Stealth-Browser-Console/releases
 
 ### Changes
 

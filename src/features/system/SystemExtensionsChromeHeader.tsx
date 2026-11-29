@@ -13,10 +13,10 @@ export function SystemExtensionsChromeHeader({
   const { metaItems } = useStealthVersionMetaItems();
   return (
     <HubListChromeHeader
-      ariaLabel="Extensions header"
+      ariaLabel="Extension header"
       titleIcon={Puzzle}
       titleIconClass="text-cyan-300"
-      title="Extensions"
+      title="Extension"
       metaItems={metaItems}
       versionReleaseNotesCode="P0003"
       centerStats={centerStats ?? []}

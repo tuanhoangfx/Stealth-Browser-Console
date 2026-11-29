@@ -138,7 +138,7 @@ export function StealthHubShellSidebar({
                 items={[
                   {
                     id: "profiles",
-                    label: "Profiles",
+                    label: "Profile",
                     icon: Database,
                     iconTone: "emerald",
                   },

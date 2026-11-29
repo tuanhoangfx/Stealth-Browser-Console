@@ -31,6 +31,12 @@ export interface ReservedPort {
 
 export function isPackagedAsarPath(targetPath: string): boolean;
 
+export function resolveRealUserHomeDir(options?: {
+  homedir?: string;
+  env?: NodeJS.ProcessEnv;
+  existsSync?: (p: string) => boolean;
+}): string;
+
 export function readValidJsonState<T = unknown>(
   stateFile: string,
   validateFn?: ((data: unknown) => boolean) | null

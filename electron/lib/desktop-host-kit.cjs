@@ -14,7 +14,7 @@
  * 5. Preload `HubDesktopUpdateBridge` factory (`createPreloadUpdateBridge`).
  */
 
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -1062,8 +1062,207 @@ function scheduleStagedAsarSwapOnQuit(opts = {}) {
   }
 }
 
+const UNPACKED_HEAL_EXTENSIONS = new Set([".js", ".cjs", ".mjs", ".py", ".json", ".html", ".css"]);
+
+/**
+ * Return true if a text/code file looks empty or contains NUL bytes (typical NTFS Kernel-Power 41 corruption)
+ * or fails JSON syntax parsing for `.json`.
+ */
+function isLikelyCorruptUnpackedCodeFile(filePath) {
+  const ext = path.extname(String(filePath || "")).toLowerCase();
+  if (!UNPACKED_HEAL_EXTENSIONS.has(ext)) return false;
+  try {
+    const st = fs.statSync(filePath);
+    if (!st.isFile()) return false;
+    if (st.size === 0) return true;
+    if (st.size > 4 * 1024 * 1024) return false;
+    const buf = fs.readFileSync(filePath);
+    if (buf.includes(0)) return true;
+    if (ext === ".json") {
+      try {
+        JSON.parse(buf.toString("utf8"));
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function atomicRestoreFileSync(srcPath, destPath) {
+  const data = fs.readFileSync(srcPath);
+  if (!data || data.length === 0 || data.includes(0)) {
+    throw new Error(`Refusing to restore empty or NUL-containing source: ${srcPath}`);
+  }
+  const dir = path.dirname(destPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${destPath}.heal.${process.pid}.${Date.now()}.tmp`;
+  const fd = fs.openSync(tmp, "w", 0o666);
+  try {
+    fs.writeSync(fd, data, 0, data.length, 0);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    if (fs.existsSync(destPath)) {
+      try {
+        fs.chmodSync(destPath, 0o666);
+      } catch {
+        /* ignore */
+      }
+    }
+    fs.renameSync(tmp, destPath);
+  } catch {
+    fs.copyFileSync(tmp, destPath);
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/**
+ * Generic tree healer for NUL-filled / 0-byte / corrupt JSON files (JS/CJS/MJS/Python/HTML/CSS/JSON).
+ * Shared by Electron `app.asar.unpacked` startup guard and P0006 Python worker sidecar pre-boot guard.
+ */
+function healCorruptTreeFilesSync(opts = {}) {
+  const targetDir = opts.targetDir ? String(opts.targetDir) : "";
+  if (!targetDir || !fs.existsSync(targetDir)) {
+    return { ok: true, skipped: true, scanned: 0, repaired: [], failed: [] };
+  }
+  const candidateRoots = (Array.isArray(opts.candidateRoots) ? opts.candidateRoots : [])
+    .filter(Boolean)
+    .filter((dir) => {
+      try {
+        return path.resolve(dir) !== path.resolve(targetDir) && fs.existsSync(dir);
+      } catch {
+        return false;
+      }
+    });
+  const excludeDirs = new Set(Array.isArray(opts.excludeDirs) ? opts.excludeDirs : [".bin", ".git"]);
+  const allowedExts =
+    opts.extensions instanceof Set
+      ? opts.extensions
+      : Array.isArray(opts.extensions)
+        ? new Set(opts.extensions.map((e) => String(e).toLowerCase()))
+        : UNPACKED_HEAL_EXTENSIONS;
+
+  const maxScanFiles = Number.isFinite(Number(opts.maxScanFiles)) ? Number(opts.maxScanFiles) : 6000;
+  let scanned = 0;
+  const repaired = [];
+  const failed = [];
+  const stack = [targetDir];
+
+  while (stack.length > 0 && scanned < maxScanFiles) {
+    const curDir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(curDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (scanned >= maxScanFiles) break;
+      const fullPath = path.join(curDir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (excludeDirs.has(entry.name)) continue;
+        stack.push(fullPath);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!allowedExts.has(ext)) continue;
+      scanned += 1;
+      if (!isLikelyCorruptUnpackedCodeFile(fullPath)) continue;
+
+      const rel = path.relative(targetDir, fullPath);
+      const resolvedDest = path.resolve(fullPath);
+      let restored = false;
+      let lastErr = "no valid fallback source found";
+
+      for (const srcRoot of candidateRoots) {
+        const srcPath = path.join(srcRoot, rel);
+        try {
+          if (path.resolve(srcPath) === resolvedDest) continue;
+          if (!fs.existsSync(srcPath)) continue;
+          if (isLikelyCorruptUnpackedCodeFile(srcPath)) continue;
+          atomicRestoreFileSync(srcPath, fullPath);
+          repaired.push({ file: rel.replace(/\\/g, "/"), source: path.basename(srcRoot) });
+          restored = true;
+          break;
+        } catch (err) {
+          lastErr = err instanceof Error ? err.message : String(err);
+        }
+      }
+      if (!restored) {
+        failed.push({ file: rel.replace(/\\/g, "/"), error: lastErr });
+      }
+    }
+  }
+
+  if (repaired.length > 0) {
+    try {
+      console.warn(
+        `[desktop-host-kit] healed ${repaired.length} NUL/corrupt file(s) in ${path.basename(targetDir)}: ${repaired
+          .map((r) => `${r.file}<-${r.source}`)
+          .join(", ")}`,
+      );
+    } catch {
+      /* ignore log failure */
+    }
+  }
+
+  return {
+    ok: failed.length === 0,
+    skipped: false,
+    scanned,
+    repaired,
+    failed,
+  };
+}
+
+/**
+ * Scan `<resourcesDir>/app.asar.unpacked` for NUL-filled / 0-byte / corrupt JSON files (from unclean shutdowns)
+ * and atomically restore them from valid copies in `<resourcesDir>/hot-patch`, optional `fallbackRoots`, or `app.asar`.
+ */
+function healCorruptUnpackedFilesSync(opts = {}) {
+  const resourcesDir = opts.resourcesDir || (typeof process.resourcesPath === "string" ? process.resourcesPath : "");
+  if (!resourcesDir) {
+    return { ok: true, skipped: true, scanned: 0, repaired: [], failed: [] };
+  }
+  const unpackedDir = opts.unpackedDir || path.join(resourcesDir, "app.asar.unpacked");
+  if (!fs.existsSync(unpackedDir)) {
+    return { ok: true, skipped: true, scanned: 0, repaired: [], failed: [] };
+  }
+
+  const hotDir =
+    opts.hotPatchDir ||
+    (isHotPatchFreshForResources(resourcesDir) ? path.join(resourcesDir, "hot-patch") : "");
+  const fallbackRoots = Array.isArray(opts.fallbackRoots) ? opts.fallbackRoots.filter(Boolean) : [];
+  const asarDir = opts.useAppAsarFallback === false ? "" : path.join(resourcesDir, "app.asar");
+  return healCorruptTreeFilesSync({
+    targetDir: unpackedDir,
+    candidateRoots: [hotDir, ...fallbackRoots, asarDir],
+    excludeDirs: [".bin", ".git"],
+    maxScanFiles: opts.maxScanFiles,
+  });
+}
+
 function bindStagedAsarSwapOnWillQuit(app, opts = {}) {
   if (!app || typeof app.on !== "function") return false;
+  if (!app.__hubUnpackedHealChecked && (app.isPackaged || opts.resourcesDir)) {
+    app.__hubUnpackedHealChecked = true;
+    try {
+      healCorruptUnpackedFilesSync(opts);
+    } catch {
+      /* never block app startup */
+    }
+  }
   if (app.__hubStagedAsarSwapBound) return true;
   app.__hubStagedAsarSwapBound = true;
   app.on("will-quit", () => {
@@ -1473,6 +1672,118 @@ function registerDesktopChildProcessCrashRecovery(app, opts = {}) {
   return true;
 }
 
+function parseWindowsRegRunEntries(stdout) {
+  const entries = [];
+  for (const rawLine of String(stdout || "").split(/\r?\n/)) {
+    const m = rawLine.match(/^\s+([^\r\n]+?)\s+REG_(?:SZ|EXPAND_SZ)\s+(.+?)\s*$/);
+    if (!m) continue;
+    entries.push({ name: m[1].trim(), value: m[2].trim() });
+  }
+  return entries;
+}
+
+function findStaleRunEntryNamesForExecutable(entries, { exeName = "", execPath = "", appId = "" } = {}) {
+  const toDelete = new Set();
+  const exeLower = String(exeName || "").trim().toLowerCase();
+  const normTarget = execPath ? path.win32.normalize(String(execPath)).toLowerCase() : "";
+  const keepNameLower = appId ? String(appId).trim().toLowerCase() : "";
+
+  for (const entry of entries || []) {
+    const name = String(entry?.name || "").trim();
+    const val = String(entry?.value || "").trim();
+    if (!name) continue;
+    const nameLower = name.toLowerCase();
+    if (nameLower === "electron.app.electron") {
+      toDelete.add(name);
+      continue;
+    }
+    if (!exeLower || !val.toLowerCase().includes(exeLower)) continue;
+    if (/[\\/]dist-desktop[\\/]win-unpacked[\\/]/i.test(val)) {
+      toDelete.add(name);
+      continue;
+    }
+    const pathMatch = val.match(/^"([^"]+)"/) || val.match(/^([^\r\n"]+?\.exe)\b/i);
+    if (pathMatch && normTarget) {
+      const entryExeNorm = path.win32.normalize(pathMatch[1]).toLowerCase();
+      if (entryExeNorm !== normTarget) {
+        toDelete.add(name);
+        continue;
+      }
+      if (keepNameLower && nameLower !== keepNameLower) {
+        toDelete.add(name);
+      }
+    }
+  }
+  return Array.from(toDelete);
+}
+
+function applyDesktopLoginItemSafely(app, opts = {}) {
+  const {
+    openAtLogin = false,
+    args = openAtLogin ? ["--hidden"] : [],
+    isDevIsolated = false,
+    isDevLane = false,
+    execPath = process.execPath || "",
+    appId = "",
+    cleanupStaleElectronRunEntry = true,
+    regQueryRunner = null,
+    regDeleteRunner = null,
+  } = opts;
+  const isUnpackedBuild = /[\\/]dist-desktop[\\/]win-unpacked[\\/]/i.test(String(execPath || ""));
+  if (
+    !app ||
+    typeof app.setLoginItemSettings !== "function" ||
+    process.env.VITE_DEV_SERVER_URL ||
+    !app.isPackaged ||
+    isDevIsolated ||
+    isDevLane ||
+    isUnpackedBuild
+  ) {
+    return { openAtLogin: Boolean(openAtLogin), applied: false, removedEntries: [] };
+  }
+  const removedEntries = [];
+  if (cleanupStaleElectronRunEntry && (process.platform === "win32" || regQueryRunner || regDeleteRunner)) {
+    const runKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    const delFn =
+      typeof regDeleteRunner === "function"
+        ? regDeleteRunner
+        : (valName) =>
+            spawnSync("reg", ["delete", runKey, "/v", valName, "/f"], {
+              windowsHide: true,
+              stdio: "ignore",
+            });
+    try {
+      const queryOut =
+        typeof regQueryRunner === "function"
+          ? regQueryRunner(runKey)
+          : spawnSync("reg", ["query", runKey], { encoding: "utf8", windowsHide: true, timeout: 3000 }).stdout || "";
+      const entries = parseWindowsRegRunEntries(queryOut);
+      const exeName = path.basename(String(execPath || ""));
+      const targets = findStaleRunEntryNamesForExecutable(entries, { exeName, execPath, appId });
+      for (const name of targets) {
+        try {
+          delFn(name);
+          removedEntries.push(name);
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      try {
+        delFn("electron.app.Electron");
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  app.setLoginItemSettings({
+    openAtLogin: Boolean(openAtLogin),
+    path: execPath,
+    args: Array.isArray(args) ? args : openAtLogin ? ["--hidden"] : [],
+  });
+  return { openAtLogin: Boolean(openAtLogin), applied: true, removedEntries };
+}
+
 module.exports = {
   compareSemver,
   parseLatestYml,
@@ -1481,10 +1792,16 @@ module.exports = {
   resolveLocalDistIndexHtml,
   promoteStagedHotPatchDist,
   buildPackagedHostNodeEnv,
+  isLikelyCorruptUnpackedCodeFile,
+  healCorruptTreeFilesSync,
+  healCorruptUnpackedFilesSync,
   scheduleStagedAsarSwapOnQuit,
   bindStagedAsarSwapOnWillQuit,
   registerDesktopChildProcessCrashRecovery,
   createDesktopHotReloadControlBridge,
   createDesktopUpdaterIpcController,
   createPreloadUpdateBridge,
+  parseWindowsRegRunEntries,
+  findStaleRunEntryNamesForExecutable,
+  applyDesktopLoginItemSafely,
 };

@@ -2,13 +2,20 @@ import { describe, expect, it } from "vitest";
 import { ClipboardList, Store } from "lucide-react";
 import {
   stealthScreenChrome,
+  stealthSystemTabChrome,
   stealthWorkflowTabChrome,
   STEALTH_NAV_STRUCTURE,
+  STEALTH_WORKFLOW_TAB_ITEMS,
 } from "./stealth-nav-structure";
 import { resolveStealthActiveScreenId } from "./stealth-active-screen";
 import { ACTIVE_DESIGN_COUNT } from "../features/system/design-template/design-registry";
 
 describe("stealthScreenChrome", () => {
+  it("resolves singular Profile screen label", () => {
+    const chrome = stealthScreenChrome("profiles");
+    expect(chrome.label).toBe("Profile");
+  });
+
   it("matches workflow sidebar group entry", () => {
     const nav = STEALTH_NAV_STRUCTURE.find((e) => e.kind === "group" && e.id === "workflow");
     const chrome = stealthScreenChrome("workflow");
@@ -19,10 +26,23 @@ describe("stealthScreenChrome", () => {
 });
 
 describe("stealthWorkflowTabChrome", () => {
+  it("resolves singular Script subnav", () => {
+    const chrome = stealthWorkflowTabChrome("editor");
+    expect(chrome.label).toBe("Script");
+    expect(STEALTH_WORKFLOW_TAB_ITEMS.find((i) => i.id === "editor")?.label).toBe("Script");
+  });
+
   it("resolves Store subnav", () => {
     const chrome = stealthWorkflowTabChrome("store");
     expect(chrome.label).toBe("Store");
     expect(chrome.icon).toBe(Store);
+  });
+});
+
+describe("stealthSystemTabChrome", () => {
+  it("resolves singular Extension subnav", () => {
+    const chrome = stealthSystemTabChrome("extensions");
+    expect(chrome.label).toBe("Extension");
   });
 });
 

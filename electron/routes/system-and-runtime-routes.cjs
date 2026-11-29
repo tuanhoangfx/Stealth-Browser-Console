@@ -365,8 +365,8 @@ function buildSystemAndRuntimeRoutes(deps) {
             if (iconPath && typeof win.setIcon === "function") {
               win.setIcon(iconPath);
             }
-            if (hpVer && typeof win.setTitle === "function") {
-              win.setTitle(`Stealth Browser Console — v${hpVer}`);
+            if (typeof win.setTitle === "function") {
+              win.setTitle("Stealth Browser Console");
             }
             if (typeof win.setSkipTaskbar === "function") {
               win.setSkipTaskbar(false);
@@ -427,7 +427,7 @@ function buildSystemAndRuntimeRoutes(deps) {
             minWidth: 1100,
             minHeight: 720,
             backgroundColor: "#0b1020",
-            title: hpVer ? `Stealth Browser Console — v${hpVer}` : "Stealth Browser Console",
+            title: "Stealth Browser Console",
             show: false,
             ...(iconPath ? { icon: iconPath } : {}),
             webPreferences: {

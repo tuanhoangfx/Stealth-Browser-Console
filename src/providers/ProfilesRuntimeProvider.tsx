@@ -300,24 +300,35 @@ export function ProfilesRuntimeProvider({
 
   useEffect(() => {
     void refreshRunningHeadless();
+    let lastVisPollAt = Date.now();
+    let visDeferTimer: ReturnType<typeof setTimeout> | undefined;
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
         return;
       }
+      lastVisPollAt = Date.now();
       void refreshRunningHeadless();
       void refreshCatalogStats();
     }, 15_000);
     const onVisChange = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        void refreshRunningHeadless();
-        void refreshCatalogStats();
-      }
+      if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastVisPollAt < 10_000) return;
+      lastVisPollAt = now;
+      if (visDeferTimer) clearTimeout(visDeferTimer);
+      visDeferTimer = setTimeout(() => {
+        visDeferTimer = undefined;
+        if (document.visibilityState === "visible") {
+          void refreshRunningHeadless();
+        }
+      }, 150);
     };
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", onVisChange);
     }
     return () => {
       clearInterval(timer);
+      if (visDeferTimer) clearTimeout(visDeferTimer);
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisChange);
       }

@@ -13,7 +13,9 @@ const {
   listConnectedIosDevices,
   probeIosEndpointHealth,
   getIosBatteryDiagnostics,
+  captureIosScreenFrameRaw,
   getIosLiveScreenState,
+  subscribeIosMjpegStream,
   dispatchIosLiveControlAction,
   augmentMobileProfilesResponse,
   augmentLiveScreenResponse,
@@ -704,5 +706,86 @@ describe("ios-stealth-bridge", () => {
     } finally {
       stopIosBackgroundPoller();
     }
+  });
+
+  it("streams multipart/x-mixed-replace MJPEG frames for Wi-Fi iPhones cleanly", async () => {
+    const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const fakeMcpFetch = async (_u, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      const name = body?.params?.name;
+      if (name === "get_device_info") {
+        return {
+          ok: true,
+          json: async () => ({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { content: [{ type: "text", text: JSON.stringify({ udid: "mjpeg183", machine: "iPhone8,1", systemVersion: "14.8" }) }] },
+          }),
+        };
+      }
+      if (name === "screenshot") {
+        return {
+          ok: true,
+          json: async () => ({
+            jsonrpc: "2.0",
+            id: 2,
+            result: { content: [{ type: "image", mimeType: "image/jpeg", data: fakeJpeg.toString("base64") }] },
+          }),
+        };
+      }
+      return { ok: false };
+    };
+    const raw = await captureIosScreenFrameRaw({
+      udid: "mjpeg183",
+      mcpUrl: "http://192.168.0.183:8090/mcp",
+      fetchFn: fakeMcpFetch,
+    });
+    assert.equal(raw.mime, "image/jpeg");
+    assert.equal(raw.buffer.toString("hex"), fakeJpeg.toString("hex"));
+
+    const chunks = [];
+    let ended = false;
+    let statusCode = 0;
+    let headersMap = {};
+    const { EventEmitter } = require("node:events");
+    const mockReq = new EventEmitter();
+    const mockRes = {
+      headersSent: false,
+      writableEnded: false,
+      writeHead(code, headers) {
+        this.headersSent = true;
+        statusCode = code;
+        headersMap = headers;
+      },
+      write(buf) {
+        chunks.push(Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf)));
+        return true;
+      },
+      end() {
+        this.writableEnded = true;
+        ended = true;
+      },
+      once() {},
+    };
+    await listConnectedIosDevices({
+      execFileFn: async () => ({ stdout: "[]" }),
+      fetchFn: fakeMcpFetch,
+      wifiHosts: [{ host: "192.168.0.183", port: 8090, udid: "mjpeg183" }],
+      cacheMs: 0,
+    });
+    await subscribeIosMjpegStream(mockReq, mockRes, {
+      serial: "ios:mjpeg183",
+      fps: 15,
+      fetchFn: fakeMcpFetch,
+      maxFrames: 2,
+    });
+    for (let w = 0; w < 30 && !ended; w += 1) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(statusCode, 200);
+    assert.match(headersMap["Content-Type"], /^multipart\/x-mixed-replace; boundary=/);
+    const full = Buffer.concat(chunks).toString("latin1");
+    assert.ok(full.includes("Content-Type: image/jpeg"));
+    assert.ok(full.includes(`Content-Length: ${fakeJpeg.length}`));
   });
 });

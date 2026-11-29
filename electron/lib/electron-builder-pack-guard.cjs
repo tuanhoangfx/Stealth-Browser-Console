@@ -138,6 +138,8 @@ function verifyAsarIntegrity(asarPath) {
       name: parsedPkg.name || "",
       version: parsedPkg.version || "",
       main: mainRel,
+      headerSize,
+      header,
     };
   } finally {
     fs.closeSync(fd);
@@ -304,6 +306,139 @@ async function afterExtract(context) {
   }
 }
 
+const SKIP_ELECTRON_LIB_FILE_RE = /(?:\.test\.(?:c|m)?[jt]sx?|\.d\.ts|\.map)$/i;
+
+function sha256Hex(buf) {
+  return crypto.createHash("sha256").update(Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf))).digest("hex");
+}
+
+function listElectronLibFiles(dir, prefix = "electron/lib", out = []) {
+  if (!dir || !fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    const rel = `${prefix}/${ent.name}`;
+    if (ent.isDirectory()) listElectronLibFiles(full, rel, out);
+    else if (ent.isFile() && !SKIP_ELECTRON_LIB_FILE_RE.test(ent.name)) out.push({ full, rel });
+  }
+  return out;
+}
+
+function listGuardElectronFiles(projectDir) {
+  const out = [];
+  const mainCjs = path.join(projectDir, "electron", "main.cjs");
+  if (fs.existsSync(mainCjs) && fs.statSync(mainCjs).isFile()) {
+    out.push({ full: mainCjs, rel: "electron/main.cjs" });
+  }
+  for (const sub of ["lib", "routes"]) {
+    const dir = path.join(projectDir, "electron", sub);
+    if (fs.existsSync(dir)) {
+      listElectronLibFiles(dir, `electron/${sub}`, out);
+    }
+  }
+  return out;
+}
+
+function verifyPackagedElectronLibsAndDist(appOutDir, projectDir, asarParsed = null) {
+  if (!appOutDir || !projectDir) return;
+  const resDir = path.join(appOutDir, "resources");
+  const asarPath = path.join(resDir, "app.asar");
+  const unpackedRoot = `${asarPath}.unpacked`;
+  const unpackedAppDir = path.join(resDir, "app");
+
+  const srcDistIndex = path.join(projectDir, "dist", "index.html");
+  if (fs.existsSync(srcDistIndex)) {
+    const extUi = path.join(resDir, "ui", "index.html");
+    const appDist = path.join(unpackedAppDir, "dist", "index.html");
+    const hasExternalOrAppDist =
+      (fs.existsSync(extUi) && fs.statSync(extUi).size >= 64) ||
+      (fs.existsSync(appDist) && fs.statSync(appDist).size >= 64);
+    if (!hasExternalOrAppDist && asarParsed) {
+      const distEntry =
+        lookupAsarEntry(asarParsed.header, "dist/index.html") ||
+        lookupAsarEntry(asarParsed.header, "app/dist/index.html");
+      if (!distEntry || Number(distEntry.size || 0) < 64) {
+        throw new Error(
+          "[electron-pack-guard] Packaged app.asar is missing dist/index.html (possible concurrent Vite build during pack)",
+        );
+      }
+    }
+  }
+
+  const libFiles = listGuardElectronFiles(projectDir);
+  if (libFiles.length === 0) return;
+
+  const stale = [];
+  if (fs.existsSync(path.join(unpackedAppDir, "package.json"))) {
+    for (const { full, rel } of libFiles) {
+      const dst = path.join(unpackedAppDir, ...rel.split("/"));
+      if (!fs.existsSync(dst)) {
+        stale.push(`${rel} (missing)`);
+      } else if (sha256Hex(fs.readFileSync(full)) !== sha256Hex(fs.readFileSync(dst))) {
+        stale.push(`${rel} (sha256 mismatch)`);
+      }
+    }
+  } else if (asarParsed && fs.existsSync(asarPath)) {
+    const fd = fs.openSync(asarPath, "r");
+    try {
+      for (const { full, rel } of libFiles) {
+        const entry = lookupAsarEntry(asarParsed.header, rel) || lookupAsarEntry(asarParsed.header, `app/${rel}`);
+        if (!entry) {
+          stale.push(`${rel} (missing in asar)`);
+          continue;
+        }
+        const diskHash = sha256Hex(fs.readFileSync(full));
+        let pkgBuf;
+        if (entry.unpacked) {
+          const hit = [path.join(unpackedRoot, ...rel.split("/")), path.join(unpackedRoot, "app", ...rel.split("/"))].find((p) =>
+            fs.existsSync(p),
+          );
+          if (!hit) {
+            stale.push(`${rel} (missing in asar.unpacked)`);
+            continue;
+          }
+          pkgBuf = fs.readFileSync(hit);
+        } else {
+          const sz = Number(entry.size || 0);
+          pkgBuf = Buffer.alloc(sz);
+          if (sz > 0) fs.readSync(fd, pkgBuf, 0, sz, asarParsed.headerSize + Number(entry.offset || 0));
+        }
+        if (sha256Hex(pkgBuf) !== diskHash) {
+          stale.push(`${rel} (sha256 mismatch)`);
+        }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  if (stale.length > 0) {
+    throw new Error(`[electron-pack-guard] Stale electron/lib in packaged build: ${stale.slice(0, 8).join(", ")}`);
+  }
+}
+
+function assertPackagedAsarSizeWithinLimit(
+  appOutDirOrResDir,
+  maxMb = Number(process.env.HUB_MAX_ASAR_MB || process.env.STEALTH_MAX_ASAR_MB || 50),
+) {
+  if (!appOutDirOrResDir || !Number.isFinite(maxMb) || maxMb <= 0) {
+    return { ok: true, skipped: true };
+  }
+  const asarPath =
+    path.basename(appOutDirOrResDir) === "resources"
+      ? path.join(appOutDirOrResDir, "app.asar")
+      : path.join(appOutDirOrResDir, "resources", "app.asar");
+  if (!fs.existsSync(asarPath)) return { ok: true, skipped: true };
+  const sizeBytes = fs.statSync(asarPath).size;
+  const maxBytes = maxMb * 1024 * 1024;
+  const actualMb = (sizeBytes / (1024 * 1024)).toFixed(1);
+  if (sizeBytes > maxBytes) {
+    throw new Error(
+      `[electron-pack-guard] app.asar size ${actualMb} MB exceeds ${maxMb} MB guard (${asarPath}) — check package.json build.files exclusions`,
+    );
+  }
+  console.log(`[electron-pack-guard] app.asar size OK (${actualMb} MB <= ${maxMb} MB)`);
+  return { ok: true, sizeBytes, maxBytes, actualMb: Number(actualMb) };
+}
+
 async function afterPack(context) {
   const appOutDir = context?.appOutDir;
   if (!appOutDir) return;
@@ -312,11 +447,14 @@ async function afterPack(context) {
   ensurePackagedAppUpdateYml(appOutDir, projectDir);
   const asarPath = path.join(appOutDir, "resources", "app.asar");
   const unpackedPkgPath = path.join(appOutDir, "resources", "app", "package.json");
+  let asarParsed = null;
   if (fs.existsSync(asarPath)) {
-    verifyAsarIntegrity(asarPath);
+    asarParsed = verifyAsarIntegrity(asarPath);
+    assertPackagedAsarSizeWithinLimit(appOutDir);
   } else if (fs.existsSync(unpackedPkgPath)) {
     JSON.parse(fs.readFileSync(unpackedPkgPath, "utf8"));
   }
+  verifyPackagedElectronLibsAndDist(appOutDir, projectDir, asarParsed);
   verifyPackagedNativeAndDynamicImports(appOutDir, projectDir);
 }
 
@@ -326,6 +464,7 @@ module.exports = {
   removeDefaultAppArtifacts,
   ensurePackagedAppUpdateYml,
   verifyAsarIntegrity,
+  assertPackagedAsarSizeWithinLimit,
   scanForbiddenDynamicImportsInCjsDir,
   verifyPackagedNativeAndDynamicImports,
   afterExtract,

@@ -17,10 +17,10 @@ export function ProfileListChromeHeader({
 
   return (
     <HubListChromeHeader
-      ariaLabel="Profiles header"
+      ariaLabel="Profile header"
       titleIcon={Database}
       titleIconClass="text-emerald-300"
-      title="Profiles"
+      title="Profile"
       metaItems={metaItems}
       versionReleaseNotesCode="P0003"
       centerStats={centerStats ?? []}

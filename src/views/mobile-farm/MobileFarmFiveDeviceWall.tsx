@@ -18,6 +18,7 @@ import {
 import { resolveDevicePowerBadge } from "./MobileFarmExecutionBoard";
 import {
   H264PhoneStreamCanvas,
+  IosLiveMjpegViewport,
   isNonBlackScreenUrl,
   resolvePowerPathSummary,
   type FarmPhoneCardItem,
@@ -288,6 +289,14 @@ export const MobileFarmFiveDeviceWall = memo(function MobileFarmFiveDeviceWall({
                     displayId={0}
                     serial={dev.serial}
                     enabled={autoStream && dev.ok && (!dev.isManualNode || (dev.tempC ?? 35) < 38.5)}
+                    fallbackImgUrl={validImg}
+                  />
+                ) : dev.os === "ios" && dev.ok && autoStream ? (
+                  <IosLiveMjpegViewport
+                    serial={dev.serial}
+                    enabled={autoStream && dev.ok}
+                    fps={12}
+                    alt={`${dev.name} live stream`}
                     fallbackImgUrl={validImg}
                   />
                 ) : validImg ? (

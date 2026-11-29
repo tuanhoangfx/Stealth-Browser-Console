@@ -52,9 +52,26 @@ function isFreshTimestamp(isoOrMs, nowMs, staleAfterMs = 15 * 60_000) {
   return Number.isFinite(ts) && nowMs - ts <= staleAfterMs;
 }
 
-function normalizeDeviceLabel(serial) {
-  if (serial === "192.168.0.208:5555") return "Pixel 6a (.208)";
-  if (serial === "33241FDH2004B9" || serial === "192.168.0.253:5555") return "Pixel 7 (.253 / USB)";
+function buildAliasSets({ rawDevices = [], workerEndpoints = null, resolvedHosts = null } = {}) {
+  const p6aSet = new Set(["192.168.0.208:5555", "2A221JEGR06733"]);
+  const p7Set = new Set(["192.168.0.253:5555", "33241FDH2004B9"]);
+  if (workerEndpoints?.pixel6a?.endpoint) p6aSet.add(workerEndpoints.pixel6a.endpoint);
+  if (workerEndpoints?.pixel7?.endpoint) p7Set.add(workerEndpoints.pixel7.endpoint);
+  if (resolvedHosts?.["192.168.0.208:5555"]?.activeSerial) p6aSet.add(resolvedHosts["192.168.0.208:5555"].activeSerial);
+  if (resolvedHosts?.["192.168.0.253:5555"]?.activeSerial) p7Set.add(resolvedHosts["192.168.0.253:5555"].activeSerial);
+  for (const d of rawDevices) {
+    if (!d?.serial) continue;
+    if (d.canonicalSerial === "192.168.0.208:5555") p6aSet.add(d.serial);
+    if (d.canonicalSerial === "192.168.0.253:5555") p7Set.add(d.serial);
+  }
+  return { p6aSet, p7Set };
+}
+
+function normalizeDeviceLabel(serial, aliasSets = null) {
+  if (serial === "192.168.0.208:5555" || aliasSets?.p6aSet?.has(serial)) return "Pixel 6a (.208)";
+  if (serial === "33241FDH2004B9" || serial === "192.168.0.253:5555" || aliasSets?.p7Set?.has(serial)) {
+    return "Pixel 7 (.253 / USB)";
+  }
   if (serial === "192.168.0.120:5555") return "Samsung S9+ (.120)";
   if (serial === "ios:192.168.0.222") return "iPhone 6s Plus (.222)";
   if (serial === "ios:192.168.0.183") return "iPhone 6s (.183)";
@@ -104,18 +121,27 @@ function formatMobileTaskDisplayLabel(task = "") {
   return t;
 }
 
-function buildDevicesBoard(watchdogJson, masterOrch = null) {
+function pickBestAliasSerial(rawDevices, aliasSet, preferredList = []) {
+  const matches = rawDevices.filter((d) => d?.serial && aliasSet.has(d.serial));
+  if (matches.length === 0) return preferredList[0] || "";
+  for (const s of preferredList) {
+    const hit = matches.find((d) => d.serial === s && d.ok);
+    if (hit) return hit.serial;
+  }
+  const anyOk = matches.find((d) => d.ok);
+  if (anyOk) return anyOk.serial;
+  for (const s of preferredList) {
+    const hit = matches.find((d) => d.serial === s);
+    if (hit) return hit.serial;
+  }
+  return matches[0].serial;
+}
+
+function buildDevicesBoard(watchdogJson, masterOrch = null, { workerEndpoints = null, resolvedHosts = null } = {}) {
   const rawDevices = Array.isArray(watchdogJson?.devices) ? watchdogJson.devices : [];
-  const p7Usb = rawDevices.find((d) => d?.serial === "33241FDH2004B9");
-  const p7Wifi = rawDevices.find((d) => d?.serial === "192.168.0.253:5555");
-  const keepPixel7Serial =
-    p7Wifi?.ok
-      ? "192.168.0.253:5555"
-      : p7Usb?.ok
-        ? "33241FDH2004B9"
-        : p7Wifi
-          ? "192.168.0.253:5555"
-          : "33241FDH2004B9";
+  const aliasSets = buildAliasSets({ rawDevices, workerEndpoints, resolvedHosts });
+  const keepPixel6aSerial = pickBestAliasSerial(rawDevices, aliasSets.p6aSet, ["192.168.0.208:5555", "2A221JEGR06733"]);
+  const keepPixel7Serial = pickBestAliasSerial(rawDevices, aliasSets.p7Set, ["192.168.0.253:5555", "33241FDH2004B9"]);
 
   const bySerial = new Map();
   const emulators = [];
@@ -124,7 +150,7 @@ function buildDevicesBoard(watchdogJson, masterOrch = null) {
     if (isEmulatorSerial(d.serial)) {
       emulators.push({
         serial: d.serial,
-        label: normalizeDeviceLabel(d.serial),
+        label: normalizeDeviceLabel(d.serial, aliasSets),
         platform: "android",
         ok: Boolean(d.ok),
         batteryLevel: d.batteryLevel ?? null,
@@ -133,7 +159,10 @@ function buildDevicesBoard(watchdogJson, masterOrch = null) {
       });
       continue;
     }
-    if ((d.serial === "33241FDH2004B9" || d.serial === "192.168.0.253:5555") && d.serial !== keepPixel7Serial) {
+    if (aliasSets.p6aSet.has(d.serial) && d.serial !== keepPixel6aSerial) {
+      continue;
+    }
+    if (aliasSets.p7Set.has(d.serial) && d.serial !== keepPixel7Serial) {
       continue;
     }
     const isIos = String(d.serial).startsWith("ios:");
@@ -149,7 +178,7 @@ function buildDevicesBoard(watchdogJson, masterOrch = null) {
               : "charging");
     bySerial.set(d.serial, {
       serial: d.serial,
-      label: normalizeDeviceLabel(d.serial),
+      label: normalizeDeviceLabel(d.serial, aliasSets),
       platform: isIos ? "ios" : "android",
       ok: Boolean(d.ok),
       batteryLevel: d.batteryLevel ?? null,
@@ -184,7 +213,7 @@ function buildDevicesBoard(watchdogJson, masterOrch = null) {
       rawDevices.some((d) => d?.serial === "192.168.0.120:5555") ||
       s9InOrchWhenNoWatchdog);
   const requiredSerials = [
-    "192.168.0.208:5555",
+    keepPixel6aSerial,
     keepPixel7Serial,
     ...(s9ExplicitlyEnabled ? ["192.168.0.120:5555"] : []),
     "ios:192.168.0.222",
@@ -194,7 +223,7 @@ function buildDevicesBoard(watchdogJson, masterOrch = null) {
     if (!bySerial.has(required)) {
       bySerial.set(required, {
         serial: required,
-        label: normalizeDeviceLabel(required),
+        label: normalizeDeviceLabel(required, aliasSets),
         platform: required.startsWith("ios:") ? "ios" : "android",
         ok: false,
         batteryLevel: null,
@@ -221,6 +250,7 @@ function buildDevicesBoard(watchdogJson, masterOrch = null) {
   }
   const devices = Array.from(bySerial.values());
   devices.emulators = emulators;
+  devices.aliasSets = aliasSets;
   return devices;
 }
 
@@ -228,18 +258,22 @@ function buildFleetEfficiencyEvaluation({ devices = [], masterOrch = null, fbHis
   const byNode = fbHistory?.byDeviceNode || {};
   const proxyHealth = fbHistory?.proxyHealth || {};
   const recentResults = Array.isArray(fbBatch?.recentResults) ? fbBatch.recentResults : [];
+  const aliasSets = devices.aliasSets || buildAliasSets({ rawDevices: devices });
   const assignMap = new Map(
     (Array.isArray(masterOrch?.deviceAssignments) ? masterOrch.deviceAssignments : []).map((a) => [a?.serial, a]),
   );
   const evalDevices = devices.map((d) => {
+    const isP6a = aliasSets.p6aSet.has(d.serial);
+    const isP7 = aliasSets.p7Set.has(d.serial);
     const assign =
       assignMap.get(d.serial) ||
-      (d.serial === "33241FDH2004B9" ? assignMap.get("192.168.0.253:5555") : null) ||
+      (isP6a ? assignMap.get("192.168.0.208:5555") : null) ||
+      (isP7 ? assignMap.get("192.168.0.253:5555") : null) ||
       {};
     const nodeKey =
-      d.serial === "192.168.0.208:5555"
+      isP6a
         ? "pixel6a_208"
-        : d.serial === "192.168.0.253:5555" || d.serial === "33241FDH2004B9"
+        : isP7
           ? "pixel7_253"
           : d.serial === "192.168.0.120:5555"
             ? "s9plus_120"
@@ -406,10 +440,12 @@ function collectMobileFarmExecutionBoard({
   const fasttrack = readJsonSafe(path.join(dataDir, "fasttrack-totp-tiktok-healer-status.json"));
   const fanpage = readJsonSafe(path.join(dataDir, "fanpage-fleet-daemon-status.json"));
   const masterOrch = readJsonSafe(path.join(dataDir, "mobile-farm-master-orchestrator-status.json"));
+  const workerEndpoints = readJsonSafe(path.join(dataDir, "mobile-vault", "worker-endpoints.json"));
+  const resolvedHosts = readJsonSafe(path.join(dataDir, "android-resolved-host-map.json"));
   const fbHistory = readJsonSafe(path.join(dataDir, "mobile-vault", "fb-multi-method-100-history.json"));
   const musePid = readPidSafe(path.join(dataDir, "logs", "farm-muse-fleet-onboard.pid"));
 
-  const devices = buildDevicesBoard(watchdog, masterOrch);
+  const devices = buildDevicesBoard(watchdog, masterOrch, { workerEndpoints, resolvedHosts });
   const emulators = Array.isArray(devices.emulators) ? devices.emulators : [];
   const onlineDevices = devices.filter((d) => d.ok).length;
   const fleetEvaluation = buildFleetEfficiencyEvaluation({ devices, masterOrch, fbHistory, fbBatch });

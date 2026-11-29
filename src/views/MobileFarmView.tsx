@@ -887,7 +887,8 @@ export const MobileFarmView = memo(function MobileFarmView({
         name: "Google Pixel 6a",
         ip: "192.168.0.208",
         defaultSerial: "192.168.0.208:5555",
-        matches: ["192.168.0.208"],
+        hardwareKey: "google:bluejay",
+        matches: ["192.168.0.208", "2a221jegr", "bluejay", "google:bluejay"],
         os: "android" as const,
         transportLabel: "ADB :5555",
         coordW: 1080,
@@ -903,7 +904,8 @@ export const MobileFarmView = memo(function MobileFarmView({
         name: "Google Pixel 7",
         ip: "192.168.0.253",
         defaultSerial: "192.168.0.253:5555",
-        matches: ["192.168.0.253", "33241fdh2004b9"],
+        hardwareKey: "google:panther",
+        matches: ["192.168.0.253", "192.168.0.48", "33241fdh2004b9", "panther", "google:panther"],
         os: "android" as const,
         transportLabel: "ADB :5555",
         coordW: 1080,
@@ -919,7 +921,8 @@ export const MobileFarmView = memo(function MobileFarmView({
         name: "Galaxy S9+",
         ip: "192.168.0.120",
         defaultSerial: "192.168.0.120:5555",
-        matches: ["192.168.0.120", "1a60ec340b027ece"],
+        hardwareKey: "samsung:star2lteks",
+        matches: ["192.168.0.120", "1a60ec340b027ece", "star2lte", "samsung:star2lteks"],
         os: "android" as const,
         transportLabel: "Wi-Fi ADB :5555",
         coordW: 1080,
@@ -935,6 +938,7 @@ export const MobileFarmView = memo(function MobileFarmView({
         name: "iPhone 6s",
         ip: "192.168.0.183",
         defaultSerial: "ios:192.168.0.183",
+        hardwareKey: "ios:553e7c44",
         matches: ["192.168.0.183", "553e7c44"],
         os: "ios" as const,
         transportLabel: "MCP :8090",
@@ -951,6 +955,7 @@ export const MobileFarmView = memo(function MobileFarmView({
         name: "iPhone 6s Plus",
         ip: "192.168.0.222",
         defaultSerial: "ios:d2d95212a2dee88a25c1b58877f6f9ade5472802",
+        hardwareKey: "ios:d2d95212",
         matches: ["192.168.0.222", "d2d95212"],
         os: "ios" as const,
         transportLabel: "MCP :8090",
@@ -972,9 +977,16 @@ export const MobileFarmView = memo(function MobileFarmView({
 
     return activeSpecs.map((sp) => {
       const bDev = dedupBoardDevices.find((d) => matchesKey(d.serial, sp.matches)) || null;
-      const availDev = (liveState?.availableDevices || []).find((d) => matchesKey(d.serial, sp.matches)) || null;
-      const isPrimary = matchesKey(liveState?.serial, sp.matches);
-      const stateEntry = Object.entries(liveState?.deviceStates || {}).find(([k]) => matchesKey(k, sp.matches));
+      const availDev =
+        (liveState?.availableDevices || []).find(
+          (d) => (d as { hardwareKey?: string })?.hardwareKey === sp.hardwareKey || matchesKey(d.serial, sp.matches),
+        ) || null;
+      const isPrimary =
+        (liveState as { hardwareKey?: string } | null)?.hardwareKey === sp.hardwareKey ||
+        matchesKey(liveState?.serial, sp.matches);
+      const stateEntry = Object.entries(liveState?.deviceStates || {}).find(
+        ([k, v]) => (v as { hardwareKey?: string } | null)?.hardwareKey === sp.hardwareKey || matchesKey(k, sp.matches),
+      );
       const snap = isPrimary ? liveState : stateEntry?.[1] || null;
       const resolvedSerial =
         stateEntry?.[0] ||

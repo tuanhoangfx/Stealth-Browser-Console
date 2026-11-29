@@ -9,7 +9,7 @@ const { pathToFileURL } = require("node:url");
 
 const { extractProfileCode } = require("../lib/profile-code.cjs");
 const { getStealthSyncDiagnostics } = require("../lib/stealth-sync-outbox.cjs");
-const { loadAndroidStealthBridge } = require("../lib/android-bridge-loader.cjs");
+const { loadAndroidStealthBridge, getCachedMobileVaultProfiles } = require("../lib/android-bridge-loader.cjs");
 const iosBridge = require("../lib/ios-stealth-bridge.cjs");
 
 async function loadStealthCdpClient(electronDir) {
@@ -289,31 +289,14 @@ function buildMobileAndStealthSyncRoutes(deps) {
 
 function buildAndroidVaultRoutes(deps) {
   const { send, electronDir } = deps;
-  const profilesCache = { data: null, at: 0, inflight: null };
-  const PROFILES_FRESH_MS = 15_000;
-  const PROFILES_SWR_MS = 60_000;
 
-  async function refreshProfilesCache() {
-    if (profilesCache.inflight) return profilesCache.inflight;
-    profilesCache.inflight = (async () => {
-      const bridge = await loadAndroidStealthBridge(electronDir);
-      if (!bridge) return null;
-      const out = await bridge.listMobileVaultProfiles();
-      const augmented = await iosBridge.augmentMobileProfilesResponse(out).catch(() => out);
-      if (augmented?.ok) {
-        profilesCache.data = augmented;
-        profilesCache.at = Date.now();
-      }
-      return augmented;
-    })().finally(() => {
-      profilesCache.inflight = null;
-    });
-    return profilesCache.inflight;
+  async function refreshProfilesCache(forceRefresh = false) {
+    return getCachedMobileVaultProfiles({ electronDir, iosBridge, forceRefresh });
   }
 
   // Pre-warm lazily after server boot so first Android tab click responds in <5ms instead of ~7s.
   const prewarmTimer = setTimeout(() => {
-    void refreshProfilesCache().catch(() => null);
+    void refreshProfilesCache(false).catch(() => null);
   }, 4000);
   if (typeof prewarmTimer.unref === "function") prewarmTimer.unref();
 
@@ -325,19 +308,8 @@ function buildAndroidVaultRoutes(deps) {
       async handler(ctx) {
         try {
           const forceRefresh = ctx.query?.get("refresh") === "1";
-          const ageMs = Date.now() - profilesCache.at;
-          if (!forceRefresh && profilesCache.data) {
-            if (ageMs < PROFILES_FRESH_MS) {
-              return send.json(ctx.res, 200, profilesCache.data);
-            }
-            if (ageMs < PROFILES_SWR_MS) {
-              void refreshProfilesCache().catch(() => null);
-              return send.json(ctx.res, 200, profilesCache.data);
-            }
-          }
-          const bridge = await loadAndroidStealthBridge(electronDir);
-          if (!bridge) return send.json(ctx.res, 404, { ok: false, error: "android_bridge_not_found" });
-          const augmented = await refreshProfilesCache();
+          const augmented = await refreshProfilesCache(forceRefresh);
+          if (!augmented) return send.json(ctx.res, 404, { ok: false, error: "android_bridge_not_found" });
           return send.json(ctx.res, 200, augmented);
         } catch (error) {
           return send.json(ctx.res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
@@ -519,6 +491,23 @@ function buildAndroidVaultRoutes(deps) {
           const serial = ctx.query.get("serial") || "";
           const allDevices = ctx.query.get("allDevices") === "1" || ctx.query.get("allDevices") === "true";
           await bridge.subscribeAndroidH264Stream(ctx.req, ctx.res, { displayId, serial, allDevices });
+        } catch (error) {
+          if (!ctx.res.headersSent) {
+            return send.json(ctx.res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+          }
+        }
+      },
+    },
+    {
+      id: "androidVault.iosMjpegStream",
+      method: "GET",
+      pattern: /^\/api\/(?:android-vault|mobile-stealth)\/ios-mjpeg$/,
+      sse: true,
+      async handler(ctx) {
+        try {
+          const serial = ctx.query.get("serial") || "";
+          const fps = Number(ctx.query.get("fps") || "12") || 12;
+          await iosBridge.subscribeIosMjpegStream(ctx.req, ctx.res, { serial, fps });
         } catch (error) {
           if (!ctx.res.headersSent) {
             return send.json(ctx.res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) });

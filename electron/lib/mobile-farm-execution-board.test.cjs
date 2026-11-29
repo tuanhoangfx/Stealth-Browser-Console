@@ -611,3 +611,58 @@ test("collectMobileFarmExecutionBoard labels FB Gmail-pool methods clearly so th
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("collectMobileFarmExecutionBoard collapses drifted DHCP alias (.48 ok:true) with stale .253 offline row via worker-endpoints.json", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-exec-board-dhcp-"));
+  const nowIso = new Date().toISOString();
+  try {
+    fs.mkdirSync(path.join(tmpDir, "mobile-vault"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "mobile-vault", "worker-endpoints.json"),
+      JSON.stringify({
+        pixel7: { workerId: "pixel7", usbSerial: "33241FDH2004B9", endpoint: "192.168.0.48:5555", host: "192.168.0.48" },
+      }),
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, "android-hardware-watchdog-status.json"),
+      JSON.stringify({
+        ok: true,
+        pid: 28244,
+        updatedAt: nowIso,
+        devices: [
+          { serial: "192.168.0.48:5555", ok: true, batteryLevel: 87, batteryTempC: 27.2, ramUsedPct: 58 },
+          { serial: "192.168.0.253:5555", ok: false, unreachableReason: "adb_device_offline" },
+          { serial: "192.168.0.208:5555", ok: true, batteryLevel: 86, batteryTempC: 28.0, ramUsedPct: 60 },
+          { serial: "ios:192.168.0.222", ok: true, batteryLevel: 79, batteryTempC: 32.1 },
+          { serial: "ios:192.168.0.183", ok: false },
+        ],
+      }),
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, "mobile-farm-master-orchestrator-status.json"),
+      JSON.stringify({
+        ok: true,
+        pid: 8396,
+        status: "running",
+        updatedAt: nowIso,
+        deviceAssignments: [
+          { deviceKey: "pixel7", serial: "192.168.0.253:5555", state: "dispatch", assignedTask: "multi_platform_cross_fb" },
+        ],
+      }),
+    );
+    const board = collectMobileFarmExecutionBoard({
+      dataDir: tmpDir,
+      nowMs: Date.parse(nowIso),
+      isPidAliveFn: () => true,
+    });
+    const p7Devs = board.devices.filter((d) => d.label === "Pixel 7 (.253 / USB)");
+    assert.equal(p7Devs.length, 1);
+    assert.equal(p7Devs[0].ok, true);
+    assert.equal(p7Devs[0].serial, "192.168.0.48:5555");
+    const p7Eval = board.fleetEvaluation.devices.find((d) => d.serial === "192.168.0.48:5555");
+    assert.equal(p7Eval.ok, true);
+    assert.equal(p7Eval.productive, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

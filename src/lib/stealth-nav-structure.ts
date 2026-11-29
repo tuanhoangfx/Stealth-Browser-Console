@@ -25,7 +25,7 @@ function stealthSystemNavChildren(): Array<{
     icon: typeof Puzzle;
     iconTone: "fuchsia" | "cyan" | "amber";
   }> = [
-    { view: "extensions", label: "Extensions", icon: Puzzle, iconTone: "cyan" },
+    { view: "extensions", label: "Extension", icon: Puzzle, iconTone: "cyan" },
     { view: "backup", label: "Backup", icon: Archive, iconTone: "amber" },
   ];
   if (isStealthDesignTabVisible()) {
@@ -34,13 +34,13 @@ function stealthSystemNavChildren(): Array<{
   return children;
 }
 
-/** Workflow subnav — editor (scripts) + Store. */
+/** Workflow subnav — editor (script) + Store. */
 export const STEALTH_WORKFLOW_TAB_ITEMS = [
-  { id: "editor" as const, label: "Scripts", icon: ClipboardList, iconTone: "violet" as const },
+  { id: "editor" as const, label: "Script", icon: ClipboardList, iconTone: "violet" as const },
   { id: "store" as const, label: "Store", icon: Store, iconTone: "sky" as const },
 ];
 
-/** Main nav — Antidetect (Profiles / Android / Mobile Farm) + Workflow (Scripts / Store) + System (Extensions / Backup; Design when reviewing). */
+/** Main nav — Antidetect (Profile / Android / Mobile Farm) + Workflow (Script / Store) + System (Extension / Backup; Design when reviewing). */
 export const STEALTH_NAV_STRUCTURE: NavStructureEntry<
   StealthScreen,
   (typeof STEALTH_NAV_GROUP_IDS)[number],
@@ -55,7 +55,7 @@ export const STEALTH_NAV_STRUCTURE: NavStructureEntry<
     iconTone: "emerald",
     defaultScreen: "profiles",
     children: [
-      { screen: "profiles", label: "Profiles", icon: Database, iconTone: "emerald" },
+      { screen: "profiles", label: "Profile", icon: Database, iconTone: "emerald" },
       { screen: "android", label: "Android", icon: Smartphone, iconTone: "cyan" },
     ],
   },
@@ -69,7 +69,7 @@ export const STEALTH_NAV_STRUCTURE: NavStructureEntry<
     screen: "workflow",
     defaultView: "editor",
     children: [
-      { view: "editor", label: "Scripts", icon: ClipboardList, iconTone: "violet" },
+      { view: "editor", label: "Script", icon: ClipboardList, iconTone: "violet" },
       { view: "store", label: "Store", icon: Store, iconTone: "sky" },
     ],
   },
@@ -91,7 +91,7 @@ function stealthScreenNavEntry(screen: StealthScreen) {
     return {
       kind: "screen" as const,
       screen: "profiles" as const,
-      label: "Profiles",
+      label: "Profile",
       icon: Database,
       iconTone: "emerald" as const,
     };

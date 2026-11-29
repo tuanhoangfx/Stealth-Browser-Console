@@ -55,6 +55,19 @@ describe("profile launch markers", () => {
     assert.equal(args[0], "--fingerprint=424242");
     assert.equal(args[1], "--stealth-profile-id=abc-123");
     assert.equal(args[2], "--stealth-user-data-tag=stealth-browser-console-dev");
+
+    const prevTag = process.env.STEALTH_USER_DATA_TAG;
+    try {
+      process.env.STEALTH_USER_DATA_TAG = "stealth-agent-worker-6004";
+      const workerMarkers = buildProfileMarkerArgs(profile, "C:\\Users\\me\\AppData\\Roaming\\stealth-browser-console-dev");
+      assert.deepEqual(workerMarkers, [
+        "--stealth-profile-id=abc-123",
+        "--stealth-user-data-tag=stealth-agent-worker-6004",
+      ]);
+    } finally {
+      if (prevTag === undefined) delete process.env.STEALTH_USER_DATA_TAG;
+      else process.env.STEALTH_USER_DATA_TAG = prevTag;
+    }
   });
 
   it("never passes --disable-gpu or --disable-gpu-compositing in headless or headed mode and keeps coherent headless viewport", () => {

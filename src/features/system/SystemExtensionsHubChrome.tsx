@@ -16,7 +16,7 @@ export function SystemExtensionsHubChrome({
     <HubSplitWorkspaceScreen
       bodyClassName="stealth-system-extensions-workspace__body flex min-h-0 flex-1 overflow-hidden"
       header={<SystemExtensionsChromeHeader centerStats={centerStats} actions={headerActions} />}
-      sectionRuleLabel="Extensions"
+      sectionRuleLabel="Extension"
     >
       {children}
     </HubSplitWorkspaceScreen>

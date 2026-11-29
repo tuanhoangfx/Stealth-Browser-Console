@@ -1,6 +1,111 @@
 {
-  "generatedAt": "2026-11-28T11:26:03.297Z",
+  "generatedAt": "2026-11-29T03:26:26.605Z",
   "entries": [
+    {
+      "version": "9.2.596",
+      "date": "2026-11-29",
+      "at": "2026-11-29T10:25:00+07:00",
+      "title": "Sync desktop-host-kit Run-entry hygiene + windowsHide gate",
+      "bullets": [
+        "Sync desktop-host-kit duplicate HKCU Run cleanup and pass scripts/ electron/ host/ windowsHide gate"
+      ],
+      "kind": "improve",
+      "userTitle": "Sync desktop-host-kit Run-entry hygiene + windows Hide gate",
+      "userSummary": "",
+      "userHighlights": [
+        "Sync desktop-host-kit duplicate HKCU Run cleanup and pass scripts electron host windows Hide gate"
+      ]
+    },
+    {
+      "version": "9.2.595",
+      "date": "2026-11-29",
+      "at": "2026-11-29T10:12:00+07:00",
+      "title": "Fix P0003 taskbar focus/restore lag and eliminate double ASAR icon rebuild",
+      "bullets": [
+        "Removed window focus IPC/stats storm and yielded taskbar visibilitychange reconcile; gated icon-only ASAR patch with header lookup so P0003 rebuilds app.asar once."
+      ],
+      "kind": "fix",
+      "userTitle": "Fix P0003 taskbar focus restore lag and eliminate double ASAR icon re…",
+      "userSummary": "",
+      "userHighlights": [
+        "Removed window focus IPC stats storm and yielded taskbar visibilitychange reconcile"
+      ]
+    },
+    {
+      "version": "9.2.594",
+      "date": "2026-11-29",
+      "at": "2026-11-29T10:06:00+07:00",
+      "title": "Resolve drifted Pixel DHCP aliases in Mobile Farm execution board",
+      "bullets": [
+        "Collapse drifted Pixel 6a/7 DHCP endpoints from worker-endpoints.json & resolved-android-hosts.json with canonical serials in collectMobileFarmExecutionBoard (12/12 pass)."
+      ],
+      "kind": "improve",
+      "userTitle": "Resolve drifted Pixel DHCP aliases in Mobile Farm execution board",
+      "userSummary": "",
+      "userHighlights": [
+        "Collapse drifted Pixel 6a 7 DHCP endpoints from worker-endpoints.json & resolved-android-hosts.js…"
+      ]
+    },
+    {
+      "version": "9.2.593",
+      "date": "2026-11-28",
+      "at": "2026-11-28T19:00:00+07:00",
+      "title": "Match Mobile Farm Wall cards by hardwareKey across drifted DHCP IPs",
+      "bullets": [
+        "Match physical Wall cards by hardwareKey in MobileFarmView alongside serials so drifted DHCP endpoints remain live without duplicate or missing cards"
+      ],
+      "kind": "improve",
+      "userTitle": "Match Mobile Farm Wall cards by hardware Key across drifted DHCP IPs",
+      "userSummary": "",
+      "userHighlights": [
+        "Match physical Wall cards by hardware Key in Mobile Farm View alongside serials so drifted DHCP e…"
+      ]
+    },
+    {
+      "version": "9.2.592",
+      "date": "2026-11-28",
+      "at": "2026-11-28T18:57:00+07:00",
+      "title": "Worker tag STEALTH_USER_DATA_TAG + unpacked NUL self-heal kit",
+      "bullets": [
+        "Support STEALTH_USER_DATA_TAG=stealth-agent-worker-6004 in cloak-browser-engine buildProfileMarkerArgs + stealth-agent-worker-daemon and sync desktop-host-kit NUL self-healing"
+      ],
+      "kind": "improve",
+      "userTitle": "Worker tag STEALTH USER DATA TAG + unpacked NUL self-heal kit",
+      "userSummary": "",
+      "userHighlights": [
+        "Support STEALTH USER DATA TAG=stealth-agent-worker-6004 in cloak-browser-engine build Profile Mar…"
+      ]
+    },
+    {
+      "version": "9.2.591",
+      "date": "2026-11-28",
+      "at": "2026-11-28T18:53:00+07:00",
+      "title": "Stream realtime 12-15fps MJPEG for Wi-Fi/USB iOS on Mobile Farm Wall & Theater",
+      "bullets": [
+        "Add shared /api/mobile-stealth/ios-mjpeg multipart stream endpoint and IosLiveMjpegViewport component for smooth 12-15fps iPhone 6s / 6s Plus rendering across Wall and Theater overlay"
+      ],
+      "kind": "improve",
+      "userTitle": "Stream realtime 12-15fps MJPEG for Wi-Fi USB i OS on Mobile Farm Wall…",
+      "userSummary": "",
+      "userHighlights": [
+        "Add shared api mobile-stealth ios-mjpeg multipart stream endpoint and Ios Live Mjpeg Viewport com…"
+      ]
+    },
+    {
+      "version": "9.2.590",
+      "date": "2026-11-28",
+      "at": "2026-11-28T18:39:00+07:00",
+      "title": "Strip version suffix from Electron titlebar and hash-verify electron/lib in ASAR",
+      "bullets": [
+        "Removed version suffix from system-and-runtime-routes window title and shared desktop-app-menu titlebar; added SHA-256 electron/lib diff check in run-electron-package.mjs."
+      ],
+      "kind": "improve",
+      "userTitle": "Strip version suffix from Electron titlebar and hash-verify electron…",
+      "userSummary": "",
+      "userHighlights": [
+        "Removed version suffix from system-and-runtime-routes window title and shared desktop-app-menu ti…"
+      ]
+    },
     {
       "version": "9.2.589",
       "date": "2026-11-28",
@@ -74,111 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Add Zalo U95 FB U95 Mess U95 quick buttons with auto-switch to U0, animated Aurora gradient user…"
-      ]
-    },
-    {
-      "version": "9.2.584",
-      "date": "2026-11-28",
-      "at": "2026-11-28T17:44:00+07:00",
-      "title": "Fix Prod exe startup crash loop on corrupt hot-patch after reboot",
-      "bullets": [
-        "Quarantine null-byte/corrupt hot-patch/package.json in hot-patch-loader & desktop-host-kit, fsync atomic hot-patch writes, release SingleInstanceLock on pre-boot uncaughtException, and heal offline resources in KeepAlive"
-      ],
-      "kind": "fix",
-      "userTitle": "Fix Prod exe startup crash loop on corrupt hot-patch after reboot",
-      "userSummary": "",
-      "userHighlights": [
-        "Quarantine null-byte corrupt hot-patch package.json in hot-patch-loader & desktop-host-kit, fsync…"
-      ]
-    },
-    {
-      "version": "9.2.583",
-      "date": "2026-11-28",
-      "at": "2026-11-28T17:20:00+07:00",
-      "title": "Ship async iOS background frame poller and Mobile Farm multi-device theater isolation to Prod",
-      "bullets": [
-        "Serve cached Wi-Fi iOS frames in <50ms via 1.45s demand-driven background poller (cutting allDevices live-screen from ~8.9s to <350ms), skip dead USB WDA/DVT fallbacks on Wi-Fi iPhones, and sync per-device Theater serial isolation + 7-bit H.264 mux"
-      ],
-      "kind": "improve",
-      "userTitle": "Ship async i OS background frame poller and Mobile Farm multi-device…",
-      "userSummary": "",
-      "userHighlights": [
-        "Serve cached Wi-Fi i OS frames in <50ms via 1.45s demand-driven background poller , skip dead USB…"
-      ]
-    },
-    {
-      "version": "9.2.582",
-      "date": "2026-11-28",
-      "at": "2026-11-28T15:38:00+07:00",
-      "title": "Dynamic 01-05 S9+ labels and warm secondary user switching",
-      "bullets": [
-        "Sync live user names onto S9+ slot pills and keep 1 recent secondary user warm for fast switching"
-      ],
-      "kind": "improve",
-      "userTitle": "Dynamic 01-05 S9+ labels and warm secondary user switching",
-      "userSummary": "",
-      "userHighlights": [
-        "Sync live user names onto S9+ slot pills and keep 1 recent secondary user warm for fast switching"
-      ]
-    },
-    {
-      "version": "9.2.581",
-      "date": "2026-11-28",
-      "at": "2026-11-28T15:33:00+07:00",
-      "title": "Enable concurrent 24fps H.264 on 5-Device Wall & per-device Theater serial routing",
-      "bullets": [
-        "Decode 7-bit multi-device H.264 mux channels on 5-Device Wall so Pixel 6a and Pixel 7 stream 24fps concurrently, and pass explicit deviceSerial across all MobileFarmTheaterOverlay controls and iOS/Android viewports"
-      ],
-      "kind": "improve",
-      "userTitle": "Enable concurrent 24fps H.264 on 5-Device Wall & per-device Theater s…",
-      "userSummary": "",
-      "userHighlights": [
-        "Decode 7-bit multi-device H.264 mux channels on 5-Device Wall so Pixel 6a and Pixel 7 stream 24fp…"
-      ]
-    },
-    {
-      "version": "9.2.580",
-      "date": "2026-11-28",
-      "at": "2026-11-28T15:09:00+07:00",
-      "title": "Add live-control api-routes test and align S9+ 01-05 user slots",
-      "bullets": [
-        "Add idempotent readBody regression test in api-routes.test.cjs and label S9+ slots 01..05 (U0, U10..U13) in MobileFarmView.tsx"
-      ],
-      "kind": "improve",
-      "userTitle": "Add live-control api-routes test and align S9+ 01-05 user slots",
-      "userSummary": "",
-      "userHighlights": [
-        "Add idempotent read Body regression test in and label S9+ slots 01..05 in"
-      ]
-    },
-    {
-      "version": "9.2.579",
-      "date": "2026-11-28",
-      "at": "2026-11-28T15:06:00+07:00",
-      "title": "Upgrade HubTooltip SSOT across modal/table/pager controls",
-      "bullets": [
-        "Pick up full HubTooltip SSOT from packages/hub-ui and repackage desktop NSIS + win-unpacked"
-      ],
-      "kind": "improve",
-      "userTitle": "Upgrade Hub Tooltip shared UI across modal table pager controls",
-      "userSummary": "",
-      "userHighlights": [
-        "Pick up full Hub Tooltip shared UI from packages hub-ui and repackage desktop NSIS + win-unpacked"
-      ]
-    },
-    {
-      "version": "9.2.578",
-      "date": "2026-11-28",
-      "at": "2026-11-28T06:49:00+07:00",
-      "title": "Lock V1 sidebar collapse icon & HubTooltip SSOT chrome",
-      "bullets": [
-        "Apply locked V1 Panel Dock Frame to HubSidebarCollapseGlyph, remove temporary preview, and upgrade Hub chrome tooltips to HubTooltip SSOT"
-      ],
-      "kind": "improve",
-      "userTitle": "Lock V1 sidebar collapse icon & Hub Tooltip shared UI chrome",
-      "userSummary": "",
-      "userHighlights": [
-        "Apply locked V1 Panel Dock Frame to Hub Sidebar Collapse Glyph, remove temporary preview, and upg…"
       ]
     }
   ]

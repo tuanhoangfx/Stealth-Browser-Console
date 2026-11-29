@@ -299,8 +299,61 @@ async function loadAndroidStealthBridge(electronDir) {
   });
 }
 
+const SHARED_PROFILES_CACHE_KEY = "__p0003MobileProfilesCache_v1";
+const PROFILES_FRESH_MS = 15_000;
+const PROFILES_SWR_MS = 60_000;
+
+function getProfilesCacheState() {
+  if (!globalThis[SHARED_PROFILES_CACHE_KEY]) {
+    globalThis[SHARED_PROFILES_CACHE_KEY] = { data: null, at: 0, inflight: null };
+  }
+  return globalThis[SHARED_PROFILES_CACHE_KEY];
+}
+
+function invalidateMobileProfilesCache() {
+  const cache = getProfilesCacheState();
+  cache.data = null;
+  cache.at = 0;
+}
+
+async function getCachedMobileVaultProfiles({ electronDir, iosBridge = null, forceRefresh = false } = {}) {
+  const cache = getProfilesCacheState();
+  const refresh = async () => {
+    if (cache.inflight) return cache.inflight;
+    cache.inflight = (async () => {
+      const bridge = await loadAndroidStealthBridge(electronDir);
+      if (!bridge) return null;
+      const out = await bridge.listMobileVaultProfiles();
+      const augmented =
+        iosBridge && typeof iosBridge.augmentMobileProfilesResponse === "function"
+          ? await iosBridge.augmentMobileProfilesResponse(out).catch(() => out)
+          : out;
+      if (augmented?.ok) {
+        cache.data = augmented;
+        cache.at = Date.now();
+      }
+      return augmented;
+    })().finally(() => {
+      cache.inflight = null;
+    });
+    return cache.inflight;
+  };
+
+  const ageMs = Date.now() - cache.at;
+  if (!forceRefresh && cache.data) {
+    if (ageMs < PROFILES_FRESH_MS) return cache.data;
+    if (ageMs < PROFILES_SWR_MS) {
+      void refresh().catch(() => null);
+      return cache.data;
+    }
+  }
+  return refresh();
+}
+
 module.exports = {
   loadAndroidStealthBridge,
   invalidateAndroidStealthBridgeWorker,
   computeAndroidBridgeVersion,
+  getCachedMobileVaultProfiles,
+  invalidateMobileProfilesCache,
 };

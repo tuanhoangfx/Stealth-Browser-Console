@@ -7,6 +7,7 @@ import {
 import {
   fetchFarmApi,
   H264PhoneStreamCanvas,
+  IosLiveMjpegViewport,
   type FarmPhoneCardItem,
   type FarmTouchVector,
 } from "./mobile-farm-stream";
@@ -170,7 +171,7 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
             </div>
             <span className="text-xs text-sky-300 tabular-nums">
               {theaterCard.coordWidth}×{theaterCard.coordHeight} ·{" "}
-              {isIosTheater ? "MCP Live Viewport" : "HQ 2.6Mbps · 30fps H.264"}
+              {isIosTheater ? "Live 15fps MJPEG Stream" : "HQ 2.6Mbps · 30fps H.264"}
             </span>
           </div>
 
@@ -189,17 +190,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
               title="Click to Tap or Drag to Swipe directly on live screen"
             >
               {isIosTheater ? (
-                theaterCard.screenDataUrl ? (
-                  <img
-                    src={theaterCard.screenDataUrl}
-                    alt={`${theaterCard.titleCode} live screen`}
-                    className="h-full w-full object-cover pointer-events-none select-none"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center p-4 text-xs text-sky-200">
-                    Waiting for iOS MCP frame…
-                  </div>
-                )
+                <IosLiveMjpegViewport
+                  serial={theaterCard.deviceSerial}
+                  enabled={Boolean(theaterCard.deviceSerial)}
+                  fps={15}
+                  alt={`${theaterCard.titleCode} live screen`}
+                  fallbackImgUrl={theaterCard.screenDataUrl}
+                />
               ) : (
                 <H264PhoneStreamCanvas
                   displayId={theaterCard.displayId}

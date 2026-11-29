@@ -31,7 +31,7 @@ export function ProfilesHubChrome({
           actions={headerActions}
         />
       }
-      sectionRuleLabel="Profiles"
+      sectionRuleLabel="Profile"
     >
       {children}
     </HubSplitWorkspaceScreen>
