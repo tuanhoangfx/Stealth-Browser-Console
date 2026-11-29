@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Glass } from "../../../theme/p0008";
-import { resolveAndroidPowerBadgeState } from "../../../views/mobile-farm/mobile-farm-stream";
+import { fetchFarmApi, resolveAndroidPowerBadgeState } from "../../../views/mobile-farm/mobile-farm-stream";
 import {
   ACTIVE_DESIGN_COUNT,
   ACTIVE_DESIGN_FEATURES,
@@ -66,23 +66,12 @@ export function DesignTemplatePage() {
       const url = provision
         ? "/api/mobile-stealth/provision-never-power-off"
         : "/api/mobile-stealth/never-power-off-status";
-      let res = await fetch(url, {
+      const json = (await fetchFarmApi(url, {
         method: provision ? "POST" : "GET",
         headers: provision ? { "content-type": "application/json" } : undefined,
         body: provision ? JSON.stringify({ verifyOnly: false }) : undefined,
-      }).catch(() => null);
-      if (!res || !res.ok) {
-        const fallbackUrl = provision
-          ? "http://127.0.0.1:8814/api/mobile-stealth/provision-never-power-off"
-          : "http://127.0.0.1:8814/api/mobile-stealth/never-power-off-status";
-        res = await fetch(fallbackUrl, {
-          method: provision ? "POST" : "GET",
-          headers: provision ? { "content-type": "application/json" } : undefined,
-          body: provision ? JSON.stringify({ verifyOnly: false }) : undefined,
-        }).catch(() => null);
-      }
-      if (res && res.ok) {
-        const json = (await res.json()) as NeverPowerOffState;
+      }).catch(() => null)) as NeverPowerOffState | null;
+      if (json && json.ok !== false) {
         setAndroidNode(json);
       }
     } finally {

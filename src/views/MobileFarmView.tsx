@@ -68,8 +68,10 @@ import {
 
 export const MobileFarmView = memo(function MobileFarmView({
   headerActions,
+  active = true,
 }: {
   headerActions?: ReactNode;
+  active?: boolean;
 }) {
   const { profiles: pcProfiles, openOne, closeOne, runningHeadlessIds } = useProfilesRuntime();
   const { pushToast } = useAppToast();
@@ -364,15 +366,16 @@ export const MobileFarmView = memo(function MobileFarmView({
   }, [dualWall, engineMode, loadProfilesAndTelemetry, pullExecutionBoard, pullFarmLiveState, pullS9SlotLabels, wallSegment]);
 
   useEffect(() => {
+    if (!active) return;
     const boardTimer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void pullExecutionBoard();
     }, 12_000);
     return () => window.clearInterval(boardTimer);
-  }, [pullExecutionBoard]);
+  }, [active, pullExecutionBoard]);
 
   useEffect(() => {
-    if (!autoStream || (wallSegment === "virtual_pc" && engineMode === "pc_emulation")) return;
+    if (!active || !autoStream || (wallSegment === "virtual_pc" && engineMode === "pc_emulation")) return;
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       pollTickRef.current += 1;
@@ -385,7 +388,7 @@ export const MobileFarmView = memo(function MobileFarmView({
       void pullFarmLiveState(shouldIncludeShot);
     }, Math.max(1200, refreshIntervalMs));
     return () => window.clearInterval(timer);
-  }, [autoStream, engineMode, pullFarmLiveState, refreshIntervalMs, wallSegment]);
+  }, [active, autoStream, engineMode, pullFarmLiveState, refreshIntervalMs, wallSegment]);
 
   const dispatchControl = useCallback(
     async (payload: Record<string, unknown>, toastLabel?: string) => {

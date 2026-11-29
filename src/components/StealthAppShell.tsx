@@ -97,7 +97,10 @@ function StealthConsoleScreens({
       >
         <Suspense fallback={<StealthScreenLoadingView screen="android" enabled={view === "android" && androidTab === "profiles"} />}>
           <ViewChunkErrorBoundary viewName="Android">
-            <AndroidProfilesView headerActions={headerActions} />
+            <AndroidProfilesView
+              headerActions={headerActions}
+              active={view === "android" && androidTab === "profiles"}
+            />
           </ViewChunkErrorBoundary>
         </Suspense>
       </HubVisitedTabPanel>
@@ -110,7 +113,10 @@ function StealthConsoleScreens({
       >
         <Suspense fallback={<StealthScreenLoadingView screen="android" enabled={view === "android" && androidTab === "farm"} />}>
           <ViewChunkErrorBoundary viewName="Mobile Farm">
-            <MobileFarmView headerActions={headerActions} />
+            <MobileFarmView
+              headerActions={headerActions}
+              active={view === "android" && androidTab === "farm"}
+            />
           </ViewChunkErrorBoundary>
         </Suspense>
       </HubVisitedTabPanel>

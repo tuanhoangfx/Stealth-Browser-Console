@@ -494,6 +494,28 @@ const MOBILE_API_BASES = [
 ];
 
 let _preferredApiBase: string | null = null;
+let _resolvedSelfApiBase: string | null = null;
+let _selfApiBasePromise: Promise<string | null> | null = null;
+
+function resolveSelfApiBaseOnce(): Promise<string | null> {
+  if (_resolvedSelfApiBase !== null) return Promise.resolve(_resolvedSelfApiBase);
+  if (_selfApiBasePromise) return _selfApiBasePromise;
+  if (typeof window === "undefined") return Promise.resolve(null);
+  const appInfoFn = (window as { stealthApi?: { appInfo?: () => Promise<{ apiPort?: number }> } }).stealthApi?.appInfo;
+  if (typeof appInfoFn !== "function") return Promise.resolve(null);
+  _selfApiBasePromise = Promise.resolve(appInfoFn())
+    .then((info) => {
+      const port = Number(info?.apiPort);
+      if (port === 6003 || port === 6004 || port === 6005 || port === 3002) {
+        _resolvedSelfApiBase = `http://127.0.0.1:${port}`;
+      } else {
+        _resolvedSelfApiBase = "";
+      }
+      return _resolvedSelfApiBase || null;
+    })
+    .catch(() => null);
+  return _selfApiBasePromise;
+}
 
 function getOrderedApiBases(): string[] {
   const isApiOrigin =
@@ -506,10 +528,17 @@ function getOrderedApiBases(): string[] {
   if (_preferredApiBase !== null) {
     return [_preferredApiBase, ...defaults.filter((b) => b !== _preferredApiBase)];
   }
+  if (_resolvedSelfApiBase) {
+    return [_resolvedSelfApiBase, ...defaults.filter((b) => b !== _resolvedSelfApiBase)];
+  }
   return defaults;
 }
 
-export async function fetchFarmApi(path: string, init?: RequestInit) {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function fetchFarmApi(path: string, init?: RequestInit): Promise<any> {
+  if (_preferredApiBase === null) {
+    await resolveSelfApiBaseOnce();
+  }
   const altPath = path.startsWith("/api/mobile-stealth/")
     ? path.replace("/api/mobile-stealth/", "/api/android-vault/")
     : path;
@@ -528,20 +557,32 @@ export async function fetchFarmApi(path: string, init?: RequestInit) {
       path.startsWith("/api/mobile-farm/ios-screenshot"));
   const baseOrder = getOrderedApiBases();
   const bases = isViteBoardRoute ? ["", ...baseOrder.filter(Boolean)] : baseOrder;
+  let lastPayload: Awaited<ReturnType<Response["json"]>> = null;
   for (const base of bases) {
     for (const candidatePath of candidatePaths) {
+      const controller = !init?.signal && typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timeoutMs = init?.method === "POST" ? 25_000 : 8_000;
+      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
       try {
-        const res = await fetch(`${base}${candidatePath}`, init);
+        const res = await fetch(`${base}${candidatePath}`, controller ? { ...init, signal: controller.signal } : init);
         const ct = res.headers.get("content-type") || "";
         if (res.ok && (!ct || ct.includes("json"))) {
+          const json = await res.json();
+          if (json && typeof json === "object" && (json as { ok?: boolean }).ok === false) {
+            lastPayload = json;
+            continue;
+          }
           if (!isViteBoardRoute) _preferredApiBase = base;
-          return await res.json();
+          return json;
         }
       } catch {
         /* try next */
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
   }
+  if (lastPayload) return lastPayload;
   throw new Error("Mobile Farm Bridge unreachable");
 }
 

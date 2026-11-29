@@ -194,8 +194,10 @@ function sortableAndroidValue(row: MobileProfileRow, key: StealthAndroidSortKey)
 
 export const AndroidProfilesView = memo(function AndroidProfilesView({
   headerActions,
+  active = true,
 }: {
   headerActions?: ReactNode;
+  active?: boolean;
 }) {
   const { profiles: pcProfiles, openOne, closeOne, runningHeadlessIds } = useProfilesRuntime();
   const { pushToast } = useAppToast();
@@ -236,7 +238,7 @@ export const AndroidProfilesView = memo(function AndroidProfilesView({
     return map;
   }, [pcProfiles]);
 
-  const loadProfiles = useCallback(async () => {
+  const loadProfiles = useCallback(async (): Promise<number> => {
     setLoading(true);
     try {
       const data = await fetchMobileApi("/api/mobile-stealth/profiles");
@@ -256,17 +258,40 @@ export const AndroidProfilesView = memo(function AndroidProfilesView({
         setRows(nextRows);
         setDevice(data.device || null);
         setDetailRow((prev) => (prev ? nextRows.find((r) => r.code === prev.code) ?? prev : null));
+        return nextRows.length;
       }
     } catch {
       /* keep existing rows */
     } finally {
       setLoading(false);
     }
+    return 0;
   }, []);
 
   useEffect(() => {
-    void loadProfiles();
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    const run = async () => {
+      const count = await loadProfiles();
+      if (cancelled || count > 0 || attempt >= 3) return;
+      attempt += 1;
+      retryTimer = setTimeout(() => {
+        if (!cancelled) void run();
+      }, attempt * 1200);
+    };
+    void run();
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, [loadProfiles]);
+
+  useEffect(() => {
+    if (active && rows.length === 0 && !loading) {
+      void loadProfiles();
+    }
+  }, [active, loading, loadProfiles, rows.length]);
 
   const runAction = useCallback(
     async (code: string, endpoint: string, label: string, extraBody: Record<string, unknown> = {}) => {
