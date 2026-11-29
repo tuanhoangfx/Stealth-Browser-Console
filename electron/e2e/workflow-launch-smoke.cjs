@@ -79,7 +79,11 @@ async function main() {
   } finally {
     if (sessions) await sessions.closeAll().catch(() => undefined);
     closeDatabase();
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {
+      /* ignore transient Windows Chromium file handle lock on tmp cleanup */
+    }
   }
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "stealth-browser-console",
-  "version": "9.2.596",
+  "version": "9.2.597",
   "private": true,
   "description": "Standalone desktop console for CloakBrowser antidetect profiles and automation.",
   "author": "Stealth Browser Console",
@@ -138,7 +138,9 @@
       "package.json",
       "RELEASE.md",
       "!**/node_modules/@tool-workspace/**",
-      "!**/node_modules/{lucide-react,react,react-dom,vite,@vitejs,@xyflow}/**"
+      "!**/node_modules/{lucide-react,react,react-dom,vite,@vitejs,@xyflow,dagre,@types,concurrently,wait-on,rxjs,esbuild,@esbuild,rollup,@rollup,postcss,autoprefixer,tailwindcss}/**",
+      "!**/node_modules/better-sqlite3/{deps,src}/**",
+      "!**/node_modules/better-sqlite3/build/Release/obj/**"
     ],
     "asar": true,
     "asarUnpack": [

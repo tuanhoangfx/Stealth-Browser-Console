@@ -1,6 +1,21 @@
 {
-  "generatedAt": "2026-11-29T03:41:48.406Z",
+  "generatedAt": "2026-11-29T03:50:41.684Z",
   "entries": [
+    {
+      "version": "9.2.597",
+      "date": "2026-11-29",
+      "at": "2026-11-29T10:42:00+07:00",
+      "title": "P0003: Self-port Mobile API routing, CSP 6005/mjpeg alignment, Android retry, MobileFarm idle pause",
+      "bullets": [
+        "Prioritize current app apiPort in fetchFarmApi, allow :6005 connect-src and 6003..6005 img-src in packaged CSP, route DesignTemplatePage via fetchFarmApi, retry empty initial Android profiles load, and pause hidden MobileFarmView background polling."
+      ],
+      "kind": "improve",
+      "userTitle": "P0003: Self-port Mobile API routing, CSP 6005 mjpeg alignment, Androi…",
+      "userSummary": "",
+      "userHighlights": [
+        "Prioritize current app api Port in fetch Farm Api, allow :6005 connect-src and 6003..6005 img-src…"
+      ]
+    },
     {
       "version": "9.2.596",
       "date": "2026-11-29",
@@ -164,21 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Parallelize Android live-screen + i OS device discovery with 12s 45s SWR device list caching and…"
-      ]
-    },
-    {
-      "version": "9.2.585",
-      "date": "2026-11-28",
-      "at": "2026-11-28T17:56:00+07:00",
-      "title": "S9+ Dual U95 launchers & Aurora gradient user switch veil",
-      "bullets": [
-        "Add Zalo U95 / FB U95 / Mess U95 quick buttons with auto-switch to U0, animated Aurora gradient user switch veil in Wall & Theater, and updated warm-slot tooltips."
-      ],
-      "kind": "improve",
-      "userTitle": "S9+ Dual U95 launchers & Aurora gradient user switch veil",
-      "userSummary": "",
-      "userHighlights": [
-        "Add Zalo U95 FB U95 Mess U95 quick buttons with auto-switch to U0, animated Aurora gradient user…"
       ]
     }
   ]

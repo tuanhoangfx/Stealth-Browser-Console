@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-11-29 - P0003: Self-port Mobile API routing, CSP 6005/mjpeg alignment, Android retry, MobileFarm idle pause
+
+- Version: `9.2.597`
+- Timestamp: 2026-11-29 10:42 (UTC+7)
+- Type: Patch
+- Status: Committed
+
+### Changes
+
+- Prioritize current app apiPort in fetchFarmApi, allow :6005 connect-src and 6003..6005 img-src in packaged CSP, route DesignTemplatePage via fetchFarmApi, retry empty initial Android profiles load, and pause hidden MobileFarmView background polling.
+
+### Verification
+
+- packaged-csp.test.cjs + tsc --noEmit + vitest (5/5) + lint + run-build + --target dir + verify-desktop-exe-ssot --strict-packaged --smoke
+
+---
 ## 2026-11-29 - Sync desktop-host-kit Run-entry hygiene + windowsHide gate
 
 - Version: `9.2.596`

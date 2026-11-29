@@ -5,7 +5,7 @@
   "name": "Stealth Browser Console",
   "deployTarget": "github-release",
   "release": {
-    "version": "9.2.596",
+    "version": "9.2.597",
     "updatedAt": "2026-07-17",
     "desktopAutoUpdate": "GitHub Releases. Public repo: /releases/latest/download/latest.yml. Private repo: STEALTH_UPDATER_GH_TOKEN baked at build (write-updater-auth.mjs). NSIS auto-download + install on quit.",
     "latestPublished": {
@@ -27,9 +27,9 @@
     "app": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases",
     "site": "https://stealth.infi28.com/intro/"
   },
-  "manifestUpdatedAt": "2026-11-29T03:25:45.612Z",
+  "manifestUpdatedAt": "2026-11-29T03:42:03.156Z",
   "versions": {
-    "current": "9.2.596",
+    "current": "9.2.597",
     "latestPublished": "9.2.589"
   }
 }
