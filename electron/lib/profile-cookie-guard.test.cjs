@@ -1059,4 +1059,198 @@ describe("profile-cookie-guard", () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it("maintains DPAPI key coherence across native backup fallback, autoHeal, extractDecrypted, snapshot key rotation, and cookie-vault.db", () => {
+    if (process.platform !== "win32") return;
+    const crypto = require("node:crypto");
+    const { DatabaseSync } = require("node:sqlite");
+    const {
+      protectDpapiKey,
+      unprotectDpapiKey,
+      decryptCookieValueChromium,
+      inspectSqliteCookiesFile,
+      snapshotProfileCookiesIfHealthy: snapFn,
+      autoHealWipedProfileCookies: autoHealFn,
+      extractDecryptedCookiesFromProfileSqlite: extractFn,
+      collectVaultCookiesForProfileCode: collectFn,
+    } = require("./profile-cookie-guard.cjs");
+    const {
+      snapshotProfileNativeSession,
+      extractColdBackupSlot,
+      resolveProfileBackupRoot,
+    } = require("./native-session-backup.cjs");
+
+    const makeEncryptedV10 = (masterKey, hostKey, plainVal) => {
+      const iv = crypto.randomBytes(12);
+      const hostHash = crypto.createHash("sha256").update(hostKey).digest();
+      const cipher = crypto.createCipheriv("aes-256-gcm", masterKey, iv);
+      const ct = Buffer.concat([cipher.update(Buffer.concat([hostHash, Buffer.from(plainVal, "utf8")])), cipher.final()]);
+      return Buffer.concat([Buffer.from("v10", "utf8"), iv, ct, cipher.getAuthTag()]);
+    };
+
+    const makeCookieDb = (dbPath, masterKey, rows) => {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+      const db = new DatabaseSync(dbPath);
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS meta(key LONGVARCHAR NOT NULL UNIQUE PRIMARY KEY, value LONGVARCHAR);
+        INSERT OR REPLACE INTO meta VALUES('version', '24');
+        CREATE TABLE IF NOT EXISTS cookies(
+          creation_utc INTEGER NOT NULL,
+          host_key TEXT NOT NULL,
+          top_frame_site_key TEXT NOT NULL DEFAULT '',
+          name TEXT NOT NULL,
+          value TEXT NOT NULL DEFAULT '',
+          encrypted_value BLOB NOT NULL,
+          path TEXT NOT NULL,
+          expires_utc INTEGER NOT NULL,
+          is_secure INTEGER NOT NULL DEFAULT 1,
+          is_httponly INTEGER NOT NULL DEFAULT 1,
+          last_access_utc INTEGER NOT NULL DEFAULT 0,
+          has_expires INTEGER NOT NULL DEFAULT 1,
+          is_persistent INTEGER NOT NULL DEFAULT 1,
+          priority INTEGER NOT NULL DEFAULT 1,
+          samesite INTEGER NOT NULL DEFAULT -1,
+          source_scheme INTEGER NOT NULL DEFAULT 2,
+          source_port INTEGER NOT NULL DEFAULT 443,
+          last_update_utc INTEGER NOT NULL DEFAULT 0,
+          source_type INTEGER NOT NULL DEFAULT 1,
+          has_cross_site_ancestor INTEGER NOT NULL DEFAULT 1
+        );
+      `);
+      const ins = db.prepare(
+        "INSERT INTO cookies (creation_utc, host_key, name, encrypted_value, path, expires_utc, last_update_utc) VALUES (?, ?, ?, ?, '/', ?, ?)",
+      );
+      rows.forEach((r, idx) => {
+        const ts = BigInt(13440596950000000 + idx);
+        ins.run(ts, r.host, r.name, makeEncryptedV10(masterKey, r.host, r.val), BigInt(13469578665000000), ts);
+      });
+      db.close();
+    };
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-dpapi-coherence-"));
+    const prevVaultDir = process.env.P0002_DATA_DIR;
+    try {
+      const kOld = crypto.randomBytes(32);
+      const kNew = crypto.randomBytes(32);
+      const encOld = protectDpapiKey(kOld);
+      const encNew = protectDpapiKey(kNew);
+      assert.ok(encOld && encNew && !kOld.equals(kNew));
+
+      // 1. native-session-backup seededFromBakWhileLocked prefers Local State.last-good.bak matching Cookies.last-good.bak
+      const p1 = path.join(tmpRoot, "profiles", "prof-seeded-bak");
+      const ck1 = path.join(p1, "Default", "Network", "Cookies");
+      const bakCk1 = path.join(p1, "Default", "Network", "Cookies.last-good.bak");
+      makeCookieDb(bakCk1, kOld, [
+        { host: ".google.com", name: "SID", val: "g.a000OLD_SID_TOKEN" },
+        { host: ".google.com", name: "SAPISID", val: "SAPISID_OLD" },
+      ]);
+      fs.writeFileSync(path.join(p1, "Local State.last-good.bak"), JSON.stringify({ os_crypt: { encrypted_key: encOld } }));
+      fs.writeFileSync(path.join(p1, "Local State"), JSON.stringify({ os_crypt: { encrypted_key: encNew } }));
+      // No live Cookies file -> snapshotProfileNativeSession falls back to bakCk1 and MUST pick Local State.last-good.bak
+      const seededSnap = snapshotProfileNativeSession(p1, {
+        profileCode: "0015",
+        force: true,
+        inspectSqliteCookiesFile,
+        unprotectDpapiKey,
+      });
+      assert.equal(seededSnap.ok, true);
+      const extDir = path.join(tmpRoot, "ext-slot");
+      extractColdBackupSlot(path.join(resolveProfileBackupRoot(p1), "slot-latest"), extDir);
+      const slotLsKey = unprotectDpapiKey(JSON.parse(fs.readFileSync(path.join(extDir, "Local State"), "utf8")).os_crypt.encrypted_key);
+      assert.equal(slotLsKey.equals(kOld), true);
+
+      // 2. autoHealWipedProfileCookies restores Local State.last-good.bak alongside Cookies when Local State key mismatch is detected
+      fs.writeFileSync(ck1, Buffer.alloc(0));
+      const healedZero = autoHealFn(p1);
+      assert.equal(healedZero.cookiesRestored, true);
+      assert.equal(healedZero.localStateRestored, true);
+      const restoredLsKey = unprotectDpapiKey(JSON.parse(fs.readFileSync(path.join(p1, "Local State"), "utf8")).os_crypt.encrypted_key);
+      assert.equal(restoredLsKey.equals(kOld), true);
+
+      // 3. extractDecryptedCookiesFromProfileSqlite decrypts Cookies.last-good.bak with Local State.last-good.bak when live Cookies uses kNew
+      const p2 = path.join(tmpRoot, "profiles", "prof-split-key");
+      const ck2 = path.join(p2, "Default", "Network", "Cookies");
+      const bakCk2 = path.join(p2, "Default", "Network", "Cookies.last-good.bak");
+      makeCookieDb(ck2, kNew, [
+        { host: ".live.com", name: "RPSSecAuth", val: "LIVE_OUTLOOK_NEW" },
+      ]);
+      makeCookieDb(bakCk2, kOld, [
+        { host: ".google.com", name: "SID", val: "g.a000OLD_SID_VALUE" },
+        { host: ".google.com", name: "SAPISID", val: "OLD_SAPISID" },
+      ]);
+      fs.writeFileSync(path.join(p2, "Local State"), JSON.stringify({ os_crypt: { encrypted_key: encNew } }));
+      fs.writeFileSync(path.join(p2, "Local State.last-good.bak"), JSON.stringify({ os_crypt: { encrypted_key: encOld } }));
+      const rec = extractFn(p2);
+      assert.equal(rec.ok, true);
+      assert.equal(rec.cookies.some((c) => c.name === "SID" && c.value === "g.a000OLD_SID_VALUE"), true);
+
+      // 4. snapshotProfileCookiesIfHealthy updates old-key backup even with <40% rows when supersededKeyRotation is proven
+      const p3 = path.join(tmpRoot, "profiles", "prof-rot-snap");
+      const ck3 = path.join(p3, "Default", "Network", "Cookies");
+      const bakCk3 = path.join(p3, "Default", "Network", "Cookies.last-good.bak");
+      const oldRows = [{ host: ".google.com", name: "SID", val: "g.a000OLD_SID_BIG" }];
+      for (let i = 0; i < 120; i += 1) {
+        oldRows.push({ host: `.site${i}.example`, name: "k", val: "v".repeat(40) });
+      }
+      makeCookieDb(bakCk3, kOld, oldRows);
+      makeCookieDb(ck3, kNew, [
+        { host: ".google.com", name: "SID", val: "g.a000NEW_SID_ONLY" },
+        { host: ".google.com", name: "SAPISID", val: "SAPISID_NEW" },
+      ]);
+      fs.writeFileSync(path.join(p3, "Local State.last-good.bak"), JSON.stringify({ os_crypt: { encrypted_key: encOld } }));
+      fs.writeFileSync(path.join(p3, "Local State"), JSON.stringify({ os_crypt: { encrypted_key: encNew } }));
+      const snapRot = snapFn(p3, { profileCode: "0015", force: false });
+      assert.equal(snapRot.snapshotted, true);
+      const newBakKey = unprotectDpapiKey(JSON.parse(fs.readFileSync(path.join(p3, "Local State.last-good.bak"), "utf8")).os_crypt.encrypted_key);
+      assert.equal(newBakKey.equals(kNew), true);
+      const decCheckDb = new DatabaseSync(bakCk3, { readonly: true });
+      const sampleRow = decCheckDb.prepare("SELECT encrypted_value FROM cookies WHERE name = 'SID'").get();
+      decCheckDb.close();
+      assert.equal(decryptCookieValueChromium(kNew, sampleRow.encrypted_value, 24), "g.a000NEW_SID_ONLY");
+
+      // 5. collectVaultCookiesForProfileCode reads cookie-vault.db when mail-cookie-vault.json omits the entry
+      const mockVaultDir = path.join(tmpRoot, "cookie-vaults");
+      fs.mkdirSync(mockVaultDir, { recursive: true });
+      fs.writeFileSync(path.join(mockVaultDir, "mail-cookie-vault.json"), JSON.stringify({ updatedAt: new Date().toISOString(), profiles: {} }));
+      const cvDb = new DatabaseSync(path.join(mockVaultDir, "cookie-vault.db"));
+      cvDb.exec(`
+        CREATE TABLE cookie_vault_entries (
+          vault_name TEXT NOT NULL,
+          entry_key TEXT NOT NULL,
+          profile_code TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          PRIMARY KEY (vault_name, entry_key)
+        );
+      `);
+      cvDb
+        .prepare("INSERT INTO cookie_vault_entries VALUES (?, ?, ?, ?, ?, ?)")
+        .run(
+          "mail-cookie-vault",
+          "0015:gmail",
+          "0015",
+          "gmail",
+          "2026-12-01T00:00:00.000Z",
+          JSON.stringify({
+            code: "0015",
+            provider: "gmail",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+            cookies: [
+              { domain: ".google.com", name: "__Secure-1PSID", value: "g.a000TEST_VAULT_DB_1PSID", path: "/", secure: true },
+              { domain: ".google.com", name: "SID", value: "g.a000TEST_VAULT_DB_1PSID_SID", path: "/", secure: true },
+            ],
+          }),
+        );
+      cvDb.close();
+      process.env.P0002_DATA_DIR = mockVaultDir;
+      const vRes = collectFn("0015");
+      assert.equal(vRes.sources.includes("gmail"), true);
+      assert.equal(vRes.gmail.some((c) => c.name === "__Secure-1PSID" && c.value === "g.a000TEST_VAULT_DB_1PSID"), true);
+    } finally {
+      if (prevVaultDir === undefined) delete process.env.P0002_DATA_DIR;
+      else process.env.P0002_DATA_DIR = prevVaultDir;
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

@@ -38,7 +38,11 @@ export function patchStealthElectronBridgeGaps() {
     bridge.closeAllProfiles = async () => {
       const direct = await fetchStealthApiJson<{ ok: boolean; count: number; ids: string[] }>(
         "/api/sessions/close-all",
-        { method: "POST" },
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ headlessOnly: false }),
+        },
       );
       if (direct?.ok) return direct;
 

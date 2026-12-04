@@ -4,6 +4,7 @@ import type {
   EngineHealth,
   HostMetrics,
   OpenUrlResult,
+  StealthStabilitySummary,
   ProfileRow,
   ProfileCatalogStats,
   RunHistoryItem,
@@ -1440,6 +1441,20 @@ export async function updateStealthRuntimeSettings(patch: {
     totalMonitors: 2,
     resolvedDisplayIndex: patch.targetMonitor === "primary" ? 1 : 2,
   };
+}
+
+export async function fetchStealthStabilitySummary(): Promise<StealthStabilitySummary | null> {
+  for (const base of ["http://127.0.0.1:6003", "http://127.0.0.1:6004"]) {
+    try {
+      const res = await fetch(`${base}/api/system/stability-summary`);
+      if (!res.ok) continue;
+      const data = (await res.json()) as StealthStabilitySummary;
+      if (data?.ok) return data;
+    } catch {
+      // try next port
+    }
+  }
+  return null;
 }
 
 

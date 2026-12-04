@@ -1,6 +1,12 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { initHubUserZoom, installHubPerfBlackbox, mountHubApp } from "@tool-workspace/hub-ui";
+import {
+  initHubUserZoom,
+  installHubChunkReloadGuard,
+  installHubPerfBlackbox,
+  mountHubApp,
+} from "@tool-workspace/hub-ui";
+import packageJson from "../package.json";
 import { App } from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { setupHubUi } from "./lib/hub-ui-setup";
@@ -25,6 +31,7 @@ import "./features/profiles/stealth-profile-detail-modal.css";
 clearOfflineModeStorage();
 
 initHubUserZoom();
+installHubChunkReloadGuard({ currentVersion: packageJson.version });
 // Freeze/crash diagnostics readable cross-window (PWA/tab share localStorage).
 installHubPerfBlackbox({ code: "P0003" });
 setupHubUi();

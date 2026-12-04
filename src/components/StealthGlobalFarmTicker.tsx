@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from "react";
 import { Activity } from "lucide-react";
 import { fetchFarmApi, type MobileFarmExecutionBoardData } from "../views/mobile-farm/mobile-farm-stream";
+import { subscribeStealthLiveEvents } from "../lib/stealth-live-events";
 
 /**
  * Compact cross-tab header badge mounted inside StealthTabHeaderActions so active Mobile Farm tasks
@@ -28,9 +29,13 @@ export const StealthGlobalFarmTicker = memo(function StealthGlobalFarmTicker({
       }
     };
     void pull();
-    const timer = window.setInterval(() => void pull(), 15_000);
+    const offSse = subscribeStealthLiveEvents("mobile-farm", () => {
+      void pull();
+    });
+    const timer = window.setInterval(() => void pull(), 60_000);
     return () => {
       alive = false;
+      offSse();
       window.clearInterval(timer);
     };
   }, [visible]);

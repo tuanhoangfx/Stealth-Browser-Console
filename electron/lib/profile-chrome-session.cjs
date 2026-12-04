@@ -1,18 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-
-function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
-function writeJson(file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(data), "utf8");
-}
+const { readJson, writeJson } = require("./profile-chrome-json.cjs");
 
 /**
  * Chromium shows "Restore pages?" when exit_type is Crashed / unclean shutdown.

@@ -39,17 +39,24 @@ function ensureProfileChromeOmniboxSearchPrefs(userDataDir) {
   let changed = 0;
 
   const localStateFile = path.join(base, "Local State");
-  const localState = readJson(localStateFile) || {};
-  if (localState.dns_interception_checks_enabled !== false) {
-    localState.dns_interception_checks_enabled = false;
-    changed += 1;
+  const localStateExists = fs.existsSync(localStateFile);
+  const parsedLocalState = readJson(localStateFile);
+  if (parsedLocalState || !localStateExists) {
+    const localState = parsedLocalState || {};
+    let lsChanged = false;
+    if (localState.dns_interception_checks_enabled !== false) {
+      localState.dns_interception_checks_enabled = false;
+      lsChanged = true;
+      changed += 1;
+    }
+    localState.browser = localState.browser || {};
+    if (Number(localState.browser.intranet_redirect_behavior) !== INTRANET_REDIRECT_BEHAVIOR) {
+      localState.browser.intranet_redirect_behavior = INTRANET_REDIRECT_BEHAVIOR;
+      lsChanged = true;
+      changed += 1;
+    }
+    if (lsChanged) writeJson(localStateFile, localState);
   }
-  localState.browser = localState.browser || {};
-  if (Number(localState.browser.intranet_redirect_behavior) !== INTRANET_REDIRECT_BEHAVIOR) {
-    localState.browser.intranet_redirect_behavior = INTRANET_REDIRECT_BEHAVIOR;
-    changed += 1;
-  }
-  if (changed) writeJson(localStateFile, localState);
 
   if (!hasSignedSecurePreferences(base)) {
     const prefs = readJson(prefsFile) || {};

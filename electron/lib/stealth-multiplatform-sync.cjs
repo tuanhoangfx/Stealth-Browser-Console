@@ -1254,9 +1254,13 @@ async function syncProfilePlatformsToP0020IfChanged({
         rowRestrictionServices ? { restrictedServices: rowRestrictionServices } : null,
         svcLower,
       );
+    const hasTerminalDeactivatedMarker = /(?:chatgpt_account_deactivated|account_deactivated|deleted\s+or\s+deactivated|Deactivated\s*\()/i.test(
+      `${String(row?.note || "")} ${String(row?.plan_issue || "")} ${String(row?.quota_status || "")}`,
+    );
     const isRestrictedOrDisabledRow =
       (rowStatusLower === "disable" && (!isGoogleFamilyService(svcLower) || rowRestrictionAppliesToService)) ||
       rowStatusLower === "banned" ||
+      ((svcLower === "chatgpt" || svcLower === "sora openai") && hasTerminalDeactivatedMarker) ||
       ((rowStatusLower === "check_phone" || rowStatusLower === "check_mail" || rowStatusLower === "checkpoint_qr" || rowSnapStatusLower === "challenged") &&
         !(isGoogleFamilyService(svcLower) && hasVerifiedGoogleAuth) &&
         !(isMicrosoftFamilyService(svcLower) && hasVerifiedMicrosoftAuth)) ||
@@ -1304,6 +1308,7 @@ async function syncProfilePlatformsToP0020IfChanged({
       verifiedAiMethod,
       verifiedElevenLabsOnboarding,
       verifiedCapcutConnectsCount,
+      verifiedCapcutSubscription,
     } = await verifyRowPlatformAndAiSession({
       row,
       svcLower,
@@ -1430,13 +1435,17 @@ async function syncProfilePlatformsToP0020IfChanged({
         (Boolean(aiUidSpec) &&
           Boolean(verifiedAiServerUid) &&
           verifiedAiServerUid !== "nextauth_jwe_verified"));
+    const hasVerifiedChatGptEmailMatch =
+      (svcLower !== "chatgpt" && svcLower !== "sora openai") ||
+      verifiedAiMethod === "chatgpt_api_auth_session";
     const needsRowStatusPromotion =
       match.loggedIn &&
       !fbForcedOverride &&
       (!isRestrictedOrDisabledRow || (svcLower === "facebook" && hasVerifiedFacebookAuth)) &&
       (!isGoogleFamilyService(svcLower) || (isLiveWindow && hasVerifiedGoogleLiveTab) || hasVerifiedGoogleAuth) &&
       (!isMicrosoftFamilyService(svcLower) || (isLiveWindow && hasVerifiedMicrosoftLiveTab) || hasVerifiedMicrosoftAuth) &&
-      ["check_phone", "check_mail", "checkpoint_qr", "appeal", "disable", "error", "wrong_2fa", "incorrect_info", "not_logged_in", "logged_in", ""].includes(rowStatus) &&
+      hasVerifiedChatGptEmailMatch &&
+      ["check_phone", "check_mail", "checkpoint_qr", "appeal", "error", "wrong_2fa", "incorrect_info", "not_logged_in", "logged_in", ""].includes(rowStatus) &&
       (!(svcLower === "facebook" && rowStatus === "appeal") || hasVerifiedFacebookAuth);
 
     const existingRowNote = String(row.note || "").trim();
@@ -1563,6 +1572,7 @@ async function syncProfilePlatformsToP0020IfChanged({
       verifiedAiMethod,
       verifiedElevenLabsOnboarding,
       verifiedCapcutConnectsCount,
+      verifiedCapcutSubscription,
       cachedGoogleHttpVerify,
       cachedMicrosoftHttpVerify,
       hasVerifiedGoogleLiveTab,
@@ -1622,15 +1632,51 @@ async function syncProfilePlatformsToP0020IfChanged({
     }
 
     try {
+      let shouldSkipStaleNotLoggedInPatch = false;
       if (patchBody && typeof patchBody.stealth_snapshot === "object" && patchBody.stealth_snapshot) {
         const latestRes = await fetch(
-          `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&select=stealth_snapshot,mail_forward&limit=1`,
+          `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&select=account,status,stealth_status,updated_at,stealth_snapshot,mail_forward&limit=1`,
           { headers, signal: AbortSignal.timeout(3500) },
         ).catch(() => null);
         if (latestRes?.ok) {
           const latestRows = await latestRes.json().catch(() => null);
           const latestRow = Array.isArray(latestRows) && latestRows[0] ? latestRows[0] : null;
-          if (latestRow?.stealth_snapshot) {
+          if (!match.loggedIn && latestRow) {
+            const latestAccountLower = String(latestRow.account || "").trim().toLowerCase();
+            const actualLower = String(match.actualAccount || "").trim().toLowerCase();
+            const isConcurrentSelfMatch = Boolean(
+              match.resultCode === "account_mismatch" &&
+                actualLower &&
+                latestAccountLower &&
+                actualLower === latestAccountLower,
+            );
+            const latestSnap =
+              latestRow.stealth_snapshot && typeof latestRow.stealth_snapshot === "object"
+                ? latestRow.stealth_snapshot
+                : null;
+            const latestIsLoggedIn =
+              String(latestRow.stealth_status || "").toLowerCase() === "logged_in" ||
+              latestSnap?.logged_in === true ||
+              String(latestSnap?.status || "").toLowerCase() === "logged_in";
+            const latestTsMs = Math.max(
+              Date.parse(String(latestRow.updated_at || "")) || 0,
+              Date.parse(String(latestSnap?.checked_at || "")) || 0,
+              Date.parse(String(latestSnap?.onboarded_at || "")) || 0,
+              Date.parse(String(latestSnap?.grok_email_migrated_at || "")) || 0,
+              Date.parse(String(latestSnap?.email_migrated_at || "")) || 0,
+            );
+            const staleReadTsMs = Math.max(
+              Date.parse(String(row.updated_at || "")) || 0,
+              Date.parse(String(curSnap?.checked_at || "")) || 0,
+            );
+            const isFreshOnboardedLoggedIn =
+              latestIsLoggedIn && latestTsMs > staleReadTsMs && Date.now() - latestTsMs <= 180_000;
+            if (isConcurrentSelfMatch || isFreshOnboardedLoggedIn) {
+              shouldSkipStaleNotLoggedInPatch = true;
+              resolvedRows.push({ ...row, ...latestRow });
+            }
+          }
+          if (!shouldSkipStaleNotLoggedInPatch && latestRow?.stealth_snapshot) {
             patchBody.stealth_snapshot = mergePreserveNewerForwardingSnapshot(
               patchBody.stealth_snapshot,
               latestRow.stealth_snapshot,
@@ -1644,6 +1690,9 @@ async function syncProfilePlatformsToP0020IfChanged({
             }
           }
         }
+      }
+      if (shouldSkipStaleNotLoggedInPatch) {
+        continue;
       }
       const patchRes = await fetch(
         `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&user_id=eq.${encodeURIComponent(userId)}`,

@@ -25,8 +25,11 @@ const listProfileBrowserPids = (...args) => getOrphanModule().listProfileBrowser
 const readDevToolsActivePort = (...args) => getOrphanModule().readDevToolsActivePort(...args);
 const resolveBrowserPidByDebugPort = (...args) => getOrphanModule().resolveBrowserPidByDebugPort(...args);
 const findLiveHeadedBrowserPidNative = (...args) => getOrphanModule().findLiveHeadedBrowserPidNative?.(...args) || 0;
+const listLiveHeadedProfileDirsNative = (...args) => getOrphanModule().listLiveHeadedProfileDirsNative?.(...args) || [];
 const reapUntrackedHeadlessBrowsersNative = (...args) =>
   getOrphanModule().reapUntrackedHeadlessBrowsersNative?.(...args) || { scanned: 0, killed: 0, rootTrees: 0 };
+const appendChromeKillAudit = (...args) => getOrphanModule().appendChromeKillAudit?.(...args);
+const getProcessExitCodeNative = (...args) => getOrphanModule().getProcessExitCodeNative?.(...args) || null;
 const {
   purgeLegacyProfileIdentityChrome,
   trimClosedProfileDisposableCache,
@@ -48,6 +51,145 @@ function getMultiplatformSyncModule() {
 }
 function syncProfileWindowLiveCdpStateToP0020(...args) {
   return getMultiplatformSyncModule().syncProfileWindowLiveCdpStateToP0020?.(...args);
+}
+const AUTH_FAST_SYNC_HOST_RE =
+  /(?:^|\.)(?:facebook|google|gmail|youtube|live|outlook|hotmail|microsoft|microsoftonline|tiktok|chatgpt|openai|claude|cursor|capcut|elevenlabs|grok|x|twitter|instagram|perplexity)\.com$|(?:^|\.)(?:claude\.ai|elevenlabs\.io)$/i;
+const PRIMARY_AUTH_COOKIE_NAMES = new Set([
+  "c_user",
+  "xs",
+  "SID",
+  "SAPISID",
+  "__Secure-1PSID",
+  "__Secure-3PSID",
+  "LSID",
+  "__Host-1PLSID",
+  "RPSSecAuth",
+  "__Host-MSAAUTH",
+  "__Host-MSAAUTHP",
+  "ESTSAUTH",
+  "ESTSAUTHPERSISTENT",
+  "MSPAuth",
+  "WLSSC",
+  "sessionid",
+  "sessionid_ss",
+  "sid_tt",
+  "uid_tt",
+  "auth_token",
+  "__Secure-next-auth.session-token",
+  "sessionKey",
+  "WorkosCursorSessionToken",
+  "sso",
+]);
+
+function computeAuthCookieSignature(cookies) {
+  if (!Array.isArray(cookies) || cookies.length === 0) return "";
+  const parts = [];
+  for (const c of cookies) {
+    if (!c || !PRIMARY_AUTH_COOKIE_NAMES.has(c.name)) continue;
+    const val = String(c.value || "").trim();
+    if (!val || val === "0" || val.toLowerCase() === "disabled") continue;
+    const dom = String(c.domain || "").replace(/^\./, "").toLowerCase();
+    parts.push(`${dom}:${c.name}=${val.slice(0, 28)}`);
+  }
+  if (parts.length === 0) return "";
+  parts.sort();
+  return parts.join("|");
+}
+
+function clearSessionTimers(session) {
+  if (!session) return;
+  if (session.watchdog) {
+    clearInterval(session.watchdog);
+    session.watchdog = null;
+  }
+  if (session.focusLiveSyncTimer) {
+    clearInterval(session.focusLiveSyncTimer);
+    session.focusLiveSyncTimer = null;
+  }
+  if (session.focusLiveSyncInitTimer) {
+    clearTimeout(session.focusLiveSyncInitTimer);
+    session.focusLiveSyncInitTimer = null;
+  }
+  if (session.trailingLiveNavTimer) {
+    clearTimeout(session.trailingLiveNavTimer);
+    session.trailingLiveNavTimer = null;
+  }
+}
+
+async function probeFocusSessionLiveSync(id, session) {
+  if (!session?.alive || !session.focusOnly || session.headless || session.shadowLane) return false;
+  const debugPort = Number(session.debugPort) || 0;
+  if (debugPort <= 0) return false;
+  const code = String(session.profileCode || extractProfileCode(session.profile?.name, id) || "")
+    .trim()
+    .padStart(4, "0");
+  if (!/^\d{4}$/.test(code) || /^[89]\d{3}$/.test(code)) return false;
+  if (session._focusLiveProbeInFlight) return false;
+  session._focusLiveProbeInFlight = true;
+  try {
+    const syncMod = getMultiplatformSyncModule();
+    const fetchTargets = syncMod.fetchLiveCdpPageTargetsByPort;
+    const fetchCookies = syncMod.fetchLiveCdpCookiesByPort;
+    const syncFn = syncMod.syncProfilePlatformsToP0020IfChanged;
+    if (typeof fetchCookies !== "function" || typeof syncFn !== "function") return false;
+
+    const targets =
+      typeof fetchTargets === "function" ? await fetchTargets(debugPort, 900).catch(() => []) : [];
+    const tabSig = Array.isArray(targets)
+      ? targets
+          .map((t) => `${String(t?.url || "")}::${String(t?.title || "")}`)
+          .sort()
+          .join("|")
+      : "";
+    const tabSigChanged = tabSig !== String(session.lastFocusTabSig || "");
+    const hasAuthHostTab =
+      Array.isArray(targets) &&
+      targets.some((t) => {
+        try {
+          const host = new URL(String(t?.url || "")).hostname.toLowerCase();
+          return AUTH_FAST_SYNC_HOST_RE.test(host);
+        } catch {
+          return false;
+        }
+      });
+    const nowMs = Date.now();
+    const shouldProbeCookies =
+      !session.initialFocusLiveProbed ||
+      tabSigChanged ||
+      (hasAuthHostTab && nowMs - Number(session.lastFocusCookieProbeAt || 0) >= 15_000);
+    if (!shouldProbeCookies) return false;
+
+    session.lastFocusTabSig = tabSig;
+    session.lastFocusCookieProbeAt = nowMs;
+    const liveRes = await fetchCookies(debugPort, 1500).catch(() => null);
+    if (!liveRes?.ok || !Array.isArray(liveRes.cookies) || liveRes.cookies.length === 0) return false;
+
+    const nextSig = computeAuthCookieSignature(liveRes.cookies);
+    const prevSig = String(session.lastAuthCookieSig || "");
+    const sigChanged = nextSig !== prevSig && (Boolean(nextSig) || Boolean(prevSig));
+    const needSync = !session.initialFocusLiveProbed || sigChanged || (tabSigChanged && hasAuthHostTab);
+    session.initialFocusLiveProbed = true;
+    session.lastAuthCookieSig = nextSig;
+    if (!needSync) return false;
+
+    session.lastLiveNavSyncAt = nowMs;
+    await Promise.resolve(
+      syncFn({
+        userDataDir: session.userDataDir,
+        profileCode: code,
+        profileId: String(id),
+        cookiePairs: liveRes.cookies,
+        source: "p0003_live_nav",
+        liveCdp: true,
+        debugPort,
+      }),
+    ).catch(() => undefined);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    session._focusLiveProbeInFlight = false;
+  }
 }
 const { bindOmniboxSearchGuard } = require("../lib/omnibox-search-guard.cjs");
 const { isAgentSmokeLaunch } = require("../lib/agent-smoke-mode.cjs");
@@ -107,10 +249,10 @@ function readCachedJsonFile(fp, ttlMs = 2000) {
   _jsonFileCache.set(fp, { at: now, data });
   return data;
 }
-/** Unified >=5s minimum spacing between headless Chromium spawns to prevent simultaneous CreateProcess & NVMe I/O spikes. */
+/** Unified >=1.5s minimum spacing between headless Chromium spawns to prevent simultaneous CreateProcess & NVMe I/O spikes without stalling multi-daemon bursts. */
 const HEADLESS_LAUNCH_MIN_GAP_MS = Math.max(
-  1000,
-  Number(process.env.STEALTH_HEADLESS_LAUNCH_MIN_GAP_MS) || 5000,
+  500,
+  Number(process.env.STEALTH_HEADLESS_LAUNCH_MIN_GAP_MS) || 1500,
 );
 const PROTECTED_USER_PROFILE_CODES = new Set([
   "0001",
@@ -142,8 +284,17 @@ const PROTECTED_USER_PROFILE_CODES = new Set([
   "8001",
   "8002",
   "8003",
+  "8997",
   "8999",
 ]);
+
+function isProtectedUserProfileCode(profileCode) {
+  const code = String(profileCode || "").trim().replace(/^#/, "").padStart(4, "0");
+  if (!/^\d{4}$/.test(code)) return false;
+  if (PROTECTED_USER_PROFILE_CODES.has(code)) return true;
+  const num = Number(code);
+  return Number.isInteger(num) && num >= 8000 && num <= 8999;
+}
 
 function isSupportChatProtectedSession(session) {
   if (!session) return false;
@@ -346,7 +497,7 @@ function isSidecarPidDefinitelyDead(
   if (!Number.isInteger(pid) || pid <= 0) return false;
   if (isPidAliveFn(pid)) return false;
   if (sidecar?.headless !== true) {
-    const liveNativePid = Number(findLiveHeadedFn(userDataDir) || 0);
+    const liveNativePid = Number(findLiveHeadedFn(userDataDir, { forceFresh: true }) || 0);
     if (liveNativePid > 0) return false;
   }
   return true;
@@ -491,14 +642,28 @@ class SessionManager {
     if (!session?.alive || this.#inLaunchGrace(session)) return false;
     if (session.context && isContextAlive(session.context)) return false;
     if (!isSidecarPidDefinitelyDead(session.userDataDir)) return false;
-    if (session.watchdog) {
-      clearInterval(session.watchdog);
-      session.watchdog = null;
+    if (session.headless !== true && findLiveHeadedBrowserPidNative(session.userDataDir, { forceFresh: true }) > 0) {
+      return false;
     }
+    const lastSidecar = readSidecarPid(session.userDataDir);
+    const exitInfo = lastSidecar?.pid ? getProcessExitCodeNative(lastSidecar.pid) : null;
+    clearSessionTimers(session);
     session.alive = false;
     this.#sessions.delete(id);
     removeSidecarPid(session.userDataDir);
-    const closed = profileService.setProfileStatus(id, "closed", { reason: "dead-sidecar-pid" });
+    appendChromeKillAudit({
+      action: "session_pruned_dead_sidecar",
+      profileId: String(id),
+      profileCode: session.profileCode || "",
+      headless: Boolean(session.headless),
+      focusOnly: Boolean(session.focusOnly),
+      sidecarPid: Number(lastSidecar?.pid || 0) || undefined,
+      exitCode: exitInfo || undefined,
+    });
+    const closed = profileService.setProfileStatus(id, "closed", {
+      reason: "dead-sidecar-pid",
+      headless: Boolean(session.headless),
+    });
     this.#emitSessionChange(id, closed, "closed");
     return true;
   }
@@ -540,32 +705,38 @@ class SessionManager {
     if (!this.#userDataRoot) return false;
     try {
       const primaryUserDataDir = profileDataDir(this.#userDataRoot, id);
-      if (profileDirHasLock(primaryUserDataDir)) {
-        let sidecar = readSidecarPid(primaryUserDataDir);
-        const hasLiveHeaded =
-          (sidecar && sidecar.headless === false) || findLiveHeadedBrowserPidNative(primaryUserDataDir) > 0;
-        if (hasLiveHeaded) {
-          sidecar = readSidecarPid(primaryUserDataDir) || sidecar;
-          const profile = profileService.getProfile(id);
-          const livePort = Number(sidecar?.debugPort || readDevToolsActivePort(primaryUserDataDir) || 0);
-          this.#sessions.set(id, {
-            context: null,
-            userDataDir: primaryUserDataDir,
-            alive: true,
-            debugPort: livePort,
-            profile,
-            profileCode: profile ? extractProfileCode(profile.name, profile.id) : "",
-            focusOnly: true,
-            headless: false,
-            launchedAt: Date.now(),
-          });
-          this.#bindFocusOnlyLifecycle(id, primaryUserDataDir);
-          if (profile && profile.status !== "running") {
-            const running = profileService.setProfileStatus(id, "running");
-            this.#emitSessionChange(id, running, "running");
-          }
-          return true;
+      const hasLock = profileDirHasLock(primaryUserDataDir);
+      let sidecar = readSidecarPid(primaryUserDataDir);
+      const sidecarHeadedAlive = Boolean(
+        sidecar && sidecar.headless === false && Number(sidecar.pid) > 0 && isPidProcessAlive(Number(sidecar.pid)),
+      );
+      const nativeHeadedPid = sidecarHeadedAlive
+        ? Number(sidecar.pid)
+        : Number(findLiveHeadedBrowserPidNative(primaryUserDataDir, { forceFresh: hasLock }) || 0);
+      if (nativeHeadedPid > 0 || (hasLock && sidecar && sidecar.headless === false && nativeHeadedPid > 0)) {
+        sidecar = readSidecarPid(primaryUserDataDir) || sidecar;
+        const profile = profileService.getProfile(id);
+        const livePort = Number(sidecar?.debugPort || readDevToolsActivePort(primaryUserDataDir) || 0);
+        const prevSess = this.#sessions.get(id);
+        if (prevSess) clearSessionTimers(prevSess);
+        this.#sessions.set(id, {
+          context: null,
+          userDataDir: primaryUserDataDir,
+          alive: true,
+          debugPort: livePort,
+          browserPid: nativeHeadedPid || Number(sidecar?.pid) || 0,
+          profile,
+          profileCode: profile ? extractProfileCode(profile.name, profile.id) : "",
+          focusOnly: true,
+          headless: false,
+          launchedAt: Number(prevSess?.launchedAt) || Date.now(),
+        });
+        this.#bindFocusOnlyLifecycle(id, primaryUserDataDir);
+        if (profile && profile.status !== "running") {
+          const running = profileService.setProfileStatus(id, "running", { headless: false });
+          this.#emitSessionChange(id, running, "running");
         }
+        return true;
       }
     } catch {
       /* ignore */
@@ -1035,19 +1206,46 @@ class SessionManager {
   }
 
   #bindFocusOnlyLifecycle(id, userDataDir) {
+    const preExisting = this.#sessions.get(id);
+    if (preExisting) clearSessionTimers(preExisting);
     const watchdog = setInterval(() => {
       void (async () => {
         const session = this.#sessions.get(id);
         if (!session?.alive || !session.focusOnly) {
+          clearSessionTimers(session);
           clearInterval(watchdog);
           return;
         }
+        if (findLiveHeadedBrowserPidNative(userDataDir, { forceFresh: true }) > 0) return;
         const alive = await hasProfileBrowserProcess(userDataDir);
         if (alive) return;
-        if (session.watchdog) clearInterval(session.watchdog);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        if (findLiveHeadedBrowserPidNative(userDataDir, { forceFresh: true }) > 0) return;
+        if (await hasProfileBrowserProcess(userDataDir)) return;
+        const latestSess = this.#sessions.get(id);
+        if (latestSess !== session || !latestSess?.alive) {
+          clearInterval(watchdog);
+          return;
+        }
+        const sidecar = readSidecarPid(userDataDir);
+        const exitInfo = getProcessExitCodeNative(session.browserPid || sidecar?.pid || 0);
+        clearSessionTimers(session);
+        clearInterval(watchdog);
         session.alive = false;
         this.#sessions.delete(id);
-        const next = profileService.setProfileStatus(id, "closed", { reason: "watchdog" });
+        removeSidecarPid(userDataDir);
+        appendChromeKillAudit({
+          action: "focus_only_exited",
+          profileId: String(id),
+          profileCode: session.profileCode || "",
+          callerId: session.callerId || "",
+          trackedPid: Number(session.browserPid || sidecar?.pid || 0) || undefined,
+          exitCode: exitInfo || undefined,
+        });
+        const next = profileService.setProfileStatus(id, "closed", {
+          reason: "watchdog",
+          headless: false,
+        });
         this.#emitSessionChange(id, next, "closed");
         try {
           this.#schedulePostCloseCacheTrim(id, userDataDir);
@@ -1057,7 +1255,38 @@ class SessionManager {
       })();
     }, SESSION_WATCHDOG_MS);
     const session = this.#sessions.get(id);
-    if (session) session.watchdog = watchdog;
+    if (session) {
+      clearSessionTimers(session);
+      session.watchdog = watchdog;
+      const code = String(session.profileCode || extractProfileCode(session.profile?.name, id) || "")
+        .trim()
+        .padStart(4, "0");
+      if (
+        Number(session.debugPort) > 0 &&
+        !session.headless &&
+        !session.shadowLane &&
+        /^\d{4}$/.test(code) &&
+        !/^[89]\d{3}$/.test(code) &&
+        !process.env.NODE_TEST_CONTEXT
+      ) {
+        const initTimer = setTimeout(() => {
+          const cur = this.#sessions.get(id);
+          if (cur) void probeFocusSessionLiveSync(id, cur);
+        }, 2500);
+        if (typeof initTimer.unref === "function") initTimer.unref();
+        const liveTimer = setInterval(() => {
+          const cur = this.#sessions.get(id);
+          if (!cur?.alive || !cur.focusOnly) {
+            clearInterval(liveTimer);
+            return;
+          }
+          void probeFocusSessionLiveSync(id, cur);
+        }, 4500);
+        if (typeof liveTimer.unref === "function") liveTimer.unref();
+        session.focusLiveSyncInitTimer = initTimer;
+        session.focusLiveSyncTimer = liveTimer;
+      }
+    }
   }
 
   async #tryAttachOrFocusOrphan(profile, userDataDir, { skipStartupUrl = false } = {}) {
@@ -1212,7 +1441,7 @@ class SessionManager {
    */
   reconcileActiveStatuses({ force = false } = {}) {
     const nowMs = Date.now();
-    if (!force && this._lastReconcileAt && nowMs - this._lastReconcileAt < 2500) {
+    if (!force && this._lastReconcileAt && nowMs - this._lastReconcileAt < 10_000) {
       return false;
     }
     this._lastReconcileAt = nowMs;
@@ -1227,7 +1456,7 @@ class SessionManager {
       }
       if (!session.focusOnly && session.context && !this.#inLaunchGrace(session) && !isContextAlive(session.context)) {
         if (session.headless !== true && session.userDataDir && findLiveHeadedBrowserPidNative(session.userDataDir) > 0) {
-          if (session.watchdog) clearInterval(session.watchdog);
+          clearSessionTimers(session);
           session.context = null;
           session.focusOnly = true;
           this.#bindFocusOnlyLifecycle(id, session.userDataDir);
@@ -1238,7 +1467,7 @@ class SessionManager {
             () => undefined,
           );
         } else {
-          if (session.watchdog) clearInterval(session.watchdog);
+          clearSessionTimers(session);
           session.alive = false;
           this.#sessions.delete(id);
           removeSidecarPid(session.userDataDir);
@@ -1254,6 +1483,51 @@ class SessionManager {
           forcePriority: true,
         }).catch(() => undefined);
         changed = true;
+      }
+    }
+
+    // (0b) Adopt external live headed Chrome windows (e.g. Windows Taskbar PWAs `--app-id=...`)
+    // so P0003 UI/API shows `running` accurately and prevents agents from colliding with them.
+    if (
+      !this._untrackedSweepSuperseded &&
+      process.env.STEALTH_DEV_ISOLATED !== "1" &&
+      !process.env.NODE_TEST_CONTEXT &&
+      (!this._lastTaskbarHeadedAdoptAt || nowMs - this._lastTaskbarHeadedAdoptAt >= 15_000)
+    ) {
+      this._lastTaskbarHeadedAdoptAt = nowMs;
+      try {
+        const profilesRoot = profileDataDir(this.#userDataRoot, "_probe").replace(/[\\/]_probe$/, "");
+        const liveHeaded = listLiveHeadedProfileDirsNative(profilesRoot);
+        for (const item of Array.isArray(liveHeaded) ? liveHeaded : []) {
+          const id = String(item?.profileId || "").trim();
+          if (!id) continue;
+          const existing = this.#sessions.get(id);
+          if (existing?.alive) continue;
+          if (existing) clearSessionTimers(existing);
+          const prof = profileService.getProfile(id);
+          if (!prof) continue;
+          const profileCode = extractProfileCode(prof.name, id);
+          this.#sessions.set(id, {
+            context: null,
+            userDataDir: item.userDataDir,
+            primaryUserDataDir: item.userDataDir,
+            alive: true,
+            debugPort: Number(item.debugPort) || 0,
+            browserPid: Number(item.pid) || 0,
+            profile: prof,
+            profileCode,
+            focusOnly: true,
+            headless: false,
+            shadowLane: false,
+            callerId: "user:headed:taskbar",
+            launchedAt: nowMs,
+            lastActivityAt: nowMs,
+          });
+          this.#bindFocusOnlyLifecycle(id, item.userDataDir);
+          changed = true;
+        }
+      } catch {
+        /* best-effort taskbar adoption */
       }
     }
 
@@ -1317,7 +1591,9 @@ class SessionManager {
     for (const [id, session] of this.#sessions.entries()) {
       if (!session.alive) continue;
       if (!runningInDbSet.has(String(id))) {
-        const next = profileService.setProfileStatus(id, "running");
+        const next = profileService.setProfileStatus(id, "running", {
+          headless: Boolean(session.headless),
+        });
         if (next) this.#emitSessionChange(id, next, "running");
         runningInDbSet.add(String(id));
         changed = true;
@@ -1326,7 +1602,9 @@ class SessionManager {
     for (const [id, session] of this.#agentSessions.entries()) {
       if (!session.alive) continue;
       if (!runningInDbSet.has(String(id))) {
-        const next = profileService.setProfileStatus(id, "running");
+        const next = profileService.setProfileStatus(id, "running", {
+          headless: true,
+        });
         if (next) this.#emitSessionChange(id, next, "running");
         runningInDbSet.add(String(id));
         changed = true;
@@ -1334,10 +1612,36 @@ class SessionManager {
     }
     // (b) DB đánh dấu active nhưng không còn session sống → set closed (dọn trạng thái treo).
     // Khi Dev dùng chung DB với Prod (:6003), không tự đóng các row đang chạy bên Prod nếu Dev không giữ session đó.
+    // Khi :6003 dùng Split Agent Worker (:6004) trên cùng SQLite DB, tuyệt đối không đóng các row đang sống trên :6004.
     const isSharedDevSecondary =
       process.env.STEALTH_DEV_ISOLATED === "1" && process.env.STEALTH_ISOLATE_DEV_DB !== "1";
+    let workerAliveIds = new Set();
+    let workerSnapshotFresh = true;
+    const splitWorkerEnabled =
+      !isSharedDevSecondary &&
+      process.env.STEALTH_AGENT_WORKER !== "1" &&
+      process.env.STEALTH_ENABLE_SPLIT_WORKER_6004 === "1" &&
+      !process.env.NODE_TEST_CONTEXT;
+    if (splitWorkerEnabled) {
+      try {
+        const {
+          getCachedWorkerSessions,
+          hasFreshWorkerSessionsSnapshot,
+        } = require("../lib/worker-sessions-bridge.cjs");
+        const workerSessions = getCachedWorkerSessions({ triggerRefresh: true }) || [];
+        workerSnapshotFresh = Boolean(hasFreshWorkerSessionsSnapshot?.());
+        workerAliveIds = new Set(
+          workerSessions.map((r) => String(r?.id || r?.profileId || "")).filter(Boolean),
+        );
+      } catch {
+        workerSnapshotFresh = false;
+      }
+    }
     const openingStaleMs = 5_000;
     for (const row of activeRows) {
+      const rowId = String(row.id || "");
+      if (workerAliveIds.has(rowId)) continue;
+      if (splitWorkerEnabled && !workerSnapshotFresh) continue;
       if (row.status === "opening") {
         if (this.isRunning(row.id)) continue;
         if (isSharedDevSecondary) continue;
@@ -1350,7 +1654,17 @@ class SessionManager {
       }
       if (!this.isRunning(row.id) && !this.isUserInteractiveSession(row.id)) {
         if (isSharedDevSecondary) continue;
-        const next = profileService.setProfileStatus(row.id, "closed", { reason: "reconcile" });
+        if (this.#userDataRoot && findLiveHeadedBrowserPidNative(profileDataDir(this.#userDataRoot, row.id), { forceFresh: true }) > 0) {
+          continue;
+        }
+        if (splitWorkerEnabled) {
+          const updatedAt = row.updatedAt ? Date.parse(row.updatedAt) : 0;
+          if (updatedAt && Date.now() - updatedAt < 10_000) continue;
+        }
+        const next = profileService.setProfileStatus(row.id, "closed", {
+          reason: "reconcile",
+          headless: Boolean(row?.headless),
+        });
         this.#emitSessionChange(row.id, next, "closed");
         changed = true;
       }
@@ -1374,7 +1688,7 @@ class SessionManager {
       const session = sessionMap.get(id);
       if (!session || session.context !== context) return;
 
-      if (session.watchdog) clearInterval(session.watchdog);
+      clearSessionTimers(session);
       session.alive = false;
       sessionMap.delete(id);
       const siblingAlive = Boolean(siblingMap.get(id)?.alive);
@@ -1423,49 +1737,6 @@ class SessionManager {
           }
         })();
       }, 400);
-    };
-
-    const AUTH_FAST_SYNC_HOST_RE =
-      /(?:^|\.)(?:facebook|google|gmail|youtube|live|outlook|hotmail|microsoft|microsoftonline|tiktok|chatgpt|openai|claude|cursor|capcut|elevenlabs|grok|x|twitter|instagram|perplexity)\.com$|(?:^|\.)(?:claude\.ai|elevenlabs\.io)$/i;
-    const PRIMARY_AUTH_COOKIE_NAMES = new Set([
-      "c_user",
-      "xs",
-      "SID",
-      "SAPISID",
-      "__Secure-1PSID",
-      "__Secure-3PSID",
-      "LSID",
-      "__Host-1PLSID",
-      "RPSSecAuth",
-      "__Host-MSAAUTH",
-      "__Host-MSAAUTHP",
-      "ESTSAUTH",
-      "ESTSAUTHPERSISTENT",
-      "MSPAuth",
-      "WLSSC",
-      "sessionid",
-      "sessionid_ss",
-      "sid_tt",
-      "uid_tt",
-      "auth_token",
-      "__Secure-next-auth.session-token",
-      "sessionKey",
-      "WorkosCursorSessionToken",
-      "sso",
-    ]);
-    const computeAuthCookieSignature = (cookies) => {
-      if (!Array.isArray(cookies) || cookies.length === 0) return "";
-      const parts = [];
-      for (const c of cookies) {
-        if (!c || !PRIMARY_AUTH_COOKIE_NAMES.has(c.name)) continue;
-        const val = String(c.value || "").trim();
-        if (!val || val === "0" || val.toLowerCase() === "disabled") continue;
-        const dom = String(c.domain || "").replace(/^\./, "").toLowerCase();
-        parts.push(`${dom}:${c.name}=${val.slice(0, 28)}`);
-      }
-      if (parts.length === 0) return "";
-      parts.sort();
-      return parts.join("|");
     };
 
     const bindPageClose = (page) => {
@@ -1686,7 +1957,7 @@ class SessionManager {
   async #dropSession(id) {
     const session = this.#sessions.get(id);
     if (!session) return;
-    if (session.watchdog) clearInterval(session.watchdog);
+    clearSessionTimers(session);
     session.alive = false;
     this.#sessions.delete(id);
     markProfileChromeCleanExit(session.userDataDir);
@@ -1708,7 +1979,7 @@ class SessionManager {
   async #dropAgentSession(id) {
     const session = this.#agentSessions.get(id);
     if (!session) return;
-    if (session.watchdog) clearInterval(session.watchdog);
+    clearSessionTimers(session);
     session.alive = false;
     this.#agentSessions.delete(id);
     markProfileChromeCleanExit(session.userDataDir);
@@ -1750,13 +2021,23 @@ class SessionManager {
     }
   }
 
-  async #closeFocusOnlySession(session, { forcePriority = true } = {}) {
+  async #closeFocusOnlySession(
+    session,
+    { forcePriority = true, allowKillHeadedUser = false, allowTaskbarPwa = false, source = "closeFocusOnlySession" } = {},
+  ) {
+    if (!allowKillHeadedUser && !allowTaskbarPwa) {
+      const liveHeadedPid = findLiveHeadedBrowserPidNative(session?.userDataDir, { forceFresh: true });
+      if (liveHeadedPid > 0) return { skipped: "user_interactive_session", pid: liveHeadedPid };
+    }
     if (Number(session?.debugPort) > 0) {
       await this.#tryGracefulCdpClose(Number(session.debugPort));
     }
     if (await hasProfileBrowserProcess(session.userDataDir).catch(() => true)) {
       await killOrphanProfileBrowser(session.userDataDir, {
         forcePriority,
+        allowKillHeadedUser,
+        allowTaskbarPwa,
+        source,
         debugPortHint: session.debugPort,
       });
     }
@@ -1818,7 +2099,7 @@ class SessionManager {
       const context = browser.contexts()[0];
       if (!context || !isContextAlive(context)) return false;
 
-      if (session?.watchdog) clearInterval(session.watchdog);
+      clearSessionTimers(session);
       bindOmniboxSearchGuard(context);
       if (profile?.humanize !== false) {
         void applyHumanizeToContext(context, { humanize: true });
@@ -2190,10 +2471,7 @@ class SessionManager {
       attached = await this.#tryAttachOrFocusOrphan(profile, userDataDir, { skipStartupUrl });
     }
     if (attached) {
-      if (!callerWantsHeaded) {
-      await this.#waitHeadlessLaunchSlot();
-    }
-    await this.#enforceRunningCap(profile);
+      await this.#enforceRunningCap(profile);
       return attached;
     }
 
@@ -2403,16 +2681,29 @@ class SessionManager {
     if (typeof session.agentLoginWatch.unref === "function") session.agentLoginWatch.unref();
   }
 
-  async #closeSingleSession(id, session, sessionMap, { isShadowLane = false, forcePriority = false } = {}) {
+  async #closeSingleSession(
+    id,
+    session,
+    sessionMap,
+    { isShadowLane = false, forcePriority = false, allowKillHeadedUser = false, allowTaskbarPwa = false, source = "closeSingleSession" } = {},
+  ) {
     if (!session) return;
-    if (session.watchdog) clearInterval(session.watchdog);
+    if (!isShadowLane && !allowKillHeadedUser && !allowTaskbarPwa && session.headless !== true) {
+      return;
+    }
+    clearSessionTimers(session);
     session.alive = false;
     sessionMap.delete(id);
     const closeCode = session.profileCode || extractProfileCode(session.profile?.name, id);
     const primaryDir = session.primaryUserDataDir || profileDataDir(this.#userDataRoot, id) || session.userDataDir;
 
     if (session.focusOnly) {
-      await this.#closeFocusOnlySession(session, { forcePriority });
+      await this.#closeFocusOnlySession(session, {
+        forcePriority,
+        allowKillHeadedUser,
+        allowTaskbarPwa,
+        source,
+      });
       removeStaleProfileLocks(session.userDataDir);
     } else {
       if (session.context) {
@@ -2451,6 +2742,9 @@ class SessionManager {
       ) {
         await killOrphanProfileBrowser(session.userDataDir, {
           forcePriority,
+          allowKillHeadedUser: Boolean(!isShadowLane && allowKillHeadedUser),
+          allowTaskbarPwa: Boolean(!isShadowLane && allowTaskbarPwa),
+          source,
           debugPortHint: session.debugPort,
         });
       }
@@ -2473,7 +2767,8 @@ class SessionManager {
     }
   }
 
-  async close(profileId, { ignoreIfUserInteractive = false, agentOnly = false, force = false, forcePriority = false } = {}) {
+  async close(profileId, opts = {}) {
+    const { ignoreIfUserInteractive = false, agentOnly = false, force = false, forcePriority = false } = opts || {};
     const id = String(profileId);
     const isAgentCaller = Boolean(agentOnly || ignoreIfUserInteractive || isAgentSmokeLaunch());
     const agentSession = this.#agentSessions.get(id);
@@ -2533,7 +2828,7 @@ class SessionManager {
         });
       }
       if ((userSession?.alive && userSession.headless !== true) || this.isUserInteractiveSession(id)) {
-        const runningProfile = profileService.setProfileStatus(id, "running");
+        const runningProfile = profileService.setProfileStatus(id, "running", { headless: false });
         if (runningProfile) this.#emitSessionChange(id, runningProfile, "running");
         return {
           ok: true,
@@ -2543,21 +2838,52 @@ class SessionManager {
         };
       }
       if (userSession?.alive && userSession.headless === true) {
+        if (
+          userSession.userDataDir &&
+          findLiveHeadedBrowserPidNative(userSession.userDataDir, { forceFresh: true }) > 0
+        ) {
+          userSession.headless = false;
+          const runningProfile = profileService.setProfileStatus(id, "running", { headless: false });
+          if (runningProfile) this.#emitSessionChange(id, runningProfile, "running");
+          return {
+            ok: true,
+            skipped: "user_interactive_session",
+            status: "running",
+            profile: runningProfile,
+          };
+        }
         await this.#closeSingleSession(id, userSession, this.#sessions, {
           isShadowLane: false,
           forcePriority,
+          allowKillHeadedUser: false,
+          allowTaskbarPwa: false,
+          source: "agent_close",
         });
       }
-      const next = profileService.setProfileStatus(id, "closed", { reason: "profile_close" });
+      const next = profileService.setProfileStatus(id, "closed", { reason: "profile_close", headless: true });
       this.#emitSessionChange(id, next, "profile_close");
       return { ok: true, status: "closed", profile: next };
     }
 
     // 2. Called by User UI: close User Headed session first; if no User Headed session is open, close Agent Shadow session.
     if (userSession) {
+      const isTaskbarAdopted = userSession.callerId === "user:headed:taskbar";
+      if (isTaskbarAdopted && !opts?.explicitUserClose && !opts?.allowTaskbarPwa) {
+        const runningProfile = profileService.setProfileStatus(id, "running", { headless: false });
+        if (runningProfile) this.#emitSessionChange(id, runningProfile, "running");
+        return {
+          ok: true,
+          skipped: "protected_taskbar_pwa",
+          status: "running",
+          profile: runningProfile,
+        };
+      }
       await this.#closeSingleSession(id, userSession, this.#sessions, {
         isShadowLane: false,
         forcePriority: true,
+        allowKillHeadedUser: true,
+        allowTaskbarPwa: Boolean(!isTaskbarAdopted || opts?.explicitUserClose || opts?.allowTaskbarPwa),
+        source: opts?.explicitUserClose ? "user_ui_explicit_close" : "user_ui_close",
       });
       if (this.#agentSessions.get(id)?.alive) {
         const runningProfile = profileService.setProfileStatus(id, "running");
@@ -2568,6 +2894,9 @@ class SessionManager {
       await this.#closeSingleSession(id, agentSession, this.#agentSessions, {
         isShadowLane: true,
         forcePriority: true,
+        allowKillHeadedUser: false,
+        allowTaskbarPwa: false,
+        source: "user_close_shadow",
       });
     }
 
@@ -2679,14 +3008,14 @@ class SessionManager {
     /* Standing order 2026-08-27: never auto-close headed user windows, even at 100 running. */
     if (!keepProfile || !launchMeta(keepProfile).headless) return;
     const keepId = String(keepProfile.id || "");
-    let configuredMaxHeadless = 8;
+    let configuredMaxHeadless = 40;
     try {
       const { getMaxHeadlessSessions } = require("../lib/app-settings.cjs");
-      configuredMaxHeadless = Math.min(12, Number(getMaxHeadlessSessions()) || 8);
+      configuredMaxHeadless = Math.min(100, Number(getMaxHeadlessSessions()) || 40);
     } catch {
-      configuredMaxHeadless = Number(process.env.STEALTH_MAX_HEADLESS_SESSIONS) || 8;
+      configuredMaxHeadless = Number(process.env.STEALTH_MAX_HEADLESS_SESSIONS) || 40;
     }
-    const MAX_CONCURRENT_HEADLESS = Math.max(1, Math.min(20, Math.round(configuredMaxHeadless)));
+    const MAX_CONCURRENT_HEADLESS = Math.max(1, Math.min(100, Math.round(configuredMaxHeadless)));
     const MIN_EVICT_AGE_MS = 15_000;
     const now = Date.now();
     const isPidAlive = (pid) => {
@@ -2733,10 +3062,10 @@ class SessionManager {
     } catch {
       /* ignore */
     }
-    // 1. Per-Agent / Per-Daemon Concurrency Ceiling (default: max 3 profiles per Agent/Daemon caller)
+    // 1. Per-Agent / Per-Daemon Concurrency Ceiling (default: max 8 profiles per Agent/Daemon caller)
     const MAX_PER_CALLER = Math.max(
       1,
-      Math.min(20, Number(process.env.STEALTH_MAX_HEADLESS_PER_CALLER) || 3),
+      Math.min(20, Number(process.env.STEALTH_MAX_HEADLESS_PER_CALLER) || 8),
     );
     const callerId = resolveSessionCallerId(keepProfile);
     const sameCallerUnlocked = [];
@@ -2762,10 +3091,10 @@ class SessionManager {
       if (resolveSessionCallerId(session) !== callerId) continue;
       const codeStr = String(session.profileCode || "").slice(0, 4).padStart(4, "0");
       const codeNum = Number(codeStr);
-      if (PROTECTED_USER_PROFILE_CODES.has(codeStr) || (Number.isInteger(codeNum) && codeNum >= 8000 && codeNum < 9000)) {
+      if (isProtectedUserProfileCode(codeStr)) {
         continue;
       }
-      if (session.userDataDir && findLiveHeadedBrowserPidNative(session.userDataDir) > 0) {
+      if (session.userDataDir && findLiveHeadedBrowserPidNative(session.userDataDir, { forceFresh: true }) > 0) {
         session.headless = false;
         continue;
       }
@@ -2782,16 +3111,14 @@ class SessionManager {
       }
     }
     sameCallerUnlocked.sort((a, b) => a.lastActive - b.lastActive);
-    sameCallerLocked.sort((a, b) => a.lastActive - b.lastActive);
-    const sameCallerCandidates = [...sameCallerUnlocked, ...sameCallerLocked];
-    if (sameCallerCandidates.length >= MAX_PER_CALLER) {
-      const callerEvict = sameCallerCandidates.slice(0, sameCallerCandidates.length - MAX_PER_CALLER + 1);
+    if (sameCallerUnlocked.length >= MAX_PER_CALLER) {
+      const callerEvict = sameCallerUnlocked.slice(0, sameCallerUnlocked.length - MAX_PER_CALLER + 1);
       for (const item of callerEvict) {
         await this.close(item.id, {
           agentOnly: item.agentOnly,
           ignoreIfUserInteractive: true,
           force: true,
-          forcePriority: true,
+          forcePriority: false,
         }).catch(() => undefined);
       }
     }
@@ -2817,12 +3144,12 @@ class SessionManager {
       if (priorityLockedCodes.has(codeStr) || priorityLockedIds.has(id)) continue;
       const codeNum = Number(codeStr);
       if (
-        PROTECTED_USER_PROFILE_CODES.has(codeStr) ||
+        isProtectedUserProfileCode(codeStr) ||
         (Number.isInteger(codeNum) && codeNum >= 8000 && codeNum <= 9999)
       ) {
         continue;
       }
-      if (session.userDataDir && findLiveHeadedBrowserPidNative(session.userDataDir) > 0) {
+      if (session.userDataDir && findLiveHeadedBrowserPidNative(session.userDataDir, { forceFresh: true }) > 0) {
         session.headless = false;
         continue;
       }
@@ -2989,7 +3316,15 @@ class SessionManager {
       const cdp = await session.context.newCDPSession(page);
       const { windowId, bounds } = await cdp.send("Browser.getWindowForTarget");
       let wa = null;
+      let allDisplayBounds = [];
       try {
+        const { screen } = require("electron");
+        if (screen && typeof screen.getAllDisplays === "function") {
+          allDisplayBounds = screen
+            .getAllDisplays()
+            .map((d) => d?.bounds || d?.workArea)
+            .filter((b) => b && Number.isFinite(b.x) && Number.isFinite(b.y) && b.width > 0 && b.height > 0);
+        }
         const { resolveTargetDisplayWorkArea } = require("../lib/app-settings.cjs");
         wa = resolveTargetDisplayWorkArea(session.profile?.targetMonitor)?.workArea || null;
       } catch {
@@ -2999,14 +3334,17 @@ class SessionManager {
       if (wa && Number.isFinite(wa.x) && Number.isFinite(wa.y) && Number.isFinite(wa.width) && Number.isFinite(wa.height)) {
         const curLeft = Number(bounds?.left);
         const curTop = Number(bounds?.top);
-        const onTarget =
+        const curW = Math.max(320, Number(bounds?.width) || 1280);
+        const curH = Math.max(240, Number(bounds?.height) || 800);
+        const cx = curLeft + curW / 2;
+        const cy = curTop + curH / 2;
+        const onAnyConnectedDisplay =
           Number.isFinite(curLeft) &&
           Number.isFinite(curTop) &&
-          curLeft >= wa.x - 16 &&
-          curLeft < wa.x + wa.width &&
-          curTop >= wa.y - 16 &&
-          curTop < wa.y + wa.height;
-        if (!onTarget || bounds?.windowState === "minimized") {
+          (allDisplayBounds.length > 0
+            ? allDisplayBounds.some((b) => cx >= b.x && cx < b.x + b.width && cy >= b.y && cy < b.y + b.height)
+            : curLeft >= -32 && curLeft < 7680 && curTop >= -32 && curTop < 4320);
+        if (!onAnyConnectedDisplay) {
           if (bounds?.windowState === "maximized" || bounds?.windowState === "fullscreen" || bounds?.windowState === "minimized") {
             await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } }).catch(() => undefined);
           }
@@ -3024,6 +3362,8 @@ class SessionManager {
               },
             })
             .catch(() => undefined);
+        } else if (bounds?.windowState === "minimized") {
+          await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } }).catch(() => undefined);
         }
       } else if (bounds?.windowState === "minimized") {
         await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } }).catch(() => undefined);
@@ -3041,7 +3381,7 @@ class SessionManager {
     }
   }
 
-  async closeAll({ headlessOnly = false } = {}) {
+  async closeAll({ headlessOnly = false, includeTaskbar = false } = {}) {
     const onlyHeadless = Boolean(headlessOnly || isAgentSmokeLaunch());
     const agentIds = [...this.#agentSessions.keys()];
     for (const id of agentIds) {
@@ -3051,7 +3391,11 @@ class SessionManager {
     for (const id of ids) {
       const session = this.#sessions.get(id);
       if (onlyHeadless && session?.alive && session.headless !== true) continue;
-      await this.close(id, { ignoreIfUserInteractive: onlyHeadless });
+      if (!includeTaskbar && session?.callerId === "user:headed:taskbar") continue;
+      await this.close(id, {
+        ignoreIfUserInteractive: onlyHeadless,
+        explicitUserClose: Boolean(!onlyHeadless && includeTaskbar),
+      });
     }
   }
 
@@ -3087,4 +3431,6 @@ module.exports = {
   isExemptActiveChatOrTaskSession,
   isReapableHeadlessCode,
   HEADLESS_ACTIVE_TASK_IDLE_TTL_MS,
+  computeAuthCookieSignature,
+  probeFocusSessionLiveSync,
 };

@@ -32,12 +32,15 @@ describe("selectGuardBatch", () => {
 });
 
 describe("guardableRows", () => {
-  it("drops headless, agent pool and dirless rows", () => {
+  it("drops headless, agent pool, customer 8xxx, taskbar PWA, and dirless rows", () => {
     const rows = guardableRows([
       { id: "1", name: "0009", userDataDir: "C:/p/1" },
       { id: "2", name: "0010", userDataDir: "C:/p/2", headless: true },
       { id: "3", name: "9993", userDataDir: "C:/p/3" },
       { id: "4", name: "0011", userDataDir: "" },
+      { id: "5", name: "8000", userDataDir: "C:/p/5" },
+      { id: "6", name: "8999", userDataDir: "C:/p/6" },
+      { id: "7", name: "0018", userDataDir: "C:/p/7", callerId: "user:headed:taskbar" },
     ]);
     assert.deepEqual(
       rows.map((r) => r.name),

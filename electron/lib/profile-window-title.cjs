@@ -193,6 +193,7 @@ function scheduleProfileTaskbarBadgeApply(userDataDir, label, code, opts = {}) {
         pidWaitMs: isReinforce ? 0 : 200,
         hwndWaitMs: 0, // PS apply now polls MainWindowHandle when HintPid set
         focusRetry: !isReinforce,
+        isReinforce,
         icoWarm,
         retryDelaysMs: isReinforce
           ? [0, 250, 600, 1200, 2500]

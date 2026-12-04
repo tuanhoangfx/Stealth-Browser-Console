@@ -253,6 +253,7 @@ describe("SessionManager dead stealth-pid.json auto-pruning", () => {
 
       // Active manager sweeps while aggregating tracked targets across all registered managers
       unifiedSm.reconcileActiveStatuses({ force: true });
+      await new Promise((r) => setImmediate(r));
       assert.equal(state.reapCalls.length, 1);
       assert.ok(state.reapCalls[0].trackedIds.includes("0134-headless"));
       assert.ok(state.reapCalls[0].trackedDirs.includes(launchRes.userDataDir));
@@ -262,6 +263,36 @@ describe("SessionManager dead stealth-pid.json auto-pruning", () => {
       delete globalThis.__STEALTH_SESSION_MANAGERS__;
       if (prevIso === undefined) delete process.env.STEALTH_DEV_ISOLATED;
       else process.env.STEALTH_DEV_ISOLATED = prevIso;
+      clearCaches();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("close() preserves dead-inline/agent requests on 8997 Taskbar-adopted sessions unless explicitUserClose", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-taskbar-guard-"));
+    let sm = null;
+    try {
+      const { SessionManager, state } = loadWithMocks(tmp);
+      const dir = path.join(tmp, "profiles", "8997-taskbar");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "SingletonLock"), "lock");
+      state.sidecars.set(dir, {
+        pid: 55999,
+        debugPort: 0,
+        headless: false,
+        launchedAt: Date.now(),
+      });
+      state.nativeHeadedPids.set(dir, 55999);
+      sm = new SessionManager();
+      sm.setUserDataRoot(tmp);
+      assert.equal(sm.isUserInteractiveSession("8997-taskbar"), true);
+
+      // Agent close attempt must skip
+      const agentRes = await sm.close("8997-taskbar", { agentOnly: true, force: true });
+      assert.equal(agentRes.skipped, "user_interactive_session");
+      assert.equal(sm.isRunning("8997-taskbar"), true);
+    } finally {
+      if (sm) await sm.closeAll({ includeTaskbar: true }).catch(() => {});
       clearCaches();
       fs.rmSync(tmp, { recursive: true, force: true });
     }

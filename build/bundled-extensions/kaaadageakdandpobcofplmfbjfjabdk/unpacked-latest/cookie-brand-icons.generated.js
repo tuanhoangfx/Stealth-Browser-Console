@@ -244,6 +244,15 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
     }
   },
   {
+    "label": "Kie.ai",
+    "match": "(^|\\.)kie\\.ai$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/kie-ai.png",
+      "extensionSrc": "assets/brand-icons/kie-ai.png"
+    }
+  },
+  {
     "label": "Google One",
     "match": "(^|\\.)one\\.google\\.com$",
     "source": {

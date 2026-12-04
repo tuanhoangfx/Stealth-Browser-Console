@@ -16,7 +16,10 @@ let _cachedStealthBridge = null;
 function getStealthBridge() {
   if (_cachedStealthBridge) return Promise.resolve(_cachedStealthBridge);
   if (!_stealthBridgePromise) {
-    const bridgePath = pathToFileURL(path.join(__dirname, "lib", "desktop-runtime-bridge.mjs")).href;
+    const { resolveElectronLibScript } = require("./lib/powershell-exec.cjs");
+    const bridgePath = pathToFileURL(
+      resolveElectronLibScript("desktop-runtime-bridge.mjs", path.join(__dirname, "lib")),
+    ).href;
     _stealthBridgePromise = import(bridgePath)
       .then((mod) => {
         _cachedStealthBridge = mod.createSovereignRuntimeBridge({
@@ -33,6 +36,11 @@ function getStealthBridge() {
 const { checkAuth, getConfiguredToken } = require("./lib/api-auth.cjs");
 const { JobQueue } = require("./lib/job-queue.cjs");
 const { buildRoutes } = require("./api-routes.cjs");
+const {
+  collectMobileFarmExecutionBoard,
+  controlMobileFarmDaemonAsync,
+} = require("./lib/mobile-farm-execution-board.cjs");
+const { getS9SlotLabels, updateS9SlotLabel } = require("./lib/s9-slot-labels.cjs");
 const {
   runWithAgentSmokeRequest,
   parseAgentSmokeFlag,
@@ -79,6 +87,8 @@ function buildHealthPayload({
     ok: true,
     product: "P0003",
     apiPort,
+    pid: process.pid,
+    uptimeSec: Math.round(process.uptime()),
     authRequired: Boolean(authRequired),
     authTelemetry: _cachedStealthBridge?.readHubAuthTelemetry ? _cachedStealthBridge.readHubAuthTelemetry() : null,
     features: ["cdp", "jobs", "plugins", "live-events"],
@@ -198,11 +208,27 @@ function sendJson(res, statusCode, data) {
   res.end(body);
 }
 
+function sendRawJsonBuffer(res, statusCode, buf) {
+  if (res.writableEnded || res.destroyed) return;
+  const bodyBuf = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf || ""), "utf8");
+  const headers = {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+    "Content-Length": bodyBuf.length,
+  };
+  if (statusCode === 413 || statusCode === 408) {
+    headers.Connection = "close";
+  }
+  res.writeHead(statusCode, headers);
+  res.end(bodyBuf);
+}
+
 function sendSse(res) {
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache",
     "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Private-Network": "true",
     Connection: "keep-alive"
   });
   return {
@@ -211,7 +237,7 @@ function sendSse(res) {
   };
 }
 
-const send = { json: sendJson, sse: sendSse };
+const send = { json: sendJson, rawJsonBuffer: sendRawJsonBuffer, sse: sendSse };
 
 function startApiServer({ sessionManager, profileService, userDataRoot = "", port }) {
   const API_PORT = Number(port) || Number(process.env.STEALTH_API_PORT) || DEFAULT_API_PORT;
@@ -274,7 +300,8 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
       res.writeHead(204, {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, POST, PATCH",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Api-Token, X-Stealth-Agent-Smoke"
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Api-Token, X-Stealth-Agent-Smoke",
+        "Access-Control-Allow-Private-Network": "true",
       });
       res.end();
       return;
@@ -346,23 +373,25 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
     if (urlPath.startsWith("/api/mobile-stealth/")) {
       try {
         if (req.method === "GET" && urlPath === "/api/mobile-stealth/execution-board") {
-          const boardModPath = require.resolve("./lib/mobile-farm-execution-board.cjs");
-          delete require.cache[boardModPath];
-          const { collectMobileFarmExecutionBoard } = require(boardModPath);
           return sendJson(res, 200, collectMobileFarmExecutionBoard());
         }
         if (req.method === "POST" && urlPath === "/api/mobile-stealth/daemon-control") {
           const body = await readBody(req);
-          const boardModPath = require.resolve("./lib/mobile-farm-execution-board.cjs");
-          delete require.cache[boardModPath];
-          const { controlMobileFarmDaemon } = require(boardModPath);
-          const out = controlMobileFarmDaemon({ daemonId: body?.daemonId, action: body?.action || "start" });
+          const out = await controlMobileFarmDaemonAsync({
+            daemonId: body?.daemonId,
+            action: body?.action || "start",
+          });
+          if (out?.ok) {
+            try {
+              const { emitStealthLiveSyncEvent } = require("./lib/multiplatform-sync/service-cookie-matchers.cjs");
+              emitStealthLiveSyncEvent({ topic: "mobile-farm", action: "refresh", daemonId: body?.daemonId });
+            } catch {
+              /* ignore */
+            }
+          }
           return sendJson(res, out?.ok ? 200 : 400, out);
         }
         if (urlPath === "/api/mobile-stealth/slot-labels") {
-          const labelsModPath = require.resolve("./lib/s9-slot-labels.cjs");
-          delete require.cache[labelsModPath];
-          const { getS9SlotLabels, updateS9SlotLabel } = require(labelsModPath);
           if (req.method === "GET") {
             const enrichVault = query.get("enrichVault") !== "0";
             const out = await getS9SlotLabels({ enrichVault });
@@ -646,145 +675,62 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
   server.headersTimeout = 60_000;
   server.keepAliveTimeout = 15_000;
 
-  let androidWatchdogTimer = null;
-  let androidWatchdogStarted = false;
-  let peerProxyTimer = null;
-  const ensureLocalAndroidWatchdog = async () => {
-    if (androidWatchdogStarted) return true;
-    try {
-      const { loadAndroidStealthBridge } = require("./lib/android-bridge-loader.cjs");
-      const bridge = await loadAndroidStealthBridge(__dirname);
-      if (bridge && typeof bridge.startMobileHotplugWatcher === "function") {
-        const res = await bridge
-          .startMobileHotplugWatcher({
-            intervalMs: 60_000,
-            hardwareWatchdogIntervalMs: 5 * 60_000,
-            autoProvision: false,
-          })
-          .catch(() => null);
-        if (res?.running) {
-          androidWatchdogStarted = true;
-          if (androidWatchdogTimer) {
-            clearInterval(androidWatchdogTimer);
-            androidWatchdogTimer = null;
-          }
-          return true;
-        }
-      }
-    } catch {
-      /* ignore when bridge unavailable */
+  let supervisorChild = null;
+  let supervisorRestartTimer = null;
+  let supervisorDisposed = false;
+
+  const spawnBackgroundSupervisorsChild = () => {
+    if (supervisorDisposed || supervisorChild) return;
+    if (
+      process.env.STEALTH_DISABLE_ANDROID_WATCHDOG === "1" &&
+      process.env.STEALTH_DISABLE_MOBILE_DAEMONS === "1" &&
+      process.env.STEALTH_DISABLE_PEER_PROXY === "1"
+    ) {
+      return;
     }
-    return false;
-  };
-
-  const resolveWorkspaceScript = (relPath) => {
-    const candidates = [
-      path.resolve(__dirname, "..", "..", relPath),
-      path.join("E:\\Dev\\Tool", relPath),
-    ];
-    return candidates.find((p) => {
-      try {
-        return fs.existsSync(p);
-      } catch {
-        return false;
-      }
-    }) || "";
-  };
-
-  const EXPECTED_PEER_PROXY_VERSION = 2;
-
-  const probePeerProxyHealth = (host, port) =>
-    new Promise((resolve) => {
-      const req = http.request(
-        { hostname: host, port, path: "/api/health", method: "GET", timeout: 1_200 },
-        (r) => {
-          let raw = "";
-          r.on("data", (c) => (raw += c));
-          r.on("end", () => {
-            try {
-              const parsed = JSON.parse(raw);
-              resolve({
-                ok: r.statusCode === 200 && Boolean(parsed?.ok),
-                proxyVersion: Number(parsed?.proxyVersion || 0),
-              });
-            } catch {
-              resolve({ ok: r.statusCode === 200 && raw.includes('"ok":true'), proxyVersion: 0 });
-            }
-          });
-        },
-      );
-      req.on("timeout", () => {
-        req.destroy();
-        resolve({ ok: false, proxyVersion: 0 });
-      });
-      req.on("error", () => resolve({ ok: false, proxyVersion: 0 }));
-      req.end();
-    });
-
-  const triggerPeerProxyReload = (host, port, peerToken) =>
-    new Promise((resolve) => {
-      const req = http.request(
-        {
-          hostname: host,
-          port,
-          path: "/_proxy/reload",
-          method: "POST",
-          timeout: 1_500,
-          headers: peerToken
-            ? { "X-Stealth-Peer-Token": peerToken, Authorization: `Bearer ${peerToken}` }
-            : {},
-        },
-        (r) => {
-          r.resume();
-          r.on("end", () => resolve(r.statusCode === 200));
-        },
-      );
-      req.on("timeout", () => {
-        req.destroy();
-        resolve(false);
-      });
-      req.on("error", () => resolve(false));
-      req.end();
-    });
-
-  const ensureLocalTailscalePeerProxy = async () => {
+    const { resolveElectronLibScript } = require("./lib/powershell-exec.cjs");
+    const supScript = resolveElectronLibScript(
+      "stealth-background-supervisors.cjs",
+      path.join(__dirname, "lib"),
+    );
+    if (!fs.existsSync(supScript)) return;
     try {
-      const proxyHost = String(process.env.P0003_STEALTH_PROXY_HOST || "100.64.234.45").trim();
-      const proxyPort = Number(process.env.P0003_STEALTH_PROXY_PORT || DEFAULT_API_PORT) || DEFAULT_API_PORT;
-      const readEnvLib = resolveWorkspaceScript("scripts\\lib\\read-env-file.cjs");
-      const proxyScript = resolveWorkspaceScript("scripts\\p0003-stealth-tailscale-proxy.mjs");
-      const winShellLib = resolveWorkspaceScript("scripts\\lib\\win-shell-env.cjs");
-      if (!proxyScript || !winShellLib) return false;
-
-      const devRoot = path.resolve(proxyScript, "..", "..", "..");
-      let peerTok = String(process.env.P0003_STEALTH_PEER_TOKEN || process.env.STEALTH_API_TOKEN || "").trim();
-      if (!peerTok && readEnvLib) {
-        try {
-          const { readSharedEnv } = require(readEnvLib);
-          const sharedEnv = readSharedEnv(devRoot);
-          peerTok = String(sharedEnv.P0003_STEALTH_PEER_TOKEN || sharedEnv.STEALTH_API_TOKEN || "").trim();
-        } catch {}
-      }
-
-      const health = await probePeerProxyHealth(proxyHost, proxyPort);
-      if (health.ok) {
-        if (health.proxyVersion > 0 && health.proxyVersion < EXPECTED_PEER_PROXY_VERSION && peerTok) {
-          await triggerPeerProxyReload(proxyHost, proxyPort, peerTok).catch(() => {});
-        }
-        return true;
-      }
-
-      if (!peerTok && process.env.P0003_STEALTH_PROXY_ALLOW_OPEN !== "1") return false;
-
-      const { ensureHiddenNodew, startHiddenDetachedProcess } = require(winShellLib);
-      const nodew = ensureHiddenNodew();
-      startHiddenDetachedProcess(nodew, [proxyScript], {
-        cwd: devRoot,
-        logFile: path.join(devRoot, ".cache", "p0003-stealth-tailscale-proxy.log"),
+      const { spawn } = require("node:child_process");
+      const child = spawn(process.execPath, [supScript], {
+        cwd: path.resolve(__dirname, ".."),
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"],
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: "1",
+          STEALTH_API_PORT: String(API_PORT),
+        },
       });
-      return true;
-    } catch {
-      return false;
+      supervisorChild = child;
+      child.stdout?.on("data", (chunk) => {
+        const line = String(chunk || "").trim();
+        if (line.includes("Auto-restarted Mobile Farm daemons")) {
+          try {
+            const { emitStealthLiveSyncEvent } = require("./lib/multiplatform-sync/service-cookie-matchers.cjs");
+            emitStealthLiveSyncEvent({ topic: "mobile-farm", action: "refresh" });
+          } catch {
+            /* ignore */
+          }
+        }
+      });
+      child.once("exit", () => {
+        if (supervisorChild === child) supervisorChild = null;
+        if (!supervisorDisposed) {
+          supervisorRestartTimer = setTimeout(() => {
+            supervisorRestartTimer = null;
+            spawnBackgroundSupervisorsChild();
+          }, 15_000);
+          if (typeof supervisorRestartTimer.unref === "function") supervisorRestartTimer.unref();
+        }
+      });
+      if (typeof child.unref === "function") child.unref();
+    } catch (err) {
+      console.warn(`[BrowserHub] Background supervisor spawn error: ${err?.message || err}`);
     }
   };
 
@@ -792,29 +738,24 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
     const mode = getConfiguredToken() ? "auth=token" : "auth=open";
     console.log(`[BrowserHub] API running → http://${API_HOST}:${API_PORT} (${mode}, concurrency=${concurrency})`);
     if (API_PORT === DEFAULT_API_PORT && !process.env.NODE_TEST_CONTEXT) {
-      if (process.env.STEALTH_DISABLE_ANDROID_WATCHDOG !== "1") {
-        const bootDelay = setTimeout(() => void ensureLocalAndroidWatchdog(), 15_000);
-        if (typeof bootDelay.unref === "function") bootDelay.unref();
-        androidWatchdogTimer = setInterval(() => void ensureLocalAndroidWatchdog(), 5 * 60_000);
-        if (typeof androidWatchdogTimer.unref === "function") androidWatchdogTimer.unref();
-      }
-      if (process.env.STEALTH_DISABLE_PEER_PROXY !== "1") {
-        const peerBoot = setTimeout(() => void ensureLocalTailscalePeerProxy(), 3_000);
-        if (typeof peerBoot.unref === "function") peerBoot.unref();
-        peerProxyTimer = setInterval(() => void ensureLocalTailscalePeerProxy(), 5 * 60_000);
-        if (typeof peerProxyTimer.unref === "function") peerProxyTimer.unref();
-      }
+      const bootTimer = setTimeout(spawnBackgroundSupervisorsChild, 2_500);
+      if (typeof bootTimer.unref === "function") bootTimer.unref();
     }
   });
 
   server.on("close", () => {
-    if (androidWatchdogTimer) {
-      clearInterval(androidWatchdogTimer);
-      androidWatchdogTimer = null;
+    supervisorDisposed = true;
+    if (supervisorRestartTimer) {
+      clearTimeout(supervisorRestartTimer);
+      supervisorRestartTimer = null;
     }
-    if (peerProxyTimer) {
-      clearInterval(peerProxyTimer);
-      peerProxyTimer = null;
+    if (supervisorChild && !supervisorChild.killed) {
+      try {
+        supervisorChild.kill();
+      } catch {
+        /* ignore */
+      }
+      supervisorChild = null;
     }
   });
 

@@ -418,7 +418,7 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
     }
     const MAX_PER_CALLER = Math.max(
       1,
-      Math.min(10, Number(process.env.STEALTH_MAX_HEADLESS_PER_CALLER || 3) || 3),
+      Math.min(20, Number(process.env.STEALTH_MAX_HEADLESS_PER_CALLER || 8) || 8),
     );
     const callerId = normalizeAgentCallerId(callerIdInput || getAgentCallerId() || "agent:inline");
     try {
@@ -432,17 +432,23 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
         if (r.headless !== true && r.shadowLane !== true) continue;
         const code = extractProfileCode(r.name || "", rid) || "";
         const num = Number(code);
-        if (
-          !r.shadowLane &&
-          ((Number.isInteger(num) &&
-            ((num >= 1 && num <= 21) ||
-              num === 59 ||
-              num === 69 ||
-              num === 120 ||
-              num === 4220 ||
-              (num >= 8000 && num < 9000))) ||
-            sessionManager.isUserInteractiveSession(rid))
-        ) {
+        const isCustomer8xxx = Boolean(Number.isInteger(num) && num >= 8000 && num < 9000);
+        const isReservedNonCustomerCode = Boolean(
+          Number.isInteger(num) &&
+            ((num >= 1 && num <= 21) || num === 59 || num === 69 || num === 120 || num === 4220),
+        );
+        let hasLiveHeaded = sessionManager.isUserInteractiveSession(rid);
+        if (!hasLiveHeaded && isReservedNonCustomerCode && r.userDataDir) {
+          try {
+            const { findLiveHeadedBrowserPidNative } = require("../lib/profile-browser-orphan.cjs");
+            if (typeof findLiveHeadedBrowserPidNative === "function" && findLiveHeadedBrowserPidNative(r.userDataDir) > 0) {
+              hasLiveHeaded = true;
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        if (isCustomer8xxx || hasLiveHeaded) {
           continue;
         }
         const rec = activityMap.get(rid);
@@ -453,32 +459,29 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
           isCodePriorityLocked(code, 0, rid) || globalThis.__stealthActiveOpenUrlProfiles?.has(rid),
         );
         const supportChatProtected = Boolean(r.supportChatProtected);
+        const locked = isCodeLockedByActiveAgent(code, rid);
         const cand = {
           id: rid,
           code,
           lastActive,
           launchedAt,
-          locked: isCodeLockedByActiveAgent(code, rid),
+          locked,
           priorityLocked,
           supportChatProtected,
           shadowLane: Boolean(r.shadowLane),
           callerId: rowCallerId,
         };
-        if (rowCallerId === callerId && !supportChatProtected) {
+        if (rowCallerId === callerId && !supportChatProtected && !priorityLocked && !locked) {
           callerCandidates.push(cand);
         }
         if (launchedAt > 0 && now - launchedAt < 6_000) continue;
         if (Number.isInteger(num) && num >= 9000 && num <= 9999 && now - lastActive < 180_000) continue;
-        if (priorityLocked || supportChatProtected) continue;
+        if (priorityLocked || supportChatProtected || locked) continue;
         candidates.push(cand);
       }
       const evictedIds = new Set();
       if (callerCandidates.length >= MAX_PER_CALLER) {
-        callerCandidates.sort((a, b) => {
-          if (a.priorityLocked !== b.priorityLocked) return a.priorityLocked ? 1 : -1;
-          if (a.locked !== b.locked) return a.locked ? 1 : -1;
-          return a.lastActive - b.lastActive;
-        });
+        callerCandidates.sort((a, b) => a.lastActive - b.lastActive);
         const oldest = callerCandidates[0];
         const shouldThrottle = Boolean(oldest && now - oldest.lastActive < 20_000);
         const callerToEvict = callerCandidates.slice(0, callerCandidates.length - MAX_PER_CALLER + 1);
@@ -488,7 +491,7 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
           await unifiedSm
             .close(item.id, {
               force: true,
-              forcePriority: !item.priorityLocked,
+              forcePriority: false,
               agentOnly: item.shadowLane,
               ignoreIfUserInteractive: true,
             })
@@ -842,17 +845,56 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
     ) {
       sessionManager._lastListRunningReconcileAt = now;
       try {
-        for (const activeRow of profileService.listActiveProfileIds()) {
-          if (!activeRow?.id || aliveIds.has(String(activeRow.id))) continue;
-          if (sessionManager.isUserInteractiveSession(String(activeRow.id))) continue;
-          if (activeRow.status === "opening") {
-            const updatedMs = activeRow.updatedAt ? Date.parse(activeRow.updatedAt) : 0;
-            if (updatedMs && now - updatedMs < 5000) continue;
+        let workerAliveIds = new Set();
+        let workerSnapshotFresh = true;
+        const splitWorkerEnabled =
+          process.env.STEALTH_AGENT_WORKER !== "1" &&
+          process.env.STEALTH_ENABLE_SPLIT_WORKER_6004 === "1" &&
+          !process.env.NODE_TEST_CONTEXT;
+        if (splitWorkerEnabled) {
+          try {
+            const {
+              getCachedWorkerSessions,
+              hasFreshWorkerSessionsSnapshot,
+            } = require("../lib/worker-sessions-bridge.cjs");
+            const workerRows = getCachedWorkerSessions({ triggerRefresh: true }) || [];
+            workerSnapshotFresh = Boolean(hasFreshWorkerSessionsSnapshot?.());
+            workerAliveIds = new Set(
+              workerRows.map((r) => String(r?.id || r?.profileId || "")).filter(Boolean),
+            );
+          } catch {
+            workerSnapshotFresh = false;
           }
-          profileService.setProfileStatus(activeRow.id, "closed", { reason: "reconcile" });
-          const rowCode = extractProfileCode(activeRow?.name || "", String(activeRow.id)) || "";
-          if (rowCode) {
-            drainReadyDeferredQueue({ sessionManager, profileService, targetCodes: [rowCode] });
+        }
+        if (!splitWorkerEnabled || workerSnapshotFresh) {
+          let findLiveHeadedFresh = null;
+          let resolveProfileDirFn = null;
+          try {
+            ({ findLiveHeadedBrowserPidNative: findLiveHeadedFresh } = require("../lib/profile-browser-orphan.cjs"));
+            ({ profileDataDir: resolveProfileDirFn } = require("../engine/cloak-browser-engine.cjs"));
+          } catch {
+            /* ignore */
+          }
+          const resolvedRoot = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
+          for (const activeRow of profileService.listActiveProfileIds()) {
+            const rid = String(activeRow?.id || "");
+            if (!rid || aliveIds.has(rid) || workerAliveIds.has(rid)) continue;
+            if (sessionManager.isUserInteractiveSession(rid)) continue;
+            if (findLiveHeadedFresh && resolveProfileDirFn && resolvedRoot) {
+              const rowDir = resolveProfileDirFn(resolvedRoot, rid);
+              if (rowDir && findLiveHeadedFresh(rowDir, { forceFresh: true }) > 0) continue;
+            }
+            const updatedMs = activeRow.updatedAt ? Date.parse(activeRow.updatedAt) : 0;
+            if (activeRow.status === "opening" && updatedMs && now - updatedMs < 5000) continue;
+            if (splitWorkerEnabled && updatedMs && now - updatedMs < 10_000) continue;
+            profileService.setProfileStatus(activeRow.id, "closed", {
+              reason: "reconcile",
+              headless: Boolean(activeRow?.headless),
+            });
+            const rowCode = extractProfileCode(activeRow?.name || "", rid) || "";
+            if (rowCode) {
+              drainReadyDeferredQueue({ sessionManager, profileService, targetCodes: [rowCode] });
+            }
           }
         }
       } catch {
@@ -899,9 +941,24 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
       return { ok: false, skipped: "locked-by-active-agent", code };
     }
     const isAgentCaller = Boolean(opts?.agentOnly || opts?.ignoreIfUserInteractive || isAgentSmokeLaunch());
-    if (isAgentCaller && sessionManager.isUserInteractiveSession(pid)) {
+    const checkUserInteractiveFresh = () => {
+      if (sessionManager.isUserInteractiveSession(pid)) return true;
+      try {
+        const { findLiveHeadedBrowserPidNative } = require("../lib/profile-browser-orphan.cjs");
+        const { profileDataDir } = require("../engine/cloak-browser-engine.cjs");
+        const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
+        if (root && pid && findLiveHeadedBrowserPidNative(profileDataDir(root, pid), { forceFresh: true }) > 0) {
+          return true;
+        }
+      } catch {
+        /* ignore */
+      }
+      return false;
+    };
+    const is8xxxProfile = /^#?8\d{3}$/.test(String(code || "").trim());
+    if (isAgentCaller && checkUserInteractiveFresh()) {
       recentHeadlessMap.delete(pid);
-      const runningProfile = profileService?.setProfileStatus?.(pid, "running");
+      const runningProfile = profileService?.setProfileStatus?.(pid, "running", { headless: false });
       return {
         ok: true,
         skipped: "user_interactive_session",
@@ -909,13 +966,13 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
         profile: runningProfile,
       };
     }
-    if (isAgentCaller && pid) {
+    if (isAgentCaller && pid && !is8xxxProfile && !checkUserInteractiveFresh()) {
       recentHeadlessMap.set(pid, Date.now());
     }
     let res = await unifiedSm.close(pid, opts).catch(() => null);
     if (hasLegacyHeadedSession(pid)) {
       if (isAgentCaller) {
-        const runningProfile = profileService?.setProfileStatus?.(pid, "running");
+        const runningProfile = profileService?.setProfileStatus?.(pid, "running", { headless: false });
         return {
           ok: true,
           skipped: "user_interactive_session",
@@ -924,7 +981,7 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
         };
       }
       res = await legacySm.close(pid, opts);
-    } else if (legacySm.isRunning(pid)) {
+    } else if (legacySm.isRunning(pid) && !checkUserInteractiveFresh()) {
       await legacySm.close(pid, { ...opts, agentOnly: true, force: true }).catch(() => null);
     }
     if (res?.status === "closed" && !sessionManager.isUserInteractiveSession(pid)) {
@@ -985,6 +1042,17 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
             win.webContents.send("profile:session", { profile: enrichedProf, event: ev });
           }
         }
+        try {
+          const { emitStealthLiveSyncEvent } = require("../lib/multiplatform-sync/service-cookie-matchers.cjs");
+          emitStealthLiveSyncEvent({
+            topic: "runtime",
+            event: ev,
+            profileId: pid,
+            headless: Boolean(enrichedProf?.headless),
+          });
+        } catch {
+          /* ignore SSE emit error */
+        }
       } catch {
         /* ignore */
       }
@@ -993,19 +1061,57 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
     /* ignore */
   }
 
-  sessionManager._idleGuardHotPatchedV16 = true;
-  sessionManager._workerMemoryGuardStartedV1 = true;
-  if (!globalThis.__STEALTH_DEFERRED_DRAIN_TIMER__) {
-    const drainTimer = setInterval(() => {
+  if (typeof unifiedSm.reconcileActiveStatuses === "function") {
+    const boundReconcile = function hotPatchedReconcileActiveStatuses(opts = {}) {
+      let changed = Boolean(unifiedSm.reconcileActiveStatuses(opts));
       try {
-        drainReadyDeferredQueue({ sessionManager, profileService });
+        if (
+          process.env.STEALTH_DEV_ISOLATED !== "1" &&
+          !process.env.NODE_TEST_CONTEXT &&
+          profileService &&
+          typeof profileService.listActiveProfileIds === "function"
+        ) {
+          const { listLiveHeadedProfileDirsNative } = require("../lib/profile-browser-orphan.cjs");
+          const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
+          const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
+          const profilesRoot = resolveProfilesRoot(root);
+          for (const item of listLiveHeadedProfileDirsNative(profilesRoot)) {
+            const prof = profileService.getProfile(item.profileId);
+            if (prof && prof.status !== "running") {
+              profileService.setProfileStatus(item.profileId, "running", { headless: false });
+              changed = true;
+            }
+          }
+        }
       } catch {
         /* ignore */
       }
-    }, 60_000);
-    drainTimer.unref?.();
-    globalThis.__STEALTH_DEFERRED_DRAIN_TIMER__ = drainTimer;
+      return changed;
+    };
+    sessionManager._origReconcileActiveStatuses = boundReconcile;
+    sessionManager.reconcileActiveStatuses = boundReconcile;
+    sessionManager.syncProfileStatuses = boundReconcile;
   }
+
+  sessionManager._idleGuardHotPatchedV16 = true;
+  sessionManager._workerMemoryGuardStartedV1 = true;
+  if (globalThis.__STEALTH_DEFERRED_DRAIN_TIMER__) {
+    try {
+      clearInterval(globalThis.__STEALTH_DEFERRED_DRAIN_TIMER__);
+    } catch {
+      /* ignore */
+    }
+    globalThis.__STEALTH_DEFERRED_DRAIN_TIMER__ = null;
+  }
+  const drainTimer = setInterval(() => {
+    try {
+      drainReadyDeferredQueue({ sessionManager, profileService });
+    } catch {
+      /* ignore */
+    }
+  }, 60_000);
+  drainTimer.unref?.();
+  globalThis.__STEALTH_DEFERRED_DRAIN_TIMER__ = drainTimer;
   try {
     const { startAgentWorkerMemoryGuard } = require("../lib/agent-worker-memory-guard.cjs");
     startAgentWorkerMemoryGuard({

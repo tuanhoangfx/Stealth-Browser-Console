@@ -297,4 +297,82 @@ describe("SessionManager Fast-Spawn + Lazy CDP + Graceful Close", () => {
       fs.rmSync(rootDir, { recursive: true, force: true });
     }
   });
+
+  it("probeFocusSessionLiveSync syncs focusOnly headed auth changes via live CDP and skips 8xxx/9xxx", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "sm-focus-live-"));
+    try {
+      clearSessionManagerCaches();
+      const syncRel = "../lib/stealth-multiplatform-sync.cjs";
+      const syncAbs = require.resolve(syncRel);
+      const origSyncCache = require.cache[syncAbs];
+      const mockSyncState = {
+        targets: [{ url: "https://www.google.com/?authuser=0", title: "Google" }],
+        cookies: [
+          { domain: ".google.com", name: "SID", value: "g.a000FAmhX-initial-cookie-value" },
+          { domain: ".google.com", name: "SAPISID", value: "NNjoCw-oZH7Arr0z/AUK2" },
+        ],
+        syncCalls: [],
+      };
+      require.cache[syncAbs] = {
+        id: syncAbs,
+        filename: syncAbs,
+        loaded: true,
+        exports: {
+          syncProfileWindowLiveCdpStateToP0020: () => {},
+          fetchLiveCdpPageTargetsByPort: async () => mockSyncState.targets,
+          fetchLiveCdpCookiesByPort: async () => ({ ok: true, cookies: mockSyncState.cookies }),
+          syncProfilePlatformsToP0020IfChanged: async (payload) => {
+            mockSyncState.syncCalls.push(payload);
+            return { ok: true, patchedCount: 1 };
+          },
+        },
+      };
+      try {
+        const { probeFocusSessionLiveSync } = require("./session-manager.cjs");
+        const session1109 = {
+          alive: true,
+          focusOnly: true,
+          headless: false,
+          shadowLane: false,
+          debugPort: 51838,
+          profileCode: "1109",
+          userDataDir: path.join(rootDir, "1109"),
+          profile: { id: "uuid-1109", name: "1109" },
+        };
+
+        // 1. Initial probe syncs immediately
+        assert.equal(await probeFocusSessionLiveSync("uuid-1109", session1109), true);
+        assert.equal(mockSyncState.syncCalls.length, 1);
+        assert.equal(mockSyncState.syncCalls[0].source, "p0003_live_nav");
+        assert.equal(mockSyncState.syncCalls[0].liveCdp, true);
+        assert.equal(mockSyncState.syncCalls[0].debugPort, 51838);
+
+        // 2. Unchanged tab + cookies -> skips redundant sync
+        assert.equal(await probeFocusSessionLiveSync("uuid-1109", session1109), false);
+        assert.equal(mockSyncState.syncCalls.length, 1);
+
+        // 3. User finishes login -> URL & SID rotate -> immediate live sync
+        mockSyncState.targets = [{ url: "https://mail.google.com/mail/u/0/#inbox", title: "Inbox" }];
+        mockSyncState.cookies = [
+          { domain: ".google.com", name: "SID", value: "g.a000FgmhXx-new-logged-in-sid" },
+          { domain: ".google.com", name: "SAPISID", value: "NNjoCw-oZH7Arr0z/AUK2" },
+        ];
+        assert.equal(await probeFocusSessionLiveSync("uuid-1109", session1109), true);
+        assert.equal(mockSyncState.syncCalls.length, 2);
+
+        // 4. Customer 8xxx & ephemeral 9xxx profiles must be skipped
+        for (const blockedCode of ["8001", "9991"]) {
+          const blockedSess = { ...session1109, profileCode: blockedCode, profile: { id: blockedCode, name: blockedCode } };
+          assert.equal(await probeFocusSessionLiveSync(blockedCode, blockedSess), false);
+        }
+        assert.equal(mockSyncState.syncCalls.length, 2);
+      } finally {
+        if (origSyncCache) require.cache[syncAbs] = origSyncCache;
+        else delete require.cache[syncAbs];
+      }
+    } finally {
+      clearSessionManagerCaches();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const {
   readProfileSpaStorageSummary,
   matchServiceSpaStorage,
@@ -25,6 +26,85 @@ const {
 
 function isTwitterFamilyService(svcName) {
   return /^(twitter \(x\)|twitter|x)$/i.test(String(svcName || "").trim());
+}
+
+/**
+ * Probes CapCut's `/commerce/v1/subscription/user_info` endpoint so live-nav / window-close
+ * syncs also refresh `has_team_pro`, `capcut_space_id`, `vip_source`, and `team_expires_at`
+ * instead of leaving stale values from an earlier team.
+ */
+async function probeCapCutWorkspaceSubscriptionViaHttp(cookieHeader) {
+  const ck = String(cookieHeader || "").trim();
+  if (!/\b(?:sessionid|sessionid_ss|sid_tt)=/i.test(ck)) return null;
+  try {
+    const td = Math.floor(Date.now() / 1000);
+    const path = "/commerce/v1/subscription/user_info";
+    const sign = crypto
+      .createHash("md5")
+      .update(`9e2c|${path.slice(-7)}|7|5.8.0|${td}||11ac`)
+      .digest("hex")
+      .toLowerCase();
+    const isUs = /(?:store-idc|cc-target-idc)=(?:useast|maliva)/i.test(ck);
+    const origins = isUs
+      ? ["https://commerce-us-ttp2.us.capcut.com", "https://commerce-api-sg.capcut.com"]
+      : ["https://commerce-api-sg.capcut.com", "https://commerce-us-ttp2.us.capcut.com"];
+    for (const origin of origins) {
+      const res = await fetch(`${origin}${path}?aid=348188`, {
+        method: "POST",
+        headers: {
+          Cookie: ck,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          pf: "7",
+          appvr: "5.8.0",
+          "device-time": String(td),
+          "sign-ver": "1",
+          sign,
+          Origin: "https://www.capcut.com",
+          Referer: "https://www.capcut.com/",
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        },
+        body: JSON.stringify({ aid: 348188, scene: "vip" }),
+        signal: AbortSignal.timeout(3500),
+      }).catch(() => null);
+      if (!res || !res.ok) continue;
+      const j = await res.json().catch(() => null);
+      if (!j || String(j.ret) !== "0") continue;
+      const d =
+        j.data && typeof j.data === "object"
+          ? j.data
+          : typeof j.response === "string"
+            ? JSON.parse(j.response)
+            : null;
+      if (!d || typeof d !== "object") continue;
+      const nowMs = Date.now();
+      const personalEndMs = Number(d.end_time || 0) * 1000;
+      const wsInfo = d.workspace_subscribe_info;
+      const ongoingPlans = Array.isArray(wsInfo?.ongoing_plans) ? wsInfo.ongoing_plans : [];
+      const activePlan =
+        ongoingPlans.find((p) => Number(p?.vip_end || 0) * 1000 > nowMs) || ongoingPlans[0] || null;
+      const teamEndMs = Math.max(
+        Number(wsInfo?.vip_real_end || 0) * 1000,
+        Number(activePlan?.vip_end || 0) * 1000,
+      );
+      const hasPersonalPro = Boolean(d.flag) && (!personalEndMs || personalEndMs > nowMs);
+      const hasTeamPro =
+        (Boolean(wsInfo?.flag) || teamEndMs > nowMs) && (!teamEndMs || teamEndMs > nowMs);
+      const isVip = hasPersonalPro || hasTeamPro;
+      return {
+        hasPersonalPro,
+        hasTeamPro,
+        isVip,
+        vipSource: isVip ? 11 : 0,
+        probeSource: hasPersonalPro ? "personal_pro" : hasTeamPro ? "team_pro" : "free",
+        spaceId: activePlan?.workspace_id ? String(activePlan.workspace_id).trim() : null,
+        teamExpiresAt: teamEndMs > nowMs ? new Date(teamEndMs).toISOString() : null,
+      };
+    }
+  } catch {
+    /* ignore transient CapCut commerce probe failure */
+  }
+  return null;
 }
 
 const AI_SERVICE_UID_KEY_MAP = {
@@ -552,12 +632,14 @@ async function discoverAndAutoBindUnassignedP0020Rows({
           const unmaskedEmail = !rawEmail.includes("*") ? normalizeComparableEmail(rawEmail) : "";
           if (uid && uid !== "0") {
             const ccConnects = Array.isArray(ccJson?.data?.connects) ? ccJson.data.connects : [];
+            const subscription = await probeCapCutWorkspaceSubscriptionViaHttp(capcutHdr);
             cachedAiHttpVerify.capcut = {
               ok: true,
               loggedIn: true,
               uid,
               email: unmaskedEmail,
               connectsCount: ccConnects.length,
+              subscription,
               method: "capcut_passport_account_info_api",
             };
             await tryAutoBindUnassignedAiRow("capcut", unmaskedEmail, uid, "capcut_user_id");
@@ -1001,6 +1083,7 @@ async function verifyRowPlatformAndAiSession({
     let verifiedAiMethod = aiUidSpec ? aiUidSpec.method : "";
     let verifiedElevenLabsOnboarding = null;
     let verifiedCapcutConnectsCount = null;
+    let verifiedCapcutSubscription = null;
 
     if (svcLower === "elevenlabs") {
       const hasSignInLiveTab =
@@ -1298,8 +1381,13 @@ async function verifyRowPlatformAndAiSession({
           verifiedAiServerUid = cachedEntry.uid;
           verifiedAiMethod = cachedEntry.method || verifiedAiMethod;
           match.resultCode = verifiedAiMethod;
-          if (svcLower === "capcut" && Number.isFinite(cachedAiHttpVerify.capcut?.connectsCount)) {
-            verifiedCapcutConnectsCount = cachedAiHttpVerify.capcut.connectsCount;
+          if (svcLower === "capcut") {
+            if (Number.isFinite(cachedAiHttpVerify.capcut?.connectsCount)) {
+              verifiedCapcutConnectsCount = cachedAiHttpVerify.capcut.connectsCount;
+            }
+            if (cachedAiHttpVerify.capcut?.subscription) {
+              verifiedCapcutSubscription = cachedAiHttpVerify.capcut.subscription;
+            }
           }
         }
       }
@@ -1370,6 +1458,7 @@ async function verifyRowPlatformAndAiSession({
                     verifiedAiServerUid = uid;
                     verifiedAiMethod = "capcut_passport_account_info_api";
                     match.resultCode = "capcut_passport_account_info_api";
+                    verifiedCapcutSubscription = await probeCapCutWorkspaceSubscriptionViaHttp(ccHdr);
                   }
                   sawExplicitCapcutExpired = false;
                   break;
@@ -1549,6 +1638,20 @@ async function verifyRowPlatformAndAiSession({
                   match.resultCode = "chatgpt_api_auth_session";
                 }
               }
+            } else if (oRes.status === 401 || oRes.status === 403) {
+              const errBody = await oRes.text().catch(() => "");
+              if (/account_deactivated|deactivated|deleted\s+or\s+deactivated/i.test(errBody)) {
+                fbForcedOverride = {
+                  status: "not_logged_in",
+                  banned: true,
+                  resultCode: "account_disabled_banned",
+                  rowStatus: "disable",
+                  evidence: "ChatGPT:/api/auth/session account_deactivated",
+                };
+                match.loggedIn = false;
+                match.resultCode = "account_disabled_banned";
+                verifiedAiServerUid = "";
+              }
             }
           } else if (svcLower === "perplexity") {
             const pRes = await fetch("https://www.perplexity.ai/api/auth/session", {
@@ -1564,6 +1667,10 @@ async function verifyRowPlatformAndAiSession({
         } catch {
           /* ignore transient network error */
         }
+      }
+      if (isCurrentlyDisabledOrBanned && (verifiedAiServerUid === "nextauth_jwe_verified" || verifiedAiMethod === "chatgpt_nextauth_session_cookie")) {
+        verifiedAiServerUid = "";
+        verifiedAiMethod = "";
       }
       if (isCurrentlyDisabledOrBanned && !verifiedAiServerUid) {
         match.loggedIn = false;
@@ -1624,6 +1731,7 @@ async function verifyRowPlatformAndAiSession({
     verifiedAiMethod,
     verifiedElevenLabsOnboarding,
     verifiedCapcutConnectsCount,
+    verifiedCapcutSubscription,
   };
 }
 

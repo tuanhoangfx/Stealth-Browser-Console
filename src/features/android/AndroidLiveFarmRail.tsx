@@ -102,8 +102,8 @@ export const AndroidLiveFarmRail = memo(function AndroidLiveFarmRail({
   const [activeTab, setActiveTab] = useState<"screen" | "slots">("screen");
 
   const pullLiveScreen = useCallback(
-    async (dispId = selectedDisplayId, includeShot = true) => {
-      setLoading(true);
+    async (dispId = selectedDisplayId, includeShot = true, showSpinner = false) => {
+      if (showSpinner) setLoading(true);
       try {
         const data = (await fetchLiveAndroidApi(
           `/api/mobile-stealth/live-screen?displayId=${encodeURIComponent(dispId)}&screenshot=${includeShot ? "1" : "0"}`,
@@ -114,23 +114,23 @@ export const AndroidLiveFarmRail = memo(function AndroidLiveFarmRail({
       } catch {
         /* ignore transient poll error */
       } finally {
-        setLoading(false);
+        if (showSpinner) setLoading(false);
       }
     },
     [selectedDisplayId],
   );
 
   useEffect(() => {
-    void pullLiveScreen(selectedDisplayId, true);
+    void pullLiveScreen(selectedDisplayId, true, true);
   }, [pullLiveScreen, selectedDisplayId]);
 
   useEffect(() => {
     if (!autoStream || activeTab !== "screen") return;
     const pollIfVisible = () => {
       if (typeof document !== "undefined" && document.hidden) return;
-      void pullLiveScreen(selectedDisplayId, true);
+      void pullLiveScreen(selectedDisplayId, true, false);
     };
-    const timer = window.setInterval(pollIfVisible, 1800);
+    const timer = window.setInterval(pollIfVisible, 2400);
     const onVisibilityChange = () => {
       if (!document.hidden) void pullLiveScreen(selectedDisplayId, true);
     };

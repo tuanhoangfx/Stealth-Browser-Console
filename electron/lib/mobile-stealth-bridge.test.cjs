@@ -183,7 +183,13 @@ describe("mobile-stealth-bridge", () => {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "..", "package.json"), "utf8"));
     const unpack = Array.isArray(pkg?.build?.asarUnpack) ? pkg.build.asarUnpack : [];
     assert.ok(
-      unpack.some((p) => p.includes("electron/lib/*.mjs") || p.includes("android-bridge-worker.mjs")),
+      unpack.some(
+        (p) =>
+          p === "electron/**" ||
+          p === "**/electron/**" ||
+          p.includes("electron/lib/*.mjs") ||
+          p.includes("android-bridge-worker.mjs"),
+      ),
       `package.json build.asarUnpack must unpack android-bridge-worker.mjs, got: ${JSON.stringify(unpack)}`,
     );
     const loaderSrc = fs.readFileSync(path.join(__dirname, "android-bridge-loader.cjs"), "utf8");

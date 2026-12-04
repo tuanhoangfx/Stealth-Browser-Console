@@ -109,6 +109,63 @@ function writeBootLog(userDataRoot, details = {}) {
   });
 }
 
+function summarizeLifecycleLog(userDataRoot, limit = 120) {
+  const entries = readLifecycleLog(userDataRoot, limit);
+  let bootCount = 0;
+  let shutdownCount = 0;
+  let unexpectedExitCount = 0;
+  let crashGuardCount = 0;
+  let childProcessGoneCount = 0;
+  let lastBootAt = null;
+  let lastUnexpectedExit = null;
+  let lastCrashGuard = null;
+  const recentAlerts = [];
+
+  for (const row of entries) {
+    if (!row || typeof row !== "object") continue;
+    if (row.kind === "boot") {
+      bootCount += 1;
+      if (row.at) lastBootAt = String(row.at);
+    } else if (row.kind === "shutdown") {
+      shutdownCount += 1;
+    } else if (row.kind === "unexpected-exit") {
+      unexpectedExitCount += 1;
+      lastUnexpectedExit = {
+        at: row.at || null,
+        exitCode: row.exitCode ?? null,
+        shutdownReason: row.shutdownReason || null,
+        uptimeSec: row.uptimeSec ?? null,
+      };
+      recentAlerts.push({ kind: row.kind, at: row.at || null, detail: `exit=${row.exitCode ?? "?"}` });
+    } else if (row.kind === "crash-guard") {
+      crashGuardCount += 1;
+      const msg = String(row.message || "").slice(0, 180);
+      lastCrashGuard = { at: row.at || null, event: row.event || null, message: msg };
+      recentAlerts.push({ kind: row.kind, at: row.at || null, detail: msg });
+    } else if (row.kind === "child-process-gone") {
+      childProcessGoneCount += 1;
+      recentAlerts.push({
+        kind: row.kind,
+        at: row.at || null,
+        detail: `${row.processType || "child"}:${row.reason || "gone"}`,
+      });
+    }
+  }
+
+  return {
+    totalEvents: entries.length,
+    bootCount,
+    shutdownCount,
+    unexpectedExitCount,
+    crashGuardCount,
+    childProcessGoneCount,
+    lastBootAt,
+    lastUnexpectedExit,
+    lastCrashGuard,
+    recentAlerts: recentAlerts.slice(-8),
+  };
+}
+
 module.exports = {
   setShutdownReason,
   setShutdownDetails,
@@ -119,5 +176,6 @@ module.exports = {
   writeShutdownLog,
   writeBootLog,
   readLifecycleLog,
+  summarizeLifecycleLog,
   logPath,
 };

@@ -33,6 +33,7 @@ import { useStealthVersionMetaItems } from "../hooks/useStealthVersionMetaItems"
 import { STEALTH_PROFILE_KPI_STICKER } from "../lib/stealth-column-stickers";
 import { useStealthHubListPrefs } from "../lib/useStealthHubListPrefs";
 import { useProfilesRuntime } from "../providers/ProfilesRuntimeProvider";
+import { subscribeStealthLiveEvents } from "../lib/stealth-live-events";
 import type { MobileProfileRow } from "./AndroidProfilesView";
 import { MobileFarmControlRail } from "./mobile-farm/MobileFarmControlRail";
 import { MobileFarmExecutionBoard, resolveDevicePowerBadge } from "./mobile-farm/MobileFarmExecutionBoard";
@@ -248,8 +249,8 @@ export const MobileFarmView = memo(function MobileFarmView({
   const pullInFlightRef = useRef<boolean>(false);
   const pollTickRef = useRef<number>(0);
 
-  const pullExecutionBoard = useCallback(async () => {
-    setBoardRefreshing(true);
+  const pullExecutionBoard = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setBoardRefreshing(true);
     try {
       const [board, sim] = await Promise.all([
         fetchFarmApi("/api/mobile-stealth/execution-board") as Promise<MobileFarmExecutionBoardData>,
@@ -271,7 +272,7 @@ export const MobileFarmView = memo(function MobileFarmView({
     } catch {
       /* ignore transient board fetch errors */
     } finally {
-      setBoardRefreshing(false);
+      if (showSpinner) setBoardRefreshing(false);
     }
   }, []);
 
@@ -295,10 +296,10 @@ export const MobileFarmView = memo(function MobileFarmView({
     [pullExecutionBoard],
   );
 
-  const pullFarmLiveState = useCallback(async (includeShot = true) => {
+  const pullFarmLiveState = useCallback(async (includeShot = true, showSpinner = false) => {
     if (pullInFlightRef.current) return;
     pullInFlightRef.current = true;
-    setLoading(true);
+    if (showSpinner) setLoading(true);
     try {
       const wantAll = wallSegmentRef.current !== "virtual_pc" || dualWallRef.current;
       const data = (await fetchFarmApi(
@@ -367,11 +368,18 @@ export const MobileFarmView = memo(function MobileFarmView({
 
   useEffect(() => {
     if (!active) return;
+    const offSse = subscribeStealthLiveEvents("mobile-farm", () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void pullExecutionBoard();
+    });
     const boardTimer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void pullExecutionBoard();
-    }, 12_000);
-    return () => window.clearInterval(boardTimer);
+    }, 25_000);
+    return () => {
+      offSse();
+      window.clearInterval(boardTimer);
+    };
   }, [active, pullExecutionBoard]);
 
   useEffect(() => {

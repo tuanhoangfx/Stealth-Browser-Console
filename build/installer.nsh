@@ -6,11 +6,12 @@
 
 !macro customInit
   !insertmacro hubPrepareUpgradeInit
-  ${If} ${isUpdated}
-    nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith('$INSTDIR', [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue"`
-    Pop $0
-    Sleep 500
-  ${EndIf}
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Process -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith('$INSTDIR', [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue"`
+  Pop $0
+  Sleep 500
+!macroend
+
+!macro customRemoveFiles
   ClearErrors
   IfFileExists "$INSTDIR\resources\app.asar" 0 +2
     RMDir /r "$INSTDIR\resources\app.asar.unpacked"

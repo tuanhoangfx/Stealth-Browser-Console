@@ -1,5 +1,5 @@
 require("./lib/ensure-packaged-module-paths.cjs");
-const { app, BrowserWindow, ipcMain, session, shell, dialog } = require("electron");
+const { app, BrowserWindow, ipcMain, session, shell, dialog, crashReporter } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { resolveAppIconPathIfExists } = require("./lib/desktop-app-icon.cjs");
@@ -12,6 +12,17 @@ const {
 
 configureElectronUserData(app);
 applyElectronDevAppId(app, "com.stealth.console", !app.isPackaged || isDevIsolated());
+try {
+  crashReporter.start({
+    productName: "Stealth Browser Console",
+    companyName: "Infi28",
+    submitURL: "",
+    uploadToServer: false,
+    compress: false,
+  });
+} catch {
+  /* ignore in non-electron/test contexts */
+}
 const {
   setShutdownReason,
   peekShutdownReason,
@@ -20,13 +31,27 @@ const {
   readLifecycleLog,
   appendLifecycleLog,
 } = require("./lib/shutdown-log.cjs");
+const { isBenignPlaywrightCloseRaceError } = require("./lib/hot-patch-loader.cjs");
 
 function installGlobalCrashGuard() {
   if (globalThis.__STEALTH_MAIN_CRASH_GUARD_INSTALLED__) return;
   globalThis.__STEALTH_MAIN_CRASH_GUARD_INSTALLED__ = true;
+  try {
+    if (typeof process.getMaxListeners === "function" && process.getMaxListeners() < 25) {
+      process.setMaxListeners(25);
+    }
+  } catch {
+    /* ignore */
+  }
 
   const logCrash = (event, err) => {
-    if (err && (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED" || String(err.message || "").includes("write EPIPE"))) {
+    if (
+      err &&
+      (err.code === "EPIPE" ||
+        err.code === "ERR_STREAM_DESTROYED" ||
+        String(err.message || "").includes("write EPIPE") ||
+        isBenignPlaywrightCloseRaceError(err))
+    ) {
       return;
     }
     const message = err instanceof Error ? err.message : String(err);
@@ -52,10 +77,16 @@ function installGlobalCrashGuard() {
   };
 
   process.on("uncaughtException", (err) => {
-    logCrash("uncaughtException", err);
-    if (err && (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED" || String(err.message || "").includes("write EPIPE"))) {
+    if (
+      err &&
+      (err.code === "EPIPE" ||
+        err.code === "ERR_STREAM_DESTROYED" ||
+        String(err.message || "").includes("write EPIPE") ||
+        isBenignPlaywrightCloseRaceError(err))
+    ) {
       return;
     }
+    logCrash("uncaughtException", err);
     // Never hold SingleInstanceLock as a headless zombie if synchronous module boot crashes before IPC + API (:6003) are ready.
     if (!globalThis.__STEALTH_MAIN_BOOT_READY__) {
       const stackOrMsg = err instanceof Error ? `${err.message}\n${err.stack || ""}` : String(err);
@@ -81,6 +112,40 @@ function installGlobalCrashGuard() {
   process.on("unhandledRejection", (reason) => {
     logCrash("unhandledRejection", reason);
   });
+  process.on("exit", (exitCode) => {
+    if (globalThis.__STEALTH_CLEAN_SHUTDOWN__) return;
+    try {
+      const root = app.getPath("userData");
+      if (root) {
+        appendLifecycleLog(root, {
+          kind: "unexpected-exit",
+          exitCode,
+          shutdownReason: peekShutdownReason() || null,
+          uptimeSec: Math.round(process.uptime()),
+          bootReady: Boolean(globalThis.__STEALTH_MAIN_BOOT_READY__),
+        });
+      }
+    } catch {
+      /* never throw during exit */
+    }
+  });
+  app.on("child-process-gone", (_event, details) => {
+    if (!details || details.reason === "clean-exit") return;
+    try {
+      const root = app.getPath("userData");
+      if (root) {
+        appendLifecycleLog(root, {
+          kind: "child-process-gone",
+          processType: details.type || "unknown",
+          reason: details.reason || "unknown",
+          exitCode: details.exitCode ?? null,
+          name: details.name || details.serviceName || null,
+        });
+      }
+    } catch {
+      /* ignore */
+    }
+  });
 }
 
 installGlobalCrashGuard();
@@ -101,6 +166,7 @@ for (const key of [
 /** One desktop process per userData root — prevents agent/dev double-launch DB lock + login churn. */
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
+  globalThis.__STEALTH_CLEAN_SHUTDOWN__ = true;
   setShutdownReason("second-instance-blocked");
   const logSecondInstanceBlocked = (status, detail = "") => {
     try {
@@ -515,21 +581,21 @@ function bindIpc() {
   ipcMain.handle("profile:close", async (_event, payload = {}) => {
     return closeProfileOp(
       { sessionManager, profileService },
-      { id: validateProfileId(payload.id), name: payload.name },
+      { id: validateProfileId(payload.id), name: payload.name, explicitUserClose: true },
     );
   });
 
   ipcMain.handle("profile:closeAll", async (_event, payload = {}) => {
     const includeHeadless = Boolean(payload?.includeHeadless);
     const allSessions = sessionManager.listRunning();
-    const headedSessions = allSessions.filter((row) => !row.headless);
+    const headedSessions = allSessions.filter((row) => !row.headless && row.callerId !== "user:headed:taskbar");
     if (!includeHeadless && headedSessions.length > 0 && headedSessions.length < allSessions.length) {
       for (const s of headedSessions) {
-        await closeProfileOp({ sessionManager, profileService }, { id: s.id });
+        await closeProfileOp({ sessionManager, profileService }, { id: s.id, explicitUserClose: true });
       }
       return { ok: true, count: headedSessions.length, ids: headedSessions.map((row) => row.id) };
     }
-    await sessionManager.closeAll();
+    await sessionManager.closeAll({ headlessOnly: !includeHeadless });
     return { ok: true, count: allSessions.length, ids: allSessions.map((row) => row.id) };
   });
 
@@ -1641,14 +1707,17 @@ function bindContentSecurityPolicy() {
   if (!app.isPackaged) return;
   const policy = packagedContentSecurityPolicy();
 
-  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        "Content-Security-Policy": [policy]
-      }
-    });
-  });
+  session.defaultSession.webRequest.onHeadersReceived(
+    { urls: ["file://*/*"], types: ["mainFrame", "subFrame"] },
+    (details, callback) => {
+      callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          "Content-Security-Policy": [policy]
+        }
+      });
+    },
+  );
 }
 
 function broadcastProfileSession(profile, event) {
@@ -1746,10 +1815,27 @@ async function createWindow() {
     }, 350);
   });
 
+  let unresponsiveReloadTimer = null;
+  const clearUnresponsiveReloadTimer = () => {
+    if (unresponsiveReloadTimer) {
+      clearTimeout(unresponsiveReloadTimer);
+      unresponsiveReloadTimer = null;
+    }
+  };
+  win.webContents.on("responsive", clearUnresponsiveReloadTimer);
+  win.on("closed", clearUnresponsiveReloadTimer);
   win.webContents.on("unresponsive", () => {
-    console.warn("[load] renderer unresponsive — reloading");
-    if (!win.isDestroyed()) {
-      void loadApplication(win).catch(() => undefined);
+    console.warn("[load] renderer temporarily unresponsive — waiting 60s before recovery reload");
+    if (unresponsiveReloadTimer || win.isDestroyed()) return;
+    unresponsiveReloadTimer = setTimeout(() => {
+      unresponsiveReloadTimer = null;
+      if (!win.isDestroyed()) {
+        console.warn("[load] renderer unresponsive >=60s — reloading");
+        void loadApplication(win).catch(() => undefined);
+      }
+    }, 60_000);
+    if (typeof unresponsiveReloadTimer.unref === "function") {
+      unresponsiveReloadTimer.unref();
     }
   });
 
@@ -2242,12 +2328,14 @@ function finishUpdateShutdownSync() {
   } catch {
     /* already released */
   }
+  globalThis.__STEALTH_CLEAN_SHUTDOWN__ = true;
   appShutdownDone = true;
   app.exit(0);
 }
 
 app.on("before-quit", (event) => {
   if (appShutdownDone) return;
+  globalThis.__STEALTH_CLEAN_SHUTDOWN__ = true;
   if (isUpdateExitReason(peekShutdownReason())) {
     event.preventDefault();
     finishUpdateShutdownSync();
@@ -2258,7 +2346,7 @@ app.on("before-quit", (event) => {
   void (async () => {
     const runningProfiles = sessionManager.listRunning().length;
     try {
-      await sessionManager.closeAll();
+      await sessionManager.closeAll({ headlessOnly: true });
     } catch (error) {
       console.warn("[shutdown] close sessions:", error instanceof Error ? error.message : error);
     } finally {

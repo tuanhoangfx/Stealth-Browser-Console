@@ -536,11 +536,6 @@ function buildCdpProxyAndJobRoutes(deps) {
       handler(ctx) {
         const nodePath = require("node:path");
         const boardPath = nodePath.join(__dirname, "..", "lib", "mobile-farm-execution-board.cjs");
-        try {
-          delete require.cache[require.resolve(boardPath)];
-        } catch {
-          /* ignore */
-        }
         const mod = require(boardPath);
         return send.json(ctx.res, 200, mod.collectMobileFarmExecutionBoard());
       },
@@ -552,11 +547,6 @@ function buildCdpProxyAndJobRoutes(deps) {
       async handler(ctx) {
         const nodePath = require("node:path");
         const boardPath = nodePath.join(__dirname, "..", "lib", "mobile-farm-execution-board.cjs");
-        try {
-          delete require.cache[require.resolve(boardPath)];
-        } catch {
-          /* ignore */
-        }
         const boardMod = require(boardPath);
         const includeScreenshot = ctx.query.get("screenshot") !== "0";
         const forceFresh = ctx.query.get("fresh") === "1";
@@ -648,19 +638,20 @@ function buildCdpProxyAndJobRoutes(deps) {
       id: "mobileStealth.daemonControl",
       method: "POST",
       pattern: /^\/api\/mobile-farm\/daemon-control$/,
-      handler(ctx) {
+      async handler(ctx) {
         const nodePath = require("node:path");
         const boardPath = nodePath.join(__dirname, "..", "lib", "mobile-farm-execution-board.cjs");
-        try {
-          delete require.cache[require.resolve(boardPath)];
-        } catch {
-          /* ignore */
-        }
         const mod = require(boardPath);
-        const res = mod.controlMobileFarmDaemon({
-          daemonId: ctx.body?.daemonId,
-          action: ctx.body?.action || "start",
-        });
+        const fn =
+          typeof mod.controlMobileFarmDaemonAsync === "function"
+            ? mod.controlMobileFarmDaemonAsync
+            : mod.controlMobileFarmDaemon;
+        const res = await Promise.resolve(
+          fn({
+            daemonId: ctx.body?.daemonId,
+            action: ctx.body?.action || "start",
+          }),
+        );
         return send.json(ctx.res, res.ok ? 200 : 400, res);
       },
     },

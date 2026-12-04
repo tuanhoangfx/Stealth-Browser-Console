@@ -8,9 +8,11 @@ const {
   setShutdownReason,
   peekShutdownReason,
   consumeShutdownReason,
+  appendLifecycleLog,
   writeShutdownLog,
   writeBootLog,
   readLifecycleLog,
+  summarizeLifecycleLog,
   logPath,
 } = require("./shutdown-log.cjs");
 
@@ -54,4 +56,24 @@ test("readLifecycleLog returns parsed tail", () => {
   const rows = readLifecycleLog(dir, 10);
   assert.equal(rows.length, 2);
   assert.equal(rows[1].updateVersion, "6.1.1");
+});
+
+test("summarizeLifecycleLog counts crash-guard, unexpected-exit, and child-process-gone alerts", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stealth-shutdown-sum-"));
+  try {
+    writeBootLog(dir, { version: "9.2.604", apiPort: 6003 });
+    appendLifecycleLog(dir, { kind: "crash-guard", event: "uncaughtException", message: "boom" });
+    appendLifecycleLog(dir, { kind: "unexpected-exit", exitCode: 1, shutdownReason: null, uptimeSec: 42 });
+    appendLifecycleLog(dir, { kind: "child-process-gone", processType: "GPU", reason: "crashed", exitCode: -1 });
+    const summary = summarizeLifecycleLog(dir, 50);
+    assert.equal(summary.totalEvents, 4);
+    assert.equal(summary.bootCount, 1);
+    assert.equal(summary.crashGuardCount, 1);
+    assert.equal(summary.unexpectedExitCount, 1);
+    assert.equal(summary.childProcessGoneCount, 1);
+    assert.equal(summary.recentAlerts.length, 3);
+    assert.equal(summary.lastCrashGuard.message, "boom");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

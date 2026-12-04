@@ -70,7 +70,7 @@ function StealthConsoleScreens({
 }) {
   const activePanelId = resolveStealthPanelId(view, androidTab, workflowTab);
   const effectiveVisitedPanels = useHubVisitedTabsLru(activePanelId, {
-    maxMounted: 4,
+    maxMounted: 2,
   });
 
   return (

@@ -8,6 +8,9 @@ const path = require("node:path");
 
 const { normalizeAgentCallerId } = require("../lib/agent-smoke-context.cjs");
 
+let _chromeWinListCache = { atMs: 0, rows: [] };
+const CHROME_WIN_LIST_CACHE_TTL_MS = 3_000;
+
 function buildSystemAndRuntimeRoutes(deps) {
   const {
     sessionManager,
@@ -114,7 +117,11 @@ function buildSystemAndRuntimeRoutes(deps) {
             startAgentWorkerMemoryGuard({ sessionManager });
             res.workerGuardRestarted = true;
           }
-          const { findLiveHeadedBrowserPidNative } = require("../lib/profile-browser-orphan.cjs");
+          const {
+            findLiveHeadedBrowserPidNative,
+            listLiveHeadedProfileDirsNative,
+          } = require("../lib/profile-browser-orphan.cjs");
+          const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
           if (typeof findLiveHeadedBrowserPidNative === "function" && sessionManager) {
             const origIsUserInteractive =
               sessionManager._origIsUserInteractiveSession ||
@@ -129,7 +136,11 @@ function buildSystemAndRuntimeRoutes(deps) {
                   profile?.user_data_dir ||
                   path.join("D:\\StealthBrowser\\profiles", String(profileId || ""));
                 if (findLiveHeadedBrowserPidNative(dir) > 0) {
-                  if (["0001", "0021", "0059", "0069", "4220", "8000", "8001", "8002", "8003", "8999"].includes(code)) {
+                  const codeNum = Number(code);
+                  if (
+                    ["0001", "0021", "0059", "0069", "0120", "4220"].includes(code) ||
+                    (Number.isInteger(codeNum) && codeNum >= 8000 && codeNum <= 8999)
+                  ) {
                     return true;
                   }
                   return true;
@@ -139,6 +150,31 @@ function buildSystemAndRuntimeRoutes(deps) {
               }
               return false;
             };
+            if (typeof sessionManager.reconcileActiveStatuses === "function") {
+              const origReconcile =
+                sessionManager._origReconcileActiveStatuses ||
+                sessionManager.reconcileActiveStatuses.bind(sessionManager);
+              sessionManager._origReconcileActiveStatuses = origReconcile;
+              sessionManager.reconcileActiveStatuses = (opts = {}) => {
+                let changed = Boolean(origReconcile(opts));
+                try {
+                  if (typeof listLiveHeadedProfileDirsNative === "function" && process.env.STEALTH_DEV_ISOLATED !== "1") {
+                    const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
+                    const profilesRoot = resolveProfilesRoot(root);
+                    for (const item of listLiveHeadedProfileDirsNative(profilesRoot)) {
+                      const prof = profileService.getProfile(item.profileId);
+                      if (prof && prof.status !== "running") {
+                        profileService.setProfileStatus(item.profileId, "running", { headless: false });
+                        changed = true;
+                      }
+                    }
+                  }
+                } catch {
+                  /* ignore */
+                }
+                return changed;
+              };
+            }
             res.sessionManagerHeadedCheckPatched = true;
           }
         } catch {
@@ -150,7 +186,6 @@ function buildSystemAndRuntimeRoutes(deps) {
             for (const ck of Object.keys(require.cache || {})) {
               if (
                 ck.endsWith("profile-ops.cjs") ||
-                ck.endsWith("taskbar-apply-worker.cjs") ||
                 ck.endsWith("profile-storage.cjs") ||
                 ck.endsWith("profile-backup.cjs") ||
                 ck.endsWith("profile-backup-meta.cjs") ||
@@ -591,8 +626,13 @@ function buildSystemAndRuntimeRoutes(deps) {
         const resolved = resolveTargetDisplayWorkArea();
         let openBrowserWindows = [];
         try {
-          const { listProfileChromeWindowsNative } = require("../lib/taskbar-apply-worker.cjs");
-          openBrowserWindows = listProfileChromeWindowsNative();
+          if (Date.now() - _chromeWinListCache.atMs < CHROME_WIN_LIST_CACHE_TTL_MS) {
+            openBrowserWindows = _chromeWinListCache.rows;
+          } else {
+            const { listProfileChromeWindowsNative } = require("../lib/taskbar-apply-worker.cjs");
+            openBrowserWindows = listProfileChromeWindowsNative();
+            _chromeWinListCache = { atMs: Date.now(), rows: openBrowserWindows };
+          }
         } catch {
           /* ignore */
         }
@@ -737,6 +777,7 @@ function buildSystemAndRuntimeRoutes(deps) {
           }
         }
         if (body.moveConsoleNow === true || body.moveBrowsersNow === true) {
+          _chromeWinListCache = { atMs: 0, rows: [] };
           try {
             const { moveChromeWindowsToTargetWorkAreaNative } = require("../lib/taskbar-apply-worker.cjs");
             const mv = moveChromeWindowsToTargetWorkAreaNative(resolved.workArea, {
@@ -810,6 +851,141 @@ function buildSystemAndRuntimeRoutes(deps) {
         const maxIdleMs = Number(ctx.body?.maxIdleMs) || undefined;
         const res = await runWorkerGuardSweep({ sessionManager, maxRamMb, maxIdleMs });
         return send.json(ctx.res, 200, res);
+      },
+    },
+    {
+      id: "system.stabilitySummary",
+      method: "GET",
+      pattern: /^\/api\/system\/stability-summary$/,
+      async handler(ctx) {
+        const os = require("node:os");
+        const { summarizeLifecycleLog } = require("../lib/shutdown-log.cjs");
+        const { resolveRealOperatorHomeEnv } = (() => {
+          try {
+            return require("../../../scripts/lib/win-shell-env.cjs");
+          } catch {
+            return {};
+          }
+        })();
+        const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot || "";
+        const lifecycle = summarizeLifecycleLog(root, 120);
+
+        const workerPort = Number(process.env.STEALTH_AGENT_WORKER_PORT || 6004);
+        let worker6004 = { online: false, port: workerPort, pid: null, uptimeSec: null, crashGuardLines: 0, lastCrashGuardLine: null };
+        try {
+          const r = await fetch(`http://127.0.0.1:${workerPort}/api/health`, {
+            signal: AbortSignal.timeout(450),
+          });
+          if (r.ok) {
+            const j = await r.json().catch(() => null);
+            worker6004.online = Boolean(j?.ok);
+            worker6004.pid = Number.isInteger(j?.pid) ? j.pid : null;
+            worker6004.uptimeSec = Number.isFinite(j?.uptimeSec) ? j.uptimeSec : null;
+          }
+        } catch {
+          /* worker offline */
+        }
+        const selfPort = Number(process.env.STEALTH_API_PORT || 6003) || 6003;
+        if (worker6004.online && worker6004.pid == null && selfPort !== workerPort) {
+          try {
+            const sr = await fetch(`http://127.0.0.1:${workerPort}/api/system/stability-summary`, {
+              signal: AbortSignal.timeout(350),
+            });
+            if (sr.ok) {
+              const sj = await sr.json().catch(() => null);
+              if (sj?.console?.pid) worker6004.pid = sj.console.pid;
+              if (Number.isFinite(sj?.console?.uptimeSec)) worker6004.uptimeSec = sj.console.uptimeSec;
+            }
+          } catch {
+            /* ignore fallback */
+          }
+        }
+
+        try {
+          const baseEnv = typeof resolveRealOperatorHomeEnv === "function" ? resolveRealOperatorHomeEnv(process.env) : process.env;
+          const appDataDir = baseEnv.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+          const workerLog = path.join(appDataDir, `stealth-agent-worker-${workerPort}`, "runtime", "worker-crash-guard.log");
+          if (fs.existsSync(workerLog)) {
+            const lines = fs.readFileSync(workerLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+            worker6004.crashGuardLines = lines.length;
+            worker6004.lastCrashGuardLine = lines.length > 0 ? lines[lines.length - 1].slice(0, 220) : null;
+          }
+        } catch {
+          /* ignore */
+        }
+
+        const shipLogsCandidates = [
+          path.resolve(productRoot || path.join(__dirname, "..", ".."), "..", ".ship", "logs"),
+          "E:\\Dev\\Tool\\.ship\\logs",
+        ];
+        const shipLogsDir =
+          shipLogsCandidates.find(
+            (dir) =>
+              fs.existsSync(path.join(dir, "stealth-p0003-keepalive.state.json")) ||
+              fs.existsSync(path.join(dir, "stealth-p0003-keepalive.lock.json")),
+          ) ||
+          shipLogsCandidates.find((dir) => fs.existsSync(dir)) ||
+          shipLogsCandidates[0];
+        let keepaliveMutex = {
+          locked: false,
+          holderPid: null,
+          holderCaller: null,
+          lastStatus: null,
+          lastCaller: null,
+          lastUpdatedAt: null,
+          ageSec: null,
+        };
+        try {
+          const lockPath = path.join(shipLogsDir, "stealth-p0003-keepalive.lock.json");
+          if (fs.existsSync(lockPath)) {
+            const lockObj = JSON.parse(fs.readFileSync(lockPath, "utf8") || "null");
+            if (lockObj && typeof lockObj === "object") {
+              keepaliveMutex.locked = true;
+              keepaliveMutex.holderPid = Number(lockObj.pid || 0) || null;
+              keepaliveMutex.holderCaller = lockObj.caller ? String(lockObj.caller) : null;
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+        try {
+          const statePath = path.join(shipLogsDir, "stealth-p0003-keepalive.state.json");
+          if (fs.existsSync(statePath)) {
+            const stateObj = JSON.parse(fs.readFileSync(statePath, "utf8") || "null");
+            if (stateObj && typeof stateObj === "object") {
+              keepaliveMutex.lastStatus = stateObj.status ? String(stateObj.status) : null;
+              keepaliveMutex.lastCaller = stateObj.caller ? String(stateObj.caller) : null;
+              keepaliveMutex.lastUpdatedAt = stateObj.updatedAt ? String(stateObj.updatedAt) : null;
+              if (Number.isFinite(stateObj.updatedAtMs)) {
+                keepaliveMutex.ageSec = Math.max(0, Math.round((Date.now() - Number(stateObj.updatedAtMs)) / 1000));
+              }
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+
+        let pkgVersion = "";
+        try {
+          const pkg = JSON.parse(fs.readFileSync(path.join(productRoot || path.join(__dirname, "..", ".."), "package.json"), "utf8"));
+          pkgVersion = String(pkg?.version || "");
+        } catch {
+          /* ignore */
+        }
+
+        return send.json(ctx.res, 200, {
+          ok: true,
+          console: {
+            version: pkgVersion,
+            apiPort: Number(process.env.STEALTH_API_PORT || 6003) || 6003,
+            pid: process.pid,
+            uptimeSec: Math.round(process.uptime()),
+            exitListeners: process.listenerCount("exit"),
+          },
+          lifecycle,
+          worker6004,
+          keepaliveMutex,
+        });
       },
     },
     {

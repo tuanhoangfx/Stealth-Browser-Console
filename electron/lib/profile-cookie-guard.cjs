@@ -323,6 +323,140 @@ function hasValidEncryptedKey(localStatePath) {
   }
 }
 
+function readUnprotectedLocalStateMasterKey(localStatePath) {
+  if (!localStatePath || !fs.existsSync(localStatePath)) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(localStatePath, "utf8"));
+    const ek = raw?.os_crypt?.encrypted_key;
+    if (!ek || String(ek).length <= 16) return null;
+    const mk = unprotectDpapiKey(ek);
+    return Buffer.isBuffer(mk) && mk.length === 32 ? mk : null;
+  } catch {
+    return null;
+  }
+}
+
+function inspectSqliteV10DecryptionSample(sqlitePath, masterKey, sampleLimit = 12) {
+  const empty = { v10Count: 0, decryptedCount: 0 };
+  if (!sqlitePath || !fs.existsSync(sqlitePath) || !Buffer.isBuffer(masterKey) || masterKey.length !== 32) {
+    return empty;
+  }
+  const tmpCopy = path.join(
+    os.tmpdir(),
+    `p0003-v10-probe-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.db`,
+  );
+  let db = null;
+  try {
+    try {
+      fs.copyFileSync(sqlitePath, tmpCopy);
+    } catch {
+      fs.writeFileSync(tmpCopy, fs.readFileSync(sqlitePath));
+    }
+    for (const suffix of ["-wal", "-journal"]) {
+      const sideSrc = `${sqlitePath}${suffix}`;
+      if (fs.existsSync(sideSrc)) {
+        try {
+          fs.copyFileSync(sideSrc, `${tmpCopy}${suffix}`);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    db = openSqliteTempSync(tmpCopy);
+    const rows = db
+      .prepare("SELECT encrypted_value FROM cookies WHERE length(encrypted_value) >= 31 LIMIT ?")
+      .all(Math.max(1, Math.min(64, Number(sampleLimit) || 12)));
+    db.close();
+    db = null;
+    let v10Count = 0;
+    let decryptedCount = 0;
+    for (const r of Array.isArray(rows) ? rows : []) {
+      const buf = Buffer.isBuffer(r?.encrypted_value)
+        ? r.encrypted_value
+        : r?.encrypted_value
+          ? Buffer.from(r.encrypted_value)
+          : null;
+      if (!buf || buf.length < 31 || buf.subarray(0, 3).toString("utf8") !== "v10") continue;
+      v10Count += 1;
+      try {
+        const iv = buf.subarray(3, 15);
+        const tag = buf.subarray(buf.length - 16);
+        const ct = buf.subarray(15, buf.length - 16);
+        const decipher = crypto.createDecipheriv("aes-256-gcm", masterKey, iv);
+        decipher.setAuthTag(tag);
+        Buffer.concat([decipher.update(ct), decipher.final()]);
+        decryptedCount += 1;
+      } catch {
+        /* key mismatch */
+      }
+    }
+    return { v10Count, decryptedCount };
+  } catch {
+    return empty;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      /* ignore */
+    }
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      try {
+        const p = `${tmpCopy}${suffix}`;
+        if (fs.existsSync(p)) fs.unlinkSync(p);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+function syncMatchingLocalStateFromBackupIfNeeded(lsPath, lsBakPath, targetCkPath) {
+  if (!lsBakPath || !fs.existsSync(lsBakPath) || !hasValidEncryptedKey(lsBakPath)) return false;
+  if (!hasValidEncryptedKey(lsPath)) {
+    try {
+      fs.copyFileSync(lsBakPath, lsPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (!targetCkPath || !fs.existsSync(targetCkPath)) return false;
+  try {
+    const rawCur = JSON.parse(fs.readFileSync(lsPath, "utf8"))?.os_crypt?.encrypted_key;
+    const rawBak = JSON.parse(fs.readFileSync(lsBakPath, "utf8"))?.os_crypt?.encrypted_key;
+    if (rawCur && rawBak && rawCur === rawBak) return false;
+  } catch {
+    /* inspect below */
+  }
+  const curKey = readUnprotectedLocalStateMasterKey(lsPath);
+  const bakKey = readUnprotectedLocalStateMasterKey(lsBakPath);
+  if (!bakKey || (curKey && curKey.equals(bakKey))) return false;
+  const curSample = curKey ? inspectSqliteV10DecryptionSample(targetCkPath, curKey) : { v10Count: 1, decryptedCount: 0 };
+  if (curSample.v10Count > 0 && curSample.decryptedCount === 0) {
+    const bakSample = inspectSqliteV10DecryptionSample(targetCkPath, bakKey);
+    if (bakSample.decryptedCount > 0) {
+      try {
+        fs.copyFileSync(lsBakPath, lsPath);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+  return false;
+}
+
+function readBackupCookiesWithMatchingKey(bakPath, lsBakPath, primaryMasterKey) {
+  if (!bakPath || !fs.existsSync(bakPath)) return [];
+  const primaryRes = primaryMasterKey ? readCookiesFromSingleSqliteFile(bakPath, primaryMasterKey) : [];
+  if (primaryRes.length > 0) return primaryRes;
+  const altKey = readUnprotectedLocalStateMasterKey(lsBakPath);
+  if (altKey && (!primaryMasterKey || !altKey.equals(primaryMasterKey))) {
+    return readCookiesFromSingleSqliteFile(bakPath, altKey);
+  }
+  return primaryRes;
+}
+
 function readGuardMeta(userDataDir) {
   const metaPath = path.join(userDataDir, COOKIES_META_REL_PATH);
   if (!fs.existsSync(metaPath)) return null;
@@ -450,7 +584,20 @@ function snapshotProfileCookiesIfHealthy(userDataDir, { profileCode = "", force 
     const severeRowDrop =
       Number(prevMeta.totalRows || 0) > 0 &&
       current.totalRows < Math.floor(Number(prevMeta.totalRows || 0) * 0.4);
-    if (wipedAllAuthDomains || severeRowDrop) {
+    let supersededKeyRotation = false;
+    if ((wipedAllAuthDomains || severeRowDrop) && (current.authDomainsCount > 0 || current.hasGoogleAuth || current.hasOutlookAuth || current.hasFacebookAuth || current.hasTikTokAuth)) {
+      const curKey = readUnprotectedLocalStateMasterKey(lsPath);
+      if (curKey) {
+        const bakSample = inspectSqliteV10DecryptionSample(bakPath, curKey);
+        if (bakSample.v10Count > 0 && bakSample.decryptedCount === 0) {
+          const curSample = inspectSqliteV10DecryptionSample(ckPath, curKey);
+          if (curSample.decryptedCount > 0) {
+            supersededKeyRotation = true;
+          }
+        }
+      }
+    }
+    if ((wipedAllAuthDomains || severeRowDrop) && !supersededKeyRotation) {
       return {
         snapshotted: false,
         reason: wipedAllAuthDomains ? "lost_core_auth_domain_compared_to_backup" : "degraded_compared_to_backup",
@@ -753,13 +900,14 @@ function autoHealWipedProfileCookies(userDataDir, { forceCheck = false } = {}) {
   // and Local State already exist, are non-empty (>20KB), and have not lost core .google.com / Outlook / FB / TikTok auth,
   // only intervene if structural SQLite corruption (`bad_ancestor`, colliding `creation_utc`, duplicate Google auth) is detected.
   if (!forceCheck && !lostCoreAuthInCurrent && isHealthyProfileCookiesFileFast(ckPath, lsPath)) {
+    const localStateRestored = syncMatchingLocalStateFromBackupIfNeeded(lsPath, lsBakPath, ckPath);
     const hygiene = hasDirtySqliteCookieHygieneIssue(ckPath)
       ? healDirtySqliteAfterCloseIfNeeded(userDataDir, { cleanBackupToo: true })
       : null;
     return {
-      healed: Boolean(hygiene?.mutated),
+      healed: Boolean(hygiene?.mutated || localStateRestored),
       sqliteSanitized: Boolean(hygiene?.mutated),
-      localStateRestored: false,
+      localStateRestored,
       localStorageRestored: false,
       cookiesRestored: false,
       cleanedSidecars,
@@ -767,15 +915,7 @@ function autoHealWipedProfileCookies(userDataDir, { forceCheck = false } = {}) {
     };
   }
 
-  let localStateRestored = false;
-  if (!hasValidEncryptedKey(lsPath) && hasValidEncryptedKey(lsBakPath)) {
-    try {
-      fs.copyFileSync(lsBakPath, lsPath);
-      localStateRestored = true;
-    } catch {
-      /* ignore */
-    }
-  }
+  let localStateRestored = syncMatchingLocalStateFromBackupIfNeeded(lsPath, lsBakPath, ckPath);
   const lsLevelDbHeal = restoreLocalStorageBackup(userDataDir, { force: false });
   const localStorageRestored = Boolean(lsLevelDbHeal.restored);
 
@@ -811,7 +951,7 @@ function autoHealWipedProfileCookies(userDataDir, { forceCheck = false } = {}) {
     };
   }
 
-  const wipedToZero = (!current.exists || (current.readable && current.totalRows === 0)) && (prevMeta?.totalRows || 0) > 0;
+  const wipedToZero = (!current.exists || Number(current.byteSize || 0) === 0 || (current.readable && current.totalRows === 0)) && (prevMeta?.totalRows || 0) > 0;
 
   if (!wipedToZero && lostCoreAuthInCurrent) {
     try {
@@ -885,6 +1025,9 @@ function autoHealWipedProfileCookies(userDataDir, { forceCheck = false } = {}) {
       }
     }
     fs.copyFileSync(bakPath, ckPath);
+    if (syncMatchingLocalStateFromBackupIfNeeded(lsPath, lsBakPath, ckPath)) {
+      localStateRestored = true;
+    }
     console.warn(
       `[cookie-guard] Auto-healed wiped Cookies DB in ${path.basename(userDataDir)} (restored ${prevMeta?.totalRows || "?"} cookies, authDomains=${prevMeta?.authDomainsCount || 0})`,
     );
@@ -1047,7 +1190,8 @@ function resolveP0002VaultDir() {
 
 let _guardVaultCache = null;
 let _guardVaultCacheAt = 0;
-let _guardVaultMtimes = { fb: 0, mail: 0, tt: 0, svc: 0 };
+let _guardVaultCacheDir = "";
+let _guardVaultMtimes = { fb: 0, mail: 0, tt: 0, svc: 0, db: 0 };
 
 function getSafeMtimeMs(filePath) {
   try {
@@ -1144,19 +1288,48 @@ function sanitizeCoherentGoogleCookieSet(cookies = []) {
     });
 }
 
+function mergeSvcEntryCookiesIntoMap(nextSvc, seenByCode, rawKey, entry) {
+  const idx = String(rawKey || "").indexOf(":");
+  if (idx <= 0 || !Array.isArray(entry?.cookies) || entry.cookies.length === 0) return;
+  const c = String(rawKey).slice(0, idx).padStart(4, "0");
+  if (!nextSvc[c]) {
+    nextSvc[c] = [];
+    seenByCode[c] = new Set();
+  }
+  const seen = seenByCode[c];
+  for (const ck of entry.cookies) {
+    if (!ck || !ck.name || !ck.value) continue;
+    if (!ck.syntheticSpa && isCorePlatformCookieDomain(ck.domain)) continue;
+    const sig = `${String(ck.domain || "").toLowerCase()}|${ck.name}|${ck.path || "/"}`;
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    nextSvc[c].push(ck);
+  }
+}
+
 function loadCachedEcosystemVaults() {
   const now = Date.now();
-  if (_guardVaultCache && now - _guardVaultCacheAt < 60_000) {
+  const vaultDir = resolveP0002VaultDir();
+  if (_guardVaultCache && _guardVaultCacheDir === vaultDir && now - _guardVaultCacheAt < 60_000) {
     return _guardVaultCache;
   }
-  const vaultDir = resolveP0002VaultDir();
-  const prev = _guardVaultCache || { fb: {}, mail: {}, tt: {}, svcByCode: {} };
+  const prev =
+    _guardVaultCache && _guardVaultCacheDir === vaultDir
+      ? _guardVaultCache
+      : { fb: {}, mail: {}, tt: {}, svcByCode: {} };
+  if (_guardVaultCacheDir !== vaultDir) {
+    _guardVaultMtimes = { fb: 0, mail: 0, tt: 0, svc: 0, db: 0 };
+  }
   const data = { fb: prev.fb, mail: prev.mail, tt: prev.tt, svcByCode: prev.svcByCode };
   if (!vaultDir) return data;
 
+  const dbFile = path.join(vaultDir, "cookie-vault.db");
+  const dbMtime = Math.max(getSafeMtimeMs(dbFile), getSafeMtimeMs(`${dbFile}-wal`));
+  const dbChanged = dbMtime > 0 && (dbMtime !== _guardVaultMtimes.db || !_guardVaultCache || _guardVaultCacheDir !== vaultDir);
+
   const fbFile = path.join(vaultDir, "fb-cookie-vault.json");
   const fbMtime = getSafeMtimeMs(fbFile);
-  if (fbMtime > 0 && (fbMtime !== _guardVaultMtimes.fb || !_guardVaultCache)) {
+  if (fbMtime > 0 && (fbMtime !== _guardVaultMtimes.fb || !_guardVaultCache || dbChanged)) {
     try {
       data.fb = JSON.parse(fs.readFileSync(fbFile, "utf8")) || data.fb;
       _guardVaultMtimes.fb = fbMtime;
@@ -1166,10 +1339,10 @@ function loadCachedEcosystemVaults() {
   }
   const mailFile = path.join(vaultDir, "mail-cookie-vault.json");
   const mailMtime = getSafeMtimeMs(mailFile);
-  if (mailMtime > 0 && (mailMtime !== _guardVaultMtimes.mail || !_guardVaultCache)) {
+  if (mailMtime > 0 && (mailMtime !== _guardVaultMtimes.mail || !_guardVaultCache || dbChanged)) {
     try {
       const raw = JSON.parse(fs.readFileSync(mailFile, "utf8")) || {};
-      data.mail = raw?.profiles || raw;
+      data.mail = { ...(raw?.profiles || raw) };
       _guardVaultMtimes.mail = mailMtime;
     } catch {
       /* keep previous cache on transient concurrent write */
@@ -1177,10 +1350,10 @@ function loadCachedEcosystemVaults() {
   }
   const ttFile = path.join(vaultDir, "tiktok-cookie-vault.json");
   const ttMtime = getSafeMtimeMs(ttFile);
-  if (ttMtime > 0 && (ttMtime !== _guardVaultMtimes.tt || !_guardVaultCache)) {
+  if (ttMtime > 0 && (ttMtime !== _guardVaultMtimes.tt || !_guardVaultCache || dbChanged)) {
     try {
       const raw = JSON.parse(fs.readFileSync(ttFile, "utf8")) || {};
-      data.tt = raw?.profiles || raw;
+      data.tt = { ...(raw?.profiles || raw) };
       _guardVaultMtimes.tt = ttMtime;
     } catch {
       /* keep previous cache on transient concurrent write */
@@ -1188,38 +1361,93 @@ function loadCachedEcosystemVaults() {
   }
   const svcFile = path.join(vaultDir, "service-cookie-vault.json");
   const svcMtime = getSafeMtimeMs(svcFile);
-  if (svcMtime > 0 && (svcMtime !== _guardVaultMtimes.svc || !_guardVaultCache)) {
+  let svcChanged = false;
+  if (svcMtime > 0 && (svcMtime !== _guardVaultMtimes.svc || !_guardVaultCache || dbChanged)) {
     try {
       const raw = JSON.parse(fs.readFileSync(svcFile, "utf8")) || {};
       const services = raw?.services || raw;
       const nextSvc = {};
       const seenByCode = {};
       for (const [k, entry] of Object.entries(services || {})) {
-        const idx = k.indexOf(":");
-        if (idx <= 0 || !Array.isArray(entry?.cookies) || entry.cookies.length === 0) continue;
-        const c = k.slice(0, idx).padStart(4, "0");
-        if (!nextSvc[c]) {
-          nextSvc[c] = [];
-          seenByCode[c] = new Set();
-        }
-        const seen = seenByCode[c];
-        for (const ck of entry.cookies) {
-          if (!ck || !ck.name || !ck.value) continue;
-          if (!ck.syntheticSpa && isCorePlatformCookieDomain(ck.domain)) continue;
-          const sig = `${String(ck.domain || "").toLowerCase()}|${ck.name}|${ck.path || "/"}`;
-          if (seen.has(sig)) continue;
-          seen.add(sig);
-          nextSvc[c].push(ck);
-        }
+        mergeSvcEntryCookiesIntoMap(nextSvc, seenByCode, k, entry);
       }
       data.svcByCode = nextSvc;
       _guardVaultMtimes.svc = svcMtime;
+      svcChanged = true;
     } catch {
       /* keep previous cache on transient concurrent write */
     }
   }
+
+  if (dbChanged) {
+    let db = null;
+    try {
+      db = openGuardSqlite(dbFile, { readOnly: true, busyTimeoutMs: 1500 });
+      const rows = db
+        .prepare("SELECT vault_name, entry_key, profile_code, updated_at, payload_json FROM cookie_vault_entries")
+        .all();
+      const nextSvc = svcChanged ? { ...data.svcByCode } : { ...(data.svcByCode || {}) };
+      const seenByCode = {};
+      for (const [codeKey, list] of Object.entries(nextSvc)) {
+        seenByCode[codeKey] = new Set(
+          (Array.isArray(list) ? list : []).map(
+            (ck) => `${String(ck?.domain || "").toLowerCase()}|${ck?.name}|${ck?.path || "/"}`,
+          ),
+        );
+      }
+      const nextMail = { ...(data.mail || {}) };
+      const nextFb = { ...(data.fb || {}) };
+      const nextTt = { ...(data.tt || {}) };
+      for (const r of Array.isArray(rows) ? rows : []) {
+        let payload = null;
+        try {
+          payload = JSON.parse(String(r?.payload_json || "null"));
+        } catch {
+          payload = null;
+        }
+        if (!payload || !Array.isArray(payload.cookies) || payload.cookies.length === 0) continue;
+        const dbAtMs = Date.parse(String(payload.updatedAt || r.updated_at || "")) || 0;
+        if (r.vault_name === "mail-cookie-vault") {
+          const eKey = String(r.entry_key || "").trim();
+          const curAtMs = Date.parse(String(nextMail[eKey]?.updatedAt || "")) || 0;
+          if (eKey && (!nextMail[eKey] || dbAtMs >= curAtMs)) {
+            nextMail[eKey] = payload;
+          }
+        } else if (r.vault_name === "fb-cookie-vault") {
+          const fKey = String(r.profile_code || r.entry_key || "").trim().padStart(4, "0");
+          const curAtMs = Date.parse(String(nextFb[fKey]?.updatedAt || "")) || 0;
+          if (fKey && (!nextFb[fKey] || dbAtMs >= curAtMs)) {
+            nextFb[fKey] = payload;
+          }
+        } else if (r.vault_name === "tiktok-cookie-vault") {
+          const tKey = String(r.profile_code || r.entry_key || "").trim().padStart(4, "0");
+          const curAtMs = Date.parse(String(nextTt[tKey]?.updatedAt || "")) || 0;
+          if (tKey && (!nextTt[tKey] || dbAtMs >= curAtMs)) {
+            nextTt[tKey] = payload;
+          }
+        } else if (r.vault_name === "service-cookie-vault") {
+          mergeSvcEntryCookiesIntoMap(nextSvc, seenByCode, r.entry_key, payload);
+        }
+      }
+      data.mail = nextMail;
+      data.fb = nextFb;
+      data.tt = nextTt;
+      data.svcByCode = nextSvc;
+      _guardVaultMtimes.db = dbMtime;
+    } catch {
+      /* ignore optional cookie-vault.db errors */
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
   _guardVaultCache = data;
   _guardVaultCacheAt = now;
+  _guardVaultCacheDir = vaultDir;
   return data;
 }
 
@@ -2111,13 +2339,7 @@ async function restoreProfileCookiesManual(
   }
 
   // Closed profile: 1. Restore Local State & Local Storage leveldb backup if needed
-  if (!hasValidEncryptedKey(lsPath) && hasValidEncryptedKey(lsBakPath)) {
-    try {
-      fs.copyFileSync(lsBakPath, lsPath);
-    } catch {
-      /* ignore */
-    }
-  }
+  syncMatchingLocalStateFromBackupIfNeeded(lsPath, lsBakPath, fs.existsSync(ckPath) ? ckPath : bakPath);
   const ldbRestored = restoreLocalStorageBackup(userDataDir, { force: false });
 
   // 2. Restore Cookies.last-good.bak if it exists:
@@ -2140,6 +2362,7 @@ async function restoreProfileCookiesManual(
           }
         }
         fs.copyFileSync(bakPath, ckPath);
+        syncMatchingLocalStateFromBackupIfNeeded(lsPath, lsBakPath, ckPath);
         restoredFromBak = true;
       } catch {
         /* ignore */
@@ -4028,6 +4251,7 @@ function extractDecryptedCookiesFromProfileSqlite(userDataDir) {
   if (!masterKey) return { ok: false, cookies: [] };
   const ckPath = path.join(userDataDir, COOKIES_REL_PATH);
   const bakPath = path.join(userDataDir, COOKIES_BAK_REL_PATH);
+  const lsBakPath = path.join(userDataDir, LOCAL_STATE_BAK_REL_PATH);
   const hasCk = fs.existsSync(ckPath) && fs.statSync(ckPath).size > 0;
   const hasBak = fs.existsSync(bakPath) && fs.statSync(bakPath).size > 0;
   const primaryCookies = hasCk ? readCookiesFromSingleSqliteFile(ckPath, masterKey) : [];
@@ -4086,7 +4310,7 @@ function extractDecryptedCookiesFromProfileSqlite(userDataDir) {
         (c) => String(c?.domain || "").toLowerCase().includes("tiktok.com") && ["sessionid", "sessionid_ss", "sid_tt"].includes(c?.name) && c?.value,
       );
       if (!hasPrimaryGoogle || !hasPrimaryOutlook || !hasPrimaryFb || !hasPrimaryTt) {
-        const backupCookies = readCookiesFromSingleSqliteFile(bakPath, masterKey);
+        const backupCookies = readBackupCookiesWithMatchingKey(bakPath, lsBakPath, masterKey);
         if (backupCookies.length > 0) {
           const normalizedBak = reconcileSplitGoogleAuthCookies(backupCookies, []);
           const supplement = normalizedBak.filter((c) => {
@@ -4121,7 +4345,7 @@ function extractDecryptedCookiesFromProfileSqlite(userDataDir) {
     }
     return { ok: mergedPrimary.length > 0, cookies: mergedPrimary };
   }
-  const backupCookies = hasBak ? readCookiesFromSingleSqliteFile(bakPath, masterKey) : [];
+  const backupCookies = hasBak ? readBackupCookiesWithMatchingKey(bakPath, lsBakPath, masterKey) : [];
   if (backupCookies.length === 0) {
     return { ok: false, cookies: [] };
   }

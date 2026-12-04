@@ -674,7 +674,6 @@ function snapshotProfileNativeSession(
   const liveLdbDir = path.join(userDataDir, LOCAL_STORAGE_REL_PATH);
   const bakLdbDir = path.join(userDataDir, LOCAL_STORAGE_BAK_REL_PATH);
 
-  const srcLsPath = fs.existsSync(liveLsPath) ? liveLsPath : fs.existsSync(bakLsPath) ? bakLsPath : "";
   const hasLiveCk = fs.existsSync(liveCkPath) && fs.statSync(liveCkPath).size > 0;
   const hasBakCk = fs.existsSync(bakCkPath) && fs.statSync(bakCkPath).size > 0;
 
@@ -716,6 +715,37 @@ function snapshotProfileNativeSession(
       fs.rmSync(tmpSlotDir, { recursive: true, force: true });
       return { ok: false, snapshotted: false, reason: "cookies_copy_failed" };
     }
+
+    const hasValidLs = (p) => {
+      if (!p || !fs.existsSync(p)) return false;
+      try {
+        const obj = JSON.parse(fs.readFileSync(p, "utf8"));
+        const ek = obj?.os_crypt?.encrypted_key;
+        if (!ek || String(ek).length <= 16) return false;
+        if (typeof unprotectDpapiKey === "function") {
+          const mk = unprotectDpapiKey(ek);
+          return Buffer.isBuffer(mk) && mk.length === 32;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const srcLsPath = !copiedFromLive
+      ? hasValidLs(bakLsPath)
+        ? bakLsPath
+        : fs.existsSync(bakLsPath)
+          ? bakLsPath
+          : fs.existsSync(liveLsPath)
+            ? liveLsPath
+            : ""
+      : hasValidLs(liveLsPath)
+        ? liveLsPath
+        : fs.existsSync(bakLsPath)
+          ? bakLsPath
+          : fs.existsSync(liveLsPath)
+            ? liveLsPath
+            : "";
 
     // If -wal sidecar was copied, checkpoint WAL into the staged Cookies file (merges WAL pages only, zero row edits)
     if (fs.existsSync(`${stagedCkPath}-wal`)) {

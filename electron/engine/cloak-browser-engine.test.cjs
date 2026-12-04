@@ -17,6 +17,9 @@ const {
   buildStealthChromeArgs,
   chromeExtensionArgs,
   openPureHeadedProfile,
+  applyHumanizeToContext,
+  installPlaywrightConnectionGuard,
+  isBenignPlaywrightCloseRaceError,
 } = require("./cloak-browser-engine.cjs");
 const { unpackedExtensionId } = require("../lib/profile-chrome-preferences.cjs");
 
@@ -207,5 +210,45 @@ describe("profile launch markers", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it("installPlaywrightConnectionGuard absorbs post-close disposable/context wire race errors cleanly", () => {
+    class MockConnection {
+      constructor(closedError = null) {
+        this._closedError = closedError;
+      }
+      dispatch(message) {
+        if (message.kind === "unmapped") {
+          throw new Error("Object with guid disposable@999 was not bound in the connection");
+        }
+        if (message.kind === "missing-parent") {
+          throw new Error("Cannot find parent object browser-context@12 to create disposable@13");
+        }
+        if (message.kind === "real-bug") {
+          throw new Error("Unexpected protocol schema mismatch");
+        }
+        return "dispatched";
+      }
+    }
+
+    const conn = new MockConnection(null);
+    assert.equal(installPlaywrightConnectionGuard({ _connection: conn }), true);
+    assert.equal(conn.dispatch({ kind: "ok" }), "dispatched");
+    assert.equal(conn.dispatch({ kind: "unmapped" }), undefined);
+    assert.equal(conn.dispatch({ kind: "missing-parent" }), undefined);
+    assert.throws(() => conn.dispatch({ kind: "real-bug" }), /Unexpected protocol schema mismatch/);
+
+    const closedConn = new MockConnection(new Error("TargetClosedError"));
+    assert.equal(closedConn.dispatch({ kind: "real-bug" }), undefined);
+    assert.equal(isBenignPlaywrightCloseRaceError(new Error("No dialog is showing")), true);
+    assert.equal(isBenignPlaywrightCloseRaceError(new Error("ECONNRESET")), false);
+  });
+
+  it("applyHumanizeToContext returns false without throwing when context closes or has humanize disabled", async () => {
+    assert.equal(await applyHumanizeToContext(null, { humanize: true }), false);
+    const { EventEmitter } = require("node:events");
+    const mockCtx = new EventEmitter();
+    mockCtx.emit("close");
+    assert.equal(await applyHumanizeToContext(mockCtx, { humanize: false }), false);
   });
 });

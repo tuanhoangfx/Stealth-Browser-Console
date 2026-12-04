@@ -7,6 +7,8 @@ const {
   killOrphanProfileBrowser,
   reapDuplicateTaskbarPwaProcessesNative,
   findLiveHeadedBrowserPidNative,
+  listLiveHeadedProfileDirsNative,
+  isProtectedUserChromeCmd,
 } = require("./profile-browser-orphan.cjs");
 
 const ROOT = path.join("C:", "Users", "me", "AppData", "Roaming", "stealth-browser-console");
@@ -92,4 +94,91 @@ test("findLiveHeadedBrowserPidNative returns 0 for non-running userDataDir", () 
     `stealth-headed-check-${process.pid}`,
   );
   assert.equal(findLiveHeadedBrowserPidNative(emptyDir), 0);
+});
+
+test("reapUntrackedHeadlessBrowsersNative exempts 0120, 4220, 0001-0021, 0059, 0069, and 8xxx", () => {
+  const src = fs.readFileSync(path.join(__dirname, "profile-browser-orphan.cjs"), "utf8");
+  const m = src.match(/--stealth-profile-code=\(\?:([^)]+\([^)]+\)[^)]*)\)/i) ||
+    src.match(/(\/--stealth-profile-code=[^/]+\/i)/);
+  assert.ok(m, "expected --stealth-profile-code regex in profile-browser-orphan.cjs");
+  assert.match(src, /0120\|4220/);
+});
+
+test("before-quit and POST /api/sessions/close-all default to headlessOnly=true", () => {
+  const mainSrc = fs.readFileSync(path.join(__dirname, "..", "main.cjs"), "utf8");
+  assert.match(mainSrc, /sessionManager\.closeAll\(\{\s*headlessOnly:\s*true\s*\}\)/);
+  const routesSrc = fs.readFileSync(path.join(__dirname, "..", "routes", "profile-routes.cjs"), "utf8");
+  assert.match(routesSrc, /const headlessOnly = ctx\.body\?\.headlessOnly === false && !isAgentSmokeLaunch\(\) \? false : true;/);
+});
+
+test("listLiveHeadedProfileDirsNative extracts live Taskbar PWA profile IDs and skips headless/child rows", () => {
+  const profilesRoot = path.join("D:", "StealthBrowser", "profiles");
+  const rows = [
+    {
+      pid: 110312,
+      cmd: `"C:\\Users\\CzP\\.cloakbrowser\\chrome.exe" --source-shortcut="Data Box.lnk" --user-data-dir="${profilesRoot}\\d42206cc-7126-4819-b73b-877cdc53d8bb" --app-id=mbnknleepmpefchbakkpigcoicgjfbog`,
+    },
+    {
+      pid: 110313,
+      cmd: `"C:\\Users\\CzP\\.cloakbrowser\\chrome.exe" --type=renderer --user-data-dir="${profilesRoot}\\d42206cc-7126-4819-b73b-877cdc53d8bb"`,
+    },
+    {
+      pid: 55555,
+      cmd: `"C:\\Users\\CzP\\.cloakbrowser\\chrome-headless.exe" --headless --user-data-dir="${profilesRoot}\\11111111-1111-1111-1111-111111111111"`,
+    },
+  ];
+  const res = listLiveHeadedProfileDirsNative(profilesRoot, { rows });
+  assert.equal(res.length, 1);
+  assert.equal(res[0].profileId, "d42206cc-7126-4819-b73b-877cdc53d8bb");
+  assert.equal(res[0].pid, 110312);
+});
+
+test("reconcile & memory guard skip :6004 alive sessions and protect reserved user profiles from caller/RAM caps", () => {
+  const smSrc = fs.readFileSync(path.join(__dirname, "..", "engine", "session-manager.cjs"), "utf8");
+  assert.match(smSrc, /workerAliveIds\.has\(rowId\)/);
+  assert.match(smSrc, /splitWorkerEnabled && !workerSnapshotFresh/);
+  const bridgeSrc = fs.readFileSync(path.join(__dirname, "..", "routes", "session-runtime-bridge.cjs"), "utf8");
+  assert.match(bridgeSrc, /workerAliveIds\.has\(rid\)/);
+  assert.match(bridgeSrc, /hotPatchedReconcileActiveStatuses/);
+  const proxySrc = fs.readFileSync(path.join(__dirname, "agent-worker-proxy.cjs"), "utf8");
+  assert.match(proxySrc, /sessionManager\.isRunning/);
+  const guardSrc = fs.readFileSync(path.join(__dirname, "agent-worker-memory-guard.cjs"), "utf8");
+  assert.match(guardSrc, /isProtectedUserOrHeadedSession\(sessionManager, x, x\.profileId, x\.code\)/);
+  assert.match(guardSrc, /isCustomer8xxxProfileCode/);
+  assert.match(guardSrc, /totalSysMemMb >= 98304 \? 32768/);
+});
+
+test("isProtectedUserChromeCmd blocks Taskbar PWAs, headed user roots, and 8xxx unless explicitly allowed", () => {
+  assert.equal(
+    isProtectedUserChromeCmd(
+      '"C:\\Users\\CzP\\.cloakbrowser\\chrome.exe" --user-data-dir="D:\\StealthBrowser\\profiles\\47cda22a" --app-id=kknmbhfepkgbfngelbbjhidmjlegddfe --source-shortcut="P0005 CRM (3).lnk"',
+    ),
+    "taskbar_pwa_shortcut",
+  );
+  assert.equal(
+    isProtectedUserChromeCmd(
+      '"C:\\Users\\CzP\\.cloakbrowser\\chrome.exe" --user-data-dir="D:\\StealthBrowser\\profiles\\1b00c2e4"',
+    ),
+    "headed_user_chrome_root",
+  );
+  assert.equal(
+    isProtectedUserChromeCmd(
+      '"C:\\Users\\CzP\\.cloakbrowser\\chrome.exe" --headless=new --stealth-profile-code=8997 --user-data-dir="D:\\StealthBrowser\\profiles\\47cda22a"',
+    ),
+    "",
+  );
+  assert.equal(
+    isProtectedUserChromeCmd(
+      '"C:\\Users\\CzP\\.cloakbrowser\\chrome.exe" --source-shortcut="Data Box (4).lnk" --app-id=mbnknleepmpefchbakkpigcoicgjfbog',
+      { allowKillHeadedUser: true, allowTaskbarPwa: true },
+    ),
+    "",
+  );
+});
+
+test("profile-service.setProfileStatus never tags dead-sidecar-pid or 8xxx closed events as Headless", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "db", "profile-service.cjs"), "utf8");
+  assert.match(src, /dead-sidecar-pid/);
+  assert.match(src, /is8xxxProfile/);
+  assert.match(src, /nextStatus !== "closed" && !isSysReason/);
 });

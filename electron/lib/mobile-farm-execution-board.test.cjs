@@ -666,3 +666,95 @@ test("collectMobileFarmExecutionBoard collapses drifted DHCP alias (.48 ok:true)
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("ensureCoreMobileFarmDaemonsRunning auto-restarts stopped core daemons, skips paused ones, and enforces cooldown", () => {
+  const {
+    CORE_SUPERVISED_DAEMON_IDS,
+    ensureCoreMobileFarmDaemonsRunning,
+    controlMobileFarmDaemon,
+  } = require("./mobile-farm-execution-board.cjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-daemon-sup-"));
+  const dataDir = path.join(tmpRoot, "P0002-Social-Hub", "data");
+  const scriptsDir = path.join(tmpRoot, "P0002-Social-Hub", "scripts");
+  const opCtrlFile = path.join(tmpRoot, ".ship", "daemon-operator-control.json");
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.mkdirSync(scriptsDir, { recursive: true });
+    // Create placeholder scripts for all supervised daemons (including outlook-daemon)
+    fs.writeFileSync(path.join(scriptsDir, "run-android-hardware-watchdog.mjs"), "// stub\n");
+    fs.writeFileSync(path.join(scriptsDir, "run-mobile-farm-master-orchestrator.mjs"), "// stub\n");
+    fs.writeFileSync(path.join(scriptsDir, "run-kaizen-account-production-coordinator.mjs"), "// stub\n");
+    fs.writeFileSync(path.join(scriptsDir, "run-multi-method-fb-batch-100.mjs"), "// stub\n");
+    fs.writeFileSync(path.join(scriptsDir, "run-gmail-daemon.mjs"), "// stub\n");
+    fs.writeFileSync(path.join(scriptsDir, "run-outlook-daemon.mjs"), "// stub\n");
+    fs.writeFileSync(path.join(scriptsDir, "run-fasttrack-totp-and-tiktok-healer.mjs"), "// stub\n");
+    fs.writeFileSync(path.join(scriptsDir, "fanpage-fleet-daemon.mjs"), "// stub\n");
+    assert.equal(CORE_SUPERVISED_DAEMON_IDS.includes("outlook-daemon"), true);
+
+    // Seed hardware-watchdog alive, fb-multi-method-100 dead, kaizen-coordinator paused by operator
+    fs.writeFileSync(path.join(dataDir, "android-hardware-watchdog-status.json"), JSON.stringify({ pid: 44001 }));
+    fs.writeFileSync(path.join(dataDir, "fb-multi-method-100-daemon-status.json"), JSON.stringify({ pid: 999999 }));
+    const stopRes = controlMobileFarmDaemon({
+      daemonId: "kaizen-coordinator",
+      action: "pause",
+      dataDir,
+      operatorCtrlFile: opCtrlFile,
+      isPidAliveFn: () => false,
+    });
+    assert.equal(stopRes.ok, true);
+    assert.equal(stopRes.paused, true);
+
+    const spawned = [];
+    const t0 = 1_790_000_000_000;
+    const pass1 = ensureCoreMobileFarmDaemonsRunning({
+      dataDir,
+      operatorCtrlFile: opCtrlFile,
+      nowMs: t0,
+      cooldownMs: 120_000,
+      isPidAliveFn: (pid) => pid === 44001,
+      spawnDaemonFn: ({ daemonId }) => {
+        spawned.push(daemonId);
+        return { ok: true, started: true, daemonId, pid: 55000 + spawned.length };
+      },
+    });
+    assert.equal(pass1.ok, true);
+    assert.equal(pass1.started.includes("fb-multi-method-100"), true);
+    assert.equal(pass1.alreadyAlive.includes("hardware-watchdog"), true);
+    assert.equal(pass1.pausedSkipped.includes("kaizen-coordinator"), true);
+    assert.equal(pass1.started.includes("kaizen-coordinator"), false);
+    assert.equal(spawned.includes("hardware-watchdog"), false);
+    assert.equal(spawned.length, CORE_SUPERVISED_DAEMON_IDS.length - 2);
+
+    // Within cooldown, dead daemons must not fork-bomb
+    const pass2 = ensureCoreMobileFarmDaemonsRunning({
+      dataDir,
+      operatorCtrlFile: opCtrlFile,
+      nowMs: t0 + 30_000,
+      cooldownMs: 120_000,
+      isPidAliveFn: (pid) => pid === 44001,
+      spawnDaemonFn: ({ daemonId }) => {
+        spawned.push(daemonId);
+        return { ok: true, started: true, daemonId, pid: 66000 };
+      },
+    });
+    assert.equal(pass2.started.length, 0);
+    assert.equal(pass2.cooldownSkipped.includes("fb-multi-method-100"), true);
+
+    // Resuming kaizen-coordinator clears paused flags so supervisor tracks it again
+    const opDoc = JSON.parse(fs.readFileSync(opCtrlFile, "utf8"));
+    opDoc.pausedDaemons["kaizen-coordinator"] = false;
+    if (opDoc.jobs?.["kaizen-coordinator"]) opDoc.jobs["kaizen-coordinator"].paused = false;
+    fs.writeFileSync(opCtrlFile, JSON.stringify(opDoc));
+    const pass3 = ensureCoreMobileFarmDaemonsRunning({
+      dataDir,
+      operatorCtrlFile: opCtrlFile,
+      nowMs: t0 + 130_000,
+      cooldownMs: 120_000,
+      isPidAliveFn: (pid) => pid === 44001,
+      spawnDaemonFn: ({ daemonId }) => ({ ok: true, started: true, daemonId, pid: 77001 }),
+    });
+    assert.equal(pass3.started.includes("kaizen-coordinator"), true);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

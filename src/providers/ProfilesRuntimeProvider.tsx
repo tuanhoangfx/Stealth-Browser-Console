@@ -33,6 +33,7 @@ import {
 import { useCatalogStatsFocusReconcile } from "../features/profiles/useCatalogStatsFocusReconcile";
 import { useRunLogs } from "../features/runtime/RunLogsContext";
 import { useAppToast } from "../components/toast";
+import { subscribeStealthLiveEvents, isStealthLiveEventsConnected } from "../lib/stealth-live-events";
 import { buildProfileExportFilename, downloadJson } from "../lib/stealth-profile-utils";
 import { resolveStartupUrlSave } from "../lib/startup-url";
 import type { BulkCreateProfileDefaults, BulkCreateProfilesResult, BulkUpdateProfilesPatch, ProfileRow, RunHistoryItem, ProfileCatalogStats, StealthGroup, StealthProfile } from "../types";
@@ -289,10 +290,14 @@ export function ProfilesRuntimeProvider({
         scheduleReconcile();
       }
     });
+    const offSseRuntime = subscribeStealthLiveEvents("runtime", () => {
+      scheduleReconcile();
+    });
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
       if (historyTimer) clearTimeout(historyTimer);
       off?.();
+      offSseRuntime();
     };
   }, [addLog, refreshCatalogStats, refreshHistory, refreshRunningHeadless]);
 
@@ -308,8 +313,10 @@ export function ProfilesRuntimeProvider({
       }
       lastVisPollAt = Date.now();
       void refreshRunningHeadless();
-      void refreshCatalogStats();
-    }, 15_000);
+      if (!isStealthLiveEventsConnected() || runningHeadlessIdsRef.current.size > 0) {
+        void refreshCatalogStats();
+      }
+    }, 60_000);
     const onVisChange = () => {
       if (typeof document === "undefined" || document.visibilityState !== "visible") return;
       const now = Date.now();

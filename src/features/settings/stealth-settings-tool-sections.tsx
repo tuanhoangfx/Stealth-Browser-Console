@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Activity,
   BookOpen,
   Download,
   ExternalLink,
@@ -30,6 +31,7 @@ import {
   fetchExtensionToggles,
   fetchProfilesLocation,
   fetchStealthRuntimeSettings,
+  fetchStealthStabilitySummary,
   migrateProfilesLocation,
   openDataFolder,
   openProfilesFolder,
@@ -60,8 +62,9 @@ import {
   type TargetMonitorMode,
 } from "../../lib/stealth-app-prefs";
 import { formatStartupUrlOnBlur, normalizeStartupUrl } from "../../lib/startup-url";
+import { subscribeStealthLiveEvents } from "../../lib/stealth-live-events";
 import { stealthFormFieldHintContent } from "../../lib/stealth-directory-column-hints";
-import type { EngineHealth, ExtensionToggles, ProfilesLocationInfo } from "../../types";
+import type { EngineHealth, ExtensionToggles, ProfilesLocationInfo, StealthStabilitySummary } from "../../types";
 
 const SSOT_COMPACT_BTN_CLASS =
   "inline-flex h-[24px] shrink-0 items-center gap-1 rounded border border-white/[0.12] bg-white/[0.04] px-2 text-xs font-medium text-slate-200 transition hover:border-indigo-400/45 hover:bg-indigo-500/15 hover:text-white disabled:pointer-events-none disabled:opacity-45";
@@ -189,62 +192,126 @@ const THEME_MODE_OPTIONS = [
   { value: "light", label: "Light", color: "#38bdf8" },
 ];
 
+type SharedRuntimeSnapshot = {
+  defaults: BrowserDefaults;
+  runtime: StealthRuntimeSettings | null;
+};
+
+let _sharedRuntimeState: SharedRuntimeSnapshot = {
+  defaults: readBrowserDefaults(),
+  runtime: null,
+};
+const _runtimeSubscribers = new Set<(snap: SharedRuntimeSnapshot) => void>();
+let _runtimePollTimer = 0;
+let _runtimeOffSse: (() => void) | null = null;
+let _runtimeOffVis: (() => void) | null = null;
+let _runtimeInflight: Promise<void> | null = null;
+
+function publishSharedRuntime(next: SharedRuntimeSnapshot): void {
+  _sharedRuntimeState = next;
+  for (const fn of _runtimeSubscribers) {
+    try {
+      fn(next);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+async function fetchSharedRuntimeNow(): Promise<void> {
+  if (_runtimeInflight) return _runtimeInflight;
+  _runtimeInflight = (async () => {
+    try {
+      const rt = await fetchStealthRuntimeSettings();
+      const nextDefaults: BrowserDefaults = {
+        ..._sharedRuntimeState.defaults,
+        targetMonitor: rt.targetMonitor || _sharedRuntimeState.defaults.targetMonitor || "auto-secondary",
+        maxHeadlessSessions: rt.maxHeadlessSessions || _sharedRuntimeState.defaults.maxHeadlessSessions || 40,
+      };
+      writeBrowserDefaults(nextDefaults);
+      publishSharedRuntime({ defaults: nextDefaults, runtime: rt });
+    } catch {
+      /* ignore offline */
+    } finally {
+      _runtimeInflight = null;
+    }
+  })();
+  return _runtimeInflight;
+}
+
 /**
- * Shared runtime hook for Target Monitor & Max Headless concurrency so Display section
- * and Browser Defaults stay in sync with backend `/api/settings/runtime`.
+ * Shared runtime singleton hook for Target Monitor & Max Headless concurrency so Display & Engine
+ * sections share one SSE + 20s fallback subscription instead of duplicating 4s poll loops.
  */
 function useStealthRuntimePrefs() {
-  const [defaults, setDefaults] = useState<BrowserDefaults>(() => readBrowserDefaults());
-  const [runtime, setRuntime] = useState<StealthRuntimeSettings | null>(null);
+  const [snap, setSnap] = useState<SharedRuntimeSnapshot>(_sharedRuntimeState);
   const [movingMonitor, setMovingMonitor] = useState(false);
 
   const reloadRuntime = useCallback(async () => {
-    try {
-      const rt = await fetchStealthRuntimeSettings();
-      setRuntime(rt);
-      setDefaults((prev) => {
-        const next: BrowserDefaults = {
-          ...prev,
-          targetMonitor: rt.targetMonitor || prev.targetMonitor || "auto-secondary",
-          maxHeadlessSessions: rt.maxHeadlessSessions || prev.maxHeadlessSessions || 40,
-        };
-        writeBrowserDefaults(next);
-        return next;
-      });
-    } catch {
-      /* ignore offline */
-    }
+    await fetchSharedRuntimeNow();
   }, []);
 
   useEffect(() => {
-    void reloadRuntime();
-    const timer = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void reloadRuntime();
-    }, 4000);
-    const onVisibilityChange = () => {
-      if (!document.hidden) void reloadRuntime();
+    _runtimeSubscribers.add(setSnap);
+    if (_runtimeSubscribers.size === 1) {
+      void fetchSharedRuntimeNow();
+      _runtimeOffSse = subscribeStealthLiveEvents("runtime", () => {
+        if (typeof document !== "undefined" && document.hidden) return;
+        void fetchSharedRuntimeNow();
+      });
+      _runtimePollTimer = window.setInterval(() => {
+        if (typeof document !== "undefined" && document.hidden) return;
+        void fetchSharedRuntimeNow();
+      }, 20_000);
+      const onVisibilityChange = () => {
+        if (!document.hidden) void fetchSharedRuntimeNow();
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      _runtimeOffVis = () => document.removeEventListener("visibilitychange", onVisibilityChange);
+    } else if (!_sharedRuntimeState.runtime) {
+      void fetchSharedRuntimeNow();
+    }
+
+    const onSync = () => {
+      publishSharedRuntime({ ..._sharedRuntimeState, defaults: readBrowserDefaults() });
     };
-    const onSync = () => setDefaults(readBrowserDefaults());
-    document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("stealth:browser-defaults-sync", onSync);
     return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      _runtimeSubscribers.delete(setSnap);
       window.removeEventListener("stealth:browser-defaults-sync", onSync);
+      if (_runtimeSubscribers.size === 0) {
+        if (_runtimePollTimer) {
+          window.clearInterval(_runtimePollTimer);
+          _runtimePollTimer = 0;
+        }
+        _runtimeOffSse?.();
+        _runtimeOffSse = null;
+        _runtimeOffVis?.();
+        _runtimeOffVis = null;
+      }
     };
-  }, [reloadRuntime]);
+  }, []);
+
+  const setDefaults = useCallback((updater: BrowserDefaults | ((prev: BrowserDefaults) => BrowserDefaults)) => {
+    const nextDefaults =
+      typeof updater === "function" ? updater(_sharedRuntimeState.defaults) : updater;
+    publishSharedRuntime({ ..._sharedRuntimeState, defaults: nextDefaults });
+  }, []);
+
+  const setRuntime = useCallback((rt: StealthRuntimeSettings | null) => {
+    publishSharedRuntime({ ..._sharedRuntimeState, runtime: rt });
+  }, []);
 
   const updateTargetMonitor = useCallback(
     async (mode: TargetMonitorMode, moveConsoleNow = true) => {
       const next: BrowserDefaults = { ...readBrowserDefaults(), targetMonitor: mode };
-      setDefaults(next);
+      publishSharedRuntime({ ..._sharedRuntimeState, defaults: next });
       writeBrowserDefaults(next);
       window.dispatchEvent(new Event("stealth:browser-defaults-sync"));
       setMovingMonitor(true);
       try {
         const rt = await updateStealthRuntimeSettings({ targetMonitor: mode, moveConsoleNow });
-        setRuntime(rt);
+        publishSharedRuntime({ ..._sharedRuntimeState, runtime: rt });
       } finally {
         setMovingMonitor(false);
       }
@@ -262,7 +329,7 @@ function useStealthRuntimePrefs() {
     window.dispatchEvent(new Event("stealth:browser-defaults-sync"));
     const rt = await updateStealthRuntimeSettings({ maxHeadlessSessions: clamped });
     setRuntime(rt);
-  }, []);
+  }, [setDefaults, setRuntime]);
 
   const drainIdleHeadless = useCallback(async () => {
     setDrainingHeadless(true);
@@ -276,7 +343,7 @@ function useStealthRuntimePrefs() {
     } finally {
       setDrainingHeadless(false);
     }
-  }, []);
+  }, [setRuntime]);
 
   const stopHeadlessCaller = useCallback(async (callerId: string) => {
     setDrainingHeadless(true);
@@ -288,7 +355,7 @@ function useStealthRuntimePrefs() {
     } finally {
       setDrainingHeadless(false);
     }
-  }, []);
+  }, [setRuntime]);
 
   const moveOpenBrowsersNow = useCallback(async () => {
     setMovingMonitor(true);
@@ -301,12 +368,12 @@ function useStealthRuntimePrefs() {
     } finally {
       setMovingMonitor(false);
     }
-  }, []);
+  }, [setRuntime]);
 
   return {
-    defaults,
+    defaults: snap.defaults,
     setDefaults,
-    runtime,
+    runtime: snap.runtime,
     movingMonitor,
     drainingHeadless,
     reloadRuntime,
@@ -817,6 +884,117 @@ function EngineSectionBody() {
   );
 }
 
+function RuntimeHealthSectionBody() {
+  const [summary, setSummary] = useState<StealthStabilitySummary | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const next = await fetchStealthStabilitySummary();
+      setSummary(next);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const consoleLabel = summary
+    ? `:${summary.console.apiPort} · ${formatDurationCompact(summary.console.uptimeSec * 1000)} · ${summary.console.exitListeners} exit`
+    : loading
+      ? "Checking…"
+      : "Unavailable";
+  const workerLabel = summary
+    ? summary.worker6004.online
+      ? `Online · p${summary.worker6004.pid ?? "?"} · ${formatDurationCompact((summary.worker6004.uptimeSec ?? 0) * 1000)} · ${summary.worker6004.crashGuardLines} err`
+      : `Offline · ${summary.worker6004.crashGuardLines} err`
+    : loading
+      ? "Checking…"
+      : "Unavailable";
+  const mutexLabel = summary
+    ? summary.keepaliveMutex.locked
+      ? `Locked · p${summary.keepaliveMutex.holderPid ?? "?"} (${summary.keepaliveMutex.holderCaller ?? "keepalive"})`
+      : summary.keepaliveMutex.lastStatus
+        ? `Idle · ${summary.keepaliveMutex.lastStatus}${summary.keepaliveMutex.ageSec != null ? ` (${summary.keepaliveMutex.ageSec}s)` : ""}`
+        : "Idle · clear"
+    : loading
+      ? "Checking…"
+      : "Unavailable";
+  const lifecycleLabel = summary
+    ? `Boot ${summary.lifecycle.bootCount} · Unexp ${summary.lifecycle.unexpectedExitCount} · Guard ${summary.lifecycle.crashGuardCount} · Gone ${summary.lifecycle.childProcessGoneCount}`
+    : loading
+      ? "Checking…"
+      : "Unavailable";
+  const latestAlert =
+    summary?.lifecycle.recentAlerts && summary.lifecycle.recentAlerts.length > 0
+      ? summary.lifecycle.recentAlerts[summary.lifecycle.recentAlerts.length - 1]
+      : null;
+
+  return (
+    <div className="space-y-1.5">
+      <HubDetailFieldsGroup>
+        <HubDetailFieldRow slots={2}>
+          <HubAdmClickEditField
+            header={{ label: "Console", headerEmoji: "🖥️" }}
+            fieldLabel="Console"
+            value={consoleLabel}
+            onChange={() => {}}
+            disabled
+            showCopyAction={false}
+            trailingAction={
+              <button
+                type="button"
+                disabled={loading}
+                className={SSOT_COMPACT_BTN_CLASS}
+                onClick={() => void load()}
+              >
+                <RefreshCw size={11} className={loading ? "animate-spin" : undefined} />
+                <span>Refresh</span>
+              </button>
+            }
+          />
+          <HubAdmClickEditField
+            header={{ label: "Worker", headerEmoji: "⚡" }}
+            fieldLabel="Worker"
+            value={workerLabel}
+            onChange={() => {}}
+            disabled
+            showCopyAction={false}
+          />
+        </HubDetailFieldRow>
+
+        <HubDetailFieldRow slots={2}>
+          <HubAdmClickEditField
+            header={{ label: "KeepAlive", headerEmoji: "🔒" }}
+            fieldLabel="KeepAlive"
+            value={mutexLabel}
+            onChange={() => {}}
+            disabled
+            showCopyAction={false}
+          />
+          <HubAdmClickEditField
+            header={{ label: "Lifecycle", headerEmoji: "📈" }}
+            fieldLabel="Lifecycle"
+            value={lifecycleLabel}
+            onChange={() => {}}
+            disabled
+            showCopyAction={false}
+          />
+        </HubDetailFieldRow>
+      </HubDetailFieldsGroup>
+
+      {latestAlert ? (
+        <HubAlert tone="warn">
+          Latest alert ({latestAlert.kind}): {latestAlert.detail}
+        </HubAlert>
+      ) : null}
+    </div>
+  );
+}
+
 function DataFolderSectionBody() {
   const [userDataPath, setUserDataPath] = useState("");
   const [loc, setLoc] = useState<ProfilesLocationInfo | null>(null);
@@ -1103,6 +1281,13 @@ export function useStealthGeneralSettingsToolSections(): HubDisplayPrefsToolSect
         body: <EngineSectionBody />,
       },
       {
+        id: "runtime-health",
+        label: "Runtime health",
+        emoji: "🩺",
+        icon: <Activity size={compactIconSize(12)} className="text-sky-300" aria-hidden />,
+        body: <RuntimeHealthSectionBody />,
+      },
+      {
         id: "data-folder",
         label: "Data folder",
         emoji: "📁",
@@ -1152,6 +1337,13 @@ export function useStealthProfileSettingsToolSections(): HubDisplayPrefsToolSect
         emoji: "🛡️",
         icon: <Shield size={compactIconSize(12)} className="text-emerald-300" aria-hidden />,
         body: <EngineSectionBody />,
+      },
+      {
+        id: "runtime-health",
+        label: "Runtime health",
+        emoji: "🩺",
+        icon: <Activity size={compactIconSize(12)} className="text-sky-300" aria-hidden />,
+        body: <RuntimeHealthSectionBody />,
       },
       {
         id: "data-folder",

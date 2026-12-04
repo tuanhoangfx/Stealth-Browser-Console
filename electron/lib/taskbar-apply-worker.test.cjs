@@ -1,7 +1,12 @@
 "use strict";
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { enqueueExclusive, enqueuePooled, WORKER_POOL_SIZE } = require("./taskbar-apply-worker.cjs");
+const {
+  enqueueExclusive,
+  enqueuePooled,
+  isProtectedTaskbarPwaOrCustomerWindow,
+  WORKER_POOL_SIZE,
+} = require("./taskbar-apply-worker.cjs");
 
 describe("enqueueExclusive", () => {
   it("runs overlapping jobs one after another", async () => {
@@ -49,5 +54,15 @@ describe("enqueuePooled", () => {
     );
     assert.deepEqual(await Promise.all(jobs), Array(WORKER_POOL_SIZE).fill("ok"));
     assert.equal(maxConcurrent, WORKER_POOL_SIZE);
+  });
+});
+
+describe("isProtectedTaskbarPwaOrCustomerWindow", () => {
+  it("protects 8000-9999 customer and smoke pool codes from taskbar/monitor movement", () => {
+    assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "8000"), true);
+    assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "8999"), true);
+    assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "9991"), true);
+    assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "0010"), false);
+    assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "0244"), false);
   });
 });

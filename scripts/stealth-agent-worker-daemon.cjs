@@ -17,6 +17,16 @@ if (process.env.STEALTH_ENABLE_SPLIT_WORKER_6004 !== "1") {
 }
 
 try {
+  const { isP0003InstallLocked } = require("../electron/lib/agent-worker-proxy.cjs");
+  if (typeof isP0003InstallLocked === "function" && isP0003InstallLocked()) {
+    console.log("[StealthAgentWorker] install-P0003 lock active — skipping worker spawn.");
+    process.exit(0);
+  }
+} catch {
+  /* ignore */
+}
+
+try {
   // Enforce CREATE_NO_WINDOW on all child spawns + hide any inherited Win32 console on direct node.exe runs.
   require("../../scripts/lib/preload-windows-hide.cjs");
   import("../../scripts/lib/ensure-hidden-console.mjs")
@@ -54,11 +64,28 @@ if (extraPaths.length > 0) {
 }
 
 require("../electron/lib/ensure-packaged-module-paths.cjs");
+try {
+  const os = require("node:os");
+  const { installEpipeProcessGuard } = require("../electron/lib/hot-patch-loader.cjs");
+  if (typeof process.getMaxListeners === "function" && process.getMaxListeners() < 25) {
+    process.setMaxListeners(25);
+  }
+  const workerTag = process.env.STEALTH_USER_DATA_TAG || `stealth-agent-worker-${process.env.STEALTH_AGENT_WORKER_PORT || 6004}`;
+  const workerLogFile = path.join(
+    process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"),
+    workerTag,
+    "runtime",
+    "worker-crash-guard.log",
+  );
+  installEpipeProcessGuard({ logFile: workerLogFile });
+} catch {
+  /* ignore */
+}
 
 if (!process.env.STEALTH_WORKER_MAX_RAM_MB) {
   const totalSysMemMb = Math.round(require("node:os").totalmem() / (1024 * 1024));
   process.env.STEALTH_WORKER_MAX_RAM_MB = String(
-    totalSysMemMb >= 98304 ? 12288 : totalSysMemMb >= 49152 ? 8192 : 4096,
+    totalSysMemMb >= 98304 ? 32768 : totalSysMemMb >= 49152 ? 16384 : 4096,
   );
 }
 
@@ -125,6 +152,27 @@ function acquireWorkerSingletonLock(userDataRoot, port) {
 }
 
 async function main() {
+  if (process.platform === "win32") {
+    try {
+      const crypto = require("node:crypto");
+      const { protectDpapiKey, unprotectDpapiKey } = require("../electron/lib/profile-cookie-guard.cjs");
+      const probeRaw = crypto.randomBytes(32);
+      const wrapped = protectDpapiKey(probeRaw);
+      const unwrapped = wrapped ? unprotectDpapiKey(wrapped) : null;
+      if (!Buffer.isBuffer(unwrapped) || !unwrapped.equals(probeRaw)) {
+        console.error(
+          "[StealthAgentWorker] DPAPI CryptUnprotectData unavailable in current logon token; exiting so Interactive host can respawn.",
+        );
+        process.exit(2);
+      }
+    } catch (dpapiErr) {
+      console.error(
+        `[StealthAgentWorker] DPAPI self-test failed (${dpapiErr?.message || dpapiErr}); exiting.`,
+      );
+      process.exit(2);
+    }
+  }
+
   const userDataRoot = resolveStealthUserDataRoot({ packaged: false });
   process.env.STEALTH_USER_DATA = userDataRoot;
 
@@ -256,7 +304,7 @@ async function main() {
   const totalSysMemMb = Math.round(os.totalmem() / (1024 * 1024));
   const defaultWorkerMaxRamMb = Number(
     process.env.STEALTH_WORKER_MAX_RAM_MB ||
-      (totalSysMemMb >= 98304 ? 12288 : totalSysMemMb >= 49152 ? 8192 : 4096),
+      (totalSysMemMb >= 98304 ? 32768 : totalSysMemMb >= 49152 ? 16384 : 4096),
   );
   const sessionManager = new SessionManager();
   sessionManager.setUserDataRoot(userDataRoot);
@@ -270,6 +318,14 @@ async function main() {
     profileService,
     userDataRoot,
     port: WORKER_PORT,
+  });
+  const boundPidFile = path.join(os.tmpdir(), `stealth-agent-worker-${WORKER_PORT}.pid`);
+  server.once("listening", () => {
+    try {
+      fs.writeFileSync(boundPidFile, `${process.pid}\n`, "utf8");
+    } catch {
+      /* ignore */
+    }
   });
 
   setImmediate(async () => {
@@ -285,6 +341,14 @@ async function main() {
   const shutdown = () => {
     try {
       server.close();
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (fs.existsSync(boundPidFile)) {
+        const cur = fs.readFileSync(boundPidFile, "utf8").trim();
+        if (Number(cur) === process.pid) fs.unlinkSync(boundPidFile);
+      }
     } catch {
       /* ignore */
     }

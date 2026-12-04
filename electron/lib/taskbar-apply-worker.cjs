@@ -487,7 +487,33 @@ function stampWindowIconsNative(api, hWnd, hiSmall, hiBig) {
   if (hiBig) sendFn(hWnd, WM_SETICON, 1, hiBig);
 }
 
-const firstSeenBrowserPidAt = new Map();
+const firstSeenBrowserPidAt =
+  globalThis.__STEALTH_FIRST_SEEN_BROWSER_PID_AT__ instanceof Map
+    ? globalThis.__STEALTH_FIRST_SEEN_BROWSER_PID_AT__
+    : (globalThis.__STEALTH_FIRST_SEEN_BROWSER_PID_AT__ = new Map());
+
+function isProtectedTaskbarPwaOrCustomerWindow(pid, leadCode) {
+  const codeNum = leadCode && /^\d{4}$/.test(leadCode) ? Number(leadCode) : NaN;
+  if (Number.isInteger(codeNum) && codeNum >= 8000 && codeNum <= 9999) {
+    return true;
+  }
+  const cleanPid = Number(pid) || 0;
+  if (cleanPid <= 0) return false;
+  try {
+    const { scanChromeProcessesNative } = require("./profile-browser-orphan.cjs");
+    const rows = typeof scanChromeProcessesNative === "function" ? scanChromeProcessesNative() : null;
+    if (Array.isArray(rows)) {
+      const hit = rows.find((r) => Number(r?.pid) === cleanPid);
+      const cmdLow = String(hit?.cmdLower || "");
+      if (cmdLow && (cmdLow.includes("--source-shortcut=") || cmdLow.includes("--app-id="))) {
+        return true;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
 
 function placeHwndOnTargetWorkAreaNative(api, hWnd, targetWorkArea, { maximize = true } = {}) {
   if (!api || !api.GetWindowRect || !api.MoveWindow || !api.ShowWindow || !hWnd || !targetWorkArea) return false;
@@ -564,7 +590,7 @@ function moveChromeWindowsToTargetWorkAreaNative(
   const windows = enumerateChromeWindowsNative(api);
   const matched = windows.filter((w) => {
     const leadCode = leadingProfileCode(w.title);
-    if (leadCode && Number(leadCode) >= 9000 && Number(leadCode) <= 9999) return false;
+    if (isProtectedTaskbarPwaOrCustomerWindow(w.pid, leadCode)) return false;
     if (allHeaded) return Boolean(leadCode);
     if (pid > 0 && w.pid === pid) return true;
     if (cleanCode && leadCode === cleanCode) return true;
@@ -675,33 +701,36 @@ async function applyTaskbarNative(api, payload) {
     }
   }
 
-  let targetWorkArea = payload?.TargetWorkArea || null;
-  if (!targetWorkArea) {
-    try {
-      const { resolveTargetDisplayWorkArea } = require("./app-settings.cjs");
-      targetWorkArea = resolveTargetDisplayWorkArea()?.workArea || null;
-    } catch {
-      /* ignore */
-    }
-  }
+  // Never fabricate TargetWorkArea inside the taskbar icon/title worker: periodic badge guard,
+  // orphan adoption, and hot-reload cache resets call applyTaskbarNative without TargetWorkArea
+  // and must NEVER drag existing Monitor 1 / Taskbar PWA windows onto Monitor 2.
+  const explicitTargetWorkArea =
+    payload?.IsReinforce === true ? null : payload?.TargetWorkArea || null;
 
   let iconOk = false;
   const nowMs = Date.now();
   for (const w of matched) {
-    if (appId) applyAppUserModelNative(api, w.hWnd, appId, title);
-    if (title) api.SetWindowTextW(w.hWnd, title);
-    if (hiSmall || hiBig) {
-      stampWindowIconsNative(api, w.hWnd, hiSmall, hiBig);
-      iconOk = true;
+    const leadCode = leadingProfileCode(w.title);
+    const isProtectedWin = isProtectedTaskbarPwaOrCustomerWindow(w.pid, leadCode);
+    if (!isProtectedWin) {
+      if (appId) applyAppUserModelNative(api, w.hWnd, appId, title);
+      if (title) api.SetWindowTextW(w.hWnd, title);
+      if (hiSmall || hiBig) {
+        stampWindowIconsNative(api, w.hWnd, hiSmall, hiBig);
+        iconOk = true;
+      }
     }
-    if (targetWorkArea && w.pid > 0) {
+    if (explicitTargetWorkArea && w.pid > 0 && !isProtectedWin) {
       let firstSeen = firstSeenBrowserPidAt.get(w.pid);
-      if (!firstSeen || sidecarFresh) {
+      if (!firstSeen && sidecarFresh) {
         firstSeen = nowMs;
         firstSeenBrowserPidAt.set(w.pid, firstSeen);
+      } else if (!firstSeen) {
+        firstSeenBrowserPidAt.set(w.pid, 1);
+        firstSeen = 1;
       }
       if (nowMs - firstSeen < 4500) {
-        placeHwndOnTargetWorkAreaNative(api, w.hWnd, targetWorkArea, { maximize: true });
+        placeHwndOnTargetWorkAreaNative(api, w.hWnd, explicitTargetWorkArea, { maximize: true });
       }
     }
   }
@@ -967,6 +996,14 @@ function balanceBrowserProcessorGroup(browserPid, targetGroupSeq, { headless = f
   ).catch(() => ({ ok: false }));
 }
 
+if (typeof globalThis.__stealthTaskbarWorkerExitHandler === "function") {
+  try {
+    process.off("exit", globalThis.__stealthTaskbarWorkerExitHandler);
+  } catch {
+    /* ignore */
+  }
+}
+globalThis.__stealthTaskbarWorkerExitHandler = shutdownTaskbarApplyWorker;
 process.once("exit", shutdownTaskbarApplyWorker);
 
 module.exports = {
@@ -974,6 +1011,7 @@ module.exports = {
   balanceBrowserProcessorGroup,
   enqueueExclusive,
   enqueuePooled,
+  isProtectedTaskbarPwaOrCustomerWindow,
   listProfileChromeWindowsNative,
   moveChromeWindowsToTargetWorkAreaNative,
   runTaskbarApplyWorker,

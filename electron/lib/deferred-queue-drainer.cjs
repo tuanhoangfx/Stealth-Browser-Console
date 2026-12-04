@@ -19,8 +19,11 @@ const {
 } = require("./deferred-headed-queue-ssot.cjs");
 const { extractProfileCode } = require("./profile-code.cjs");
 
+const NODE_CUI_EXE = "E:\\Dev\\.tools\\node-v22\\node.exe";
 const NODEW_EXE = "E:\\Dev\\.tools\\nodew.exe";
 const SHIP_DIR = "E:\\Dev\\Tool\\.ship";
+const DEFAULT_WORKER_LOCKS_DIR = path.join(SHIP_DIR, "worker-locks");
+const DEFAULT_COOLDOWNS_PATH = path.join(SHIP_DIR, "deferred-drainer-cooldowns.json");
 const SOCIAL_HUB_DATA_DIR = "E:\\Dev\\Tool\\P0002-Social-Hub\\data";
 
 const DOMAIN_DISPATCH_TABLE = {
@@ -175,6 +178,73 @@ function isPidFileAlive(pidFile) {
   }
 }
 
+function readActiveWorkerLocksSnapshot(now = Date.now(), locksDir = DEFAULT_WORKER_LOCKS_DIR) {
+  const snapshot = {
+    globalCapActiveCount: 0,
+    activeWorkerNames: new Set(),
+    activeScriptBasenames: new Set(),
+  };
+  if (!locksDir) return snapshot;
+  try {
+    if (!fs.existsSync(locksDir)) return snapshot;
+    for (const entry of fs.readdirSync(locksDir)) {
+      if (!entry.endsWith(".lock.json")) continue;
+      const fp = path.join(locksDir, entry);
+      try {
+        const data = JSON.parse(fs.readFileSync(fp, "utf8")) || {};
+        const pid = Number(data.pid || 0);
+        const expiresAt = Number(data.expiresAt || 0);
+        if (!pid || !isPidAlive(pid) || (expiresAt > 0 && now > expiresAt)) continue;
+        const hasWorkerSchema = Boolean(typeof data.workerName === "string" && data.workerName.trim());
+        const fallbackName = entry.replace(/\.lock\.json$/i, "").toLowerCase();
+        const workerName = String(hasWorkerSchema ? data.workerName : fallbackName).trim().toLowerCase();
+        if (workerName) snapshot.activeWorkerNames.add(workerName);
+        if (Array.isArray(data.argv) && data.argv[0]) {
+          const base = path.basename(String(data.argv[0])).trim().toLowerCase();
+          if (base) snapshot.activeScriptBasenames.add(base);
+        }
+        const countsTowardCap =
+          typeof data.countsTowardGlobalCap === "boolean"
+            ? data.countsTowardGlobalCap
+            : hasWorkerSchema;
+        if (countsTowardCap) {
+          snapshot.globalCapActiveCount += 1;
+        }
+      } catch {
+        /* ignore single malformed lock file */
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return snapshot;
+}
+
+function readCrossProcessCooldowns(cooldownPath) {
+  if (!cooldownPath) return {};
+  try {
+    if (!fs.existsSync(cooldownPath)) return {};
+    const parsed = JSON.parse(fs.readFileSync(cooldownPath, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCrossProcessCooldown(cooldownPath, domainKey, ts) {
+  if (!cooldownPath) return;
+  try {
+    fs.mkdirSync(path.dirname(cooldownPath), { recursive: true });
+    const prev = readCrossProcessCooldowns(cooldownPath);
+    const next = { ...prev, [domainKey]: ts };
+    const tmp = `${cooldownPath}.tmp-${process.pid}-${ts}`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), "utf8");
+    fs.renameSync(tmp, cooldownPath);
+  } catch {
+    /* ignore */
+  }
+}
+
 function resolveWinShellStartHidden() {
   const candidates = [
     path.resolve(__dirname, "../../../scripts/lib/win-shell-env.cjs"),
@@ -183,6 +253,12 @@ function resolveWinShellStartHidden() {
   for (const p of candidates) {
     if (fs.existsSync(p)) {
       const mod = require(p);
+      if (typeof mod?.startHiddenDetachedProcessAsync === "function") {
+        return (cmd, args, opts) => {
+          void Promise.resolve(mod.startHiddenDetachedProcessAsync(cmd, args, opts)).catch(() => {});
+          return null;
+        };
+      }
       if (typeof mod?.startHiddenDetachedProcess === "function") {
         return mod.startHiddenDetachedProcess;
       }
@@ -247,6 +323,8 @@ function drainReadyDeferredQueue({
   taskTypes = null,
   dryRun = false,
   queuePath = null,
+  locksDir = undefined,
+  cooldownPath = undefined,
 } = {}) {
   const { runningHeadedCodes, runningHeadedIds, resolveProfile } = collectLiveHeadedSnapshot({
     sessionManager,
@@ -293,7 +371,16 @@ function drainReadyDeferredQueue({
   const skippedCooldown = [];
   const settledGeneric = [];
   const startHiddenDetachedProcess = dryRun ? null : resolveWinShellStartHidden();
-  const runtimeExe = fs.existsSync(NODEW_EXE) ? NODEW_EXE : process.execPath;
+  const runtimeExe = fs.existsSync(NODE_CUI_EXE)
+    ? NODE_CUI_EXE
+    : fs.existsSync(NODEW_EXE)
+      ? NODEW_EXE
+      : process.execPath;
+  const effectiveLocksDir = locksDir !== undefined ? locksDir : queuePath ? null : DEFAULT_WORKER_LOCKS_DIR;
+  const effectiveCooldownPath = cooldownPath !== undefined ? cooldownPath : queuePath ? null : DEFAULT_COOLDOWNS_PATH;
+  const workerLocks = readActiveWorkerLocksSnapshot(now, effectiveLocksDir);
+  const diskCooldowns = readCrossProcessCooldowns(effectiveCooldownPath);
+  const maxGlobalWorkers = Math.max(1, Number(process.env.STEALTH_MAX_GLOBAL_WORKERS) || 12);
 
   for (const [domainKey, items] of byDomain.entries()) {
     const cfg = DOMAIN_DISPATCH_TABLE[domainKey];
@@ -301,9 +388,33 @@ function drainReadyDeferredQueue({
     if (!cfg || !fs.existsSync(cfg.scriptPath)) {
       continue;
     }
-    const lastAt = Number(lastDomainDispatchAt.get(domainKey) || 0);
+    const lastAt = Math.max(
+      Number(lastDomainDispatchAt.get(domainKey) || 0),
+      Number(diskCooldowns[domainKey] || 0),
+    );
     if (now - lastAt < cfg.cooldownMs || isPidFileAlive(cfg.pidFile)) {
       skippedCooldown.push({ domain: domainKey, codes, count: items.length, reason: "cooldown_or_running" });
+      continue;
+    }
+    const scriptBase = path.basename(cfg.scriptPath).toLowerCase();
+    const scriptStem = scriptBase.replace(/\.[cm]?js$/, "");
+    if (
+      workerLocks.activeScriptBasenames.has(scriptBase) ||
+      workerLocks.activeWorkerNames.has(domainKey.toLowerCase()) ||
+      workerLocks.activeWorkerNames.has(scriptStem)
+    ) {
+      skippedCooldown.push({ domain: domainKey, codes, count: items.length, reason: "worker_lock_already_active" });
+      continue;
+    }
+    if (workerLocks.globalCapActiveCount >= maxGlobalWorkers) {
+      skippedCooldown.push({
+        domain: domainKey,
+        codes,
+        count: items.length,
+        reason: "global_worker_cap_reached",
+        activeCount: workerLocks.globalCapActiveCount,
+        maxGlobalWorkers,
+      });
       continue;
     }
     if (dryRun || !startHiddenDetachedProcess) {
@@ -311,6 +422,7 @@ function drainReadyDeferredQueue({
       continue;
     }
     lastDomainDispatchAt.set(domainKey, now);
+    writeCrossProcessCooldown(effectiveCooldownPath, domainKey, now);
     const args = [cfg.scriptPath, ...cfg.buildArgs(codes, items)];
     const pid = startHiddenDetachedProcess(runtimeExe, args, {
       cwd: "E:\\Dev",
@@ -349,5 +461,6 @@ module.exports = {
   DOMAIN_DISPATCH_TABLE,
   collectLiveHeadedSnapshot,
   classifyDomainForTaskType,
+  readActiveWorkerLocksSnapshot,
   drainReadyDeferredQueue,
 };

@@ -1124,27 +1124,82 @@ async function launchStealthPersistentContext(profileOptions) {
     ...buildContextOptions(options)
   });
 
+  installPlaywrightConnectionGuard(context);
+
   // Position headed profile windows on the configured Target Monitor (Monitor 2 by default on dual monitors)
   // and force-maximize via CDP when host-maximized (`viewport: null`).
   // Never call `context.newPage()` here — spawning a fallback page created a duplicate "New Tab".
   positionHeadedWindowsAsync(options);
 
   if (options.humanize) {
-    void applyHumanizeToContext(context, options);
+    void applyHumanizeToContext(context, options).catch(() => false);
   }
 
   return context;
 }
 
+function isBenignPlaywrightCloseRaceError(err) {
+  if (!err) return false;
+  const msg = String(err.message || err || "");
+  return (
+    /Object with guid (?:disposable|bindingCall|browser-context|page|frame|request|response)@[^ ]+ was not bound in the connection/i.test(
+      msg,
+    ) ||
+    /Cannot find parent object browser-context@[^ ]+ to create (?:disposable|page|frame|bindingCall|request)@/i.test(msg) ||
+    /Cannot find object to "(?:__dispose__|__adopt__)": (?:disposable|browser-context|page|frame)@/i.test(msg) ||
+    /No dialog is showing/i.test(msg)
+  );
+}
+
+function installPlaywrightConnectionGuard(connectionOrClient) {
+  if (!connectionOrClient || typeof connectionOrClient !== "object") return false;
+  const conn = connectionOrClient._connection || connectionOrClient;
+  if (!conn || typeof conn.dispatch !== "function") return false;
+  const targetProto = Object.getPrototypeOf(conn);
+  if (!targetProto || typeof targetProto.dispatch !== "function") return false;
+  if (targetProto.__stealthSafeDispatch) return true;
+  const origDispatch = targetProto.dispatch;
+  targetProto.__stealthSafeDispatch = origDispatch;
+  targetProto.dispatch = function patchedStealthSafeDispatch(message) {
+    try {
+      return origDispatch.call(this, message);
+    } catch (err) {
+      if (isBenignPlaywrightCloseRaceError(err) || this?._closedError) {
+        return undefined;
+      }
+      throw err;
+    }
+  };
+  return true;
+}
+
 async function applyHumanizeToContext(context, options = {}) {
   if (!context || options.humanize === false) return false;
+  let closed = false;
+  const markClosed = () => {
+    closed = true;
+  };
   try {
+    context.once?.("close", markClosed);
+  } catch {
+    /* ignore */
+  }
+  try {
+    installPlaywrightConnectionGuard(context);
     const { patchContext, resolveConfig } = await cloakDistImport("human/index.js");
+    if (closed) return false;
     const cfg = resolveConfig(options.humanPreset ?? "default", options.humanConfig);
+    if (closed) return false;
     patchContext(context, cfg);
     return true;
   } catch {
     return false;
+  } finally {
+    try {
+      context.off?.("close", markClosed);
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -1401,5 +1456,7 @@ module.exports = {
   openProfile,
   openPureHeadedProfile,
   applyHumanizeToContext,
+  installPlaywrightConnectionGuard,
+  isBenignPlaywrightCloseRaceError,
   closeContext
 };

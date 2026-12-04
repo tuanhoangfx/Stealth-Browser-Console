@@ -32,12 +32,16 @@ function selectGuardBatch(rows, cursor, batchSize) {
   return { batch, nextCursor: (start + batch.length) % list.length };
 }
 
-/** Rows the guard may re-stamp — headed, on-disk profiles outside the agent pool. */
+/** Rows the guard may re-stamp — headed, on-disk profiles outside the agent pool and customer 8xxx range. */
 function guardableRows(rows) {
   return (Array.isArray(rows) ? rows : []).filter((row) => {
     if (!row?.userDataDir) return false;
     if (row.headless) return false;
-    return !shouldSkipTaskbarBadge(extractProfileCode(row.name, row.id), { headless: row.headless });
+    if (row.callerId === "user:headed:taskbar") return false;
+    const code = extractProfileCode(row.name, row.id);
+    const codeNum = code && /^\d{4}$/.test(code) ? Number(code) : NaN;
+    if (Number.isInteger(codeNum) && codeNum >= 8000 && codeNum <= 8999) return false;
+    return !shouldSkipTaskbarBadge(code, { headless: row.headless });
   });
 }
 

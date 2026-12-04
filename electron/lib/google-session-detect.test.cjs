@@ -1508,6 +1508,117 @@ test("shouldSuppressStaleGoogleLoggedOutTarget ignores stale ServiceLogin tabs w
   );
 });
 
+test("ok 2 (post-onboard grace & self-mismatch guard): preserves freshly onboarded logged_in session and skips stale pre-PATCH race overwrite", async () => {
+  const {
+    shouldPreserveChallengedState,
+    syncProfilePlatformsToP0020IfChanged,
+  } = require("./stealth-multiplatform-sync.cjs");
+
+  const nowIso = new Date().toISOString();
+  const onboardedRow = {
+    id: "onb-1",
+    service: "ChatGPT",
+    account: "c07@infi28.com",
+    status: "active",
+    stealth_snapshot: {
+      status: "logged_in",
+      source: "p0003_chatgpt_onboard:chatgpt",
+      checked_at: nowIso,
+      onboarded_at: nowIso,
+    },
+  };
+  assert.equal(shouldPreserveChallengedState(onboardedRow, false, {}), true);
+
+  const staleOldIso = new Date(Date.now() - 300_000).toISOString();
+  const patches = [];
+  const origFetch = global.fetch;
+  const origUrl = process.env.DATABOX_SUPABASE_URL;
+  const origKey = process.env.DATABOX_SUPABASE_SERVICE_ROLE;
+  process.env.DATABOX_SUPABASE_URL = "https://mock-supabase.local";
+  process.env.DATABOX_SUPABASE_SERVICE_ROLE = "mock-service-role-key";
+
+  global.fetch = async (url, init = {}) => {
+    const u = String(url || "");
+    const method = String(init.method || "GET").toUpperCase();
+    if (u.includes("chatgpt.com/api/auth/session")) {
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({
+          user: { id: "user-c07", email: "c07@infi28.com" },
+          accessToken: "eyJ_mock_c07_token",
+        }),
+      };
+    }
+    if (u.includes("/rest/v1/twofa_accounts")) {
+      if (method === "PATCH") {
+        patches.push(JSON.parse(String(init.body || "{}")));
+        return { status: 200, ok: true, json: async () => [] };
+      }
+      const decoded = decodeURIComponent(u);
+      if (decoded.includes("browser=in.")) {
+        return {
+          status: 200,
+          ok: true,
+          json: async () => [
+            {
+              id: "race-self",
+              user_id: "u1",
+              browser: "0180",
+              service: "ChatGPT",
+              account: "seller.old@gmail.com",
+              status: "active",
+              updated_at: staleOldIso,
+              stealth_snapshot: { status: "not_logged_in", checked_at: staleOldIso },
+              stealth_cookies: [{ name: "__Secure-next-auth.session-token", value: "tok" }],
+            },
+          ],
+        };
+      }
+      if (decoded.includes("id=eq.race-self")) {
+        return {
+          status: 200,
+          ok: true,
+          json: async () => [
+            {
+              id: "race-self",
+              account: "c07@infi28.com",
+              status: "active",
+              stealth_status: "logged_in",
+              updated_at: nowIso,
+              stealth_snapshot: { status: "logged_in", logged_in: true, onboarded_at: nowIso, checked_at: nowIso },
+            },
+          ],
+        };
+      }
+      return { status: 200, ok: true, json: async () => [] };
+    }
+    return { status: 404, ok: false, json: async () => ({}) };
+  };
+
+  try {
+    const res = await syncProfilePlatformsToP0020IfChanged({
+      userDataDir: "",
+      profileCode: "0180",
+      profileId: "prof-0180",
+      cookiePairs: [
+        { name: "__Secure-next-auth.session-token", value: "eyJ".padEnd(520, "c"), domain: ".chatgpt.com", path: "/" },
+      ],
+      source: "p0020_autologin",
+      liveCdp: true,
+      debugPort: 0,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(patches.length, 0, "Stale not_logged_in/account_mismatch PATCH must be skipped when DB row concurrently migrated/onboarded to c07@infi28.com");
+  } finally {
+    global.fetch = origFetch;
+    if (origUrl === undefined) delete process.env.DATABOX_SUPABASE_URL;
+    else process.env.DATABOX_SUPABASE_URL = origUrl;
+    if (origKey === undefined) delete process.env.DATABOX_SUPABASE_SERVICE_ROLE;
+    else process.env.DATABOX_SUPABASE_SERVICE_ROLE = origKey;
+  }
+});
+
 
 
 

@@ -527,6 +527,7 @@ function listProfilesLite() {
   }
   const rows = prepareCached("SELECT id, name, status FROM profiles ORDER BY updated_at DESC").all();
   _profilesLiteCache = { db, value: rows };
+  _profilesLiteRevision += 1;
   return rows;
 }
 
@@ -978,9 +979,11 @@ function enrichAndDedupeProfileEventRows(rows, fallbackProfileName = "Profile") 
       /headless|👻|by agent|by system/i.test(msg);
     if (!alreadyTagged) {
       const isSystemReason = /\((?:reconcile|watchdog|opening-stale|startup-reconciled)\)/i.test(msg);
+      const recentAt = recentHeadlessMap instanceof Map ? Number(recentHeadlessMap.get(pid) || 0) : 0;
+      const hasFreshRecentHeadless = recentAt > 0 && Date.now() - recentAt < 120_000;
       const isRecentHeadless = Boolean(
-        (recentHeadlessMap instanceof Map && recentHeadlessMap.has(pid)) ||
-          row.latest_workflow === "headless-launch" ||
+        hasFreshRecentHeadless ||
+          (evType !== "launch" && row.latest_workflow === "headless-launch") ||
           /^9\d{3}$/.test(String(pName)),
       );
       if (isSystemReason) {
@@ -1167,15 +1170,21 @@ let _catalogStatsCache = { at: 0, db: null, value: null };
 let _catalogSlowAggCache = { at: 0, db: null, dayKey: "", value: null };
 let _runsListCache = { at: 0, db: null, limit: 0, value: null };
 let _profilesLiteCache = { db: null, value: null };
+let _profilesLiteRevision = 1;
 const CATALOG_STATS_TTL_MS = 1500;
 const CATALOG_SLOW_AGG_TTL_MS = 15_000;
 const RUNS_LIST_TTL_MS = 1500;
+
+function getProfilesLiteRevision() {
+  return _profilesLiteRevision;
+}
 
 function invalidateCatalogStatsCache({ statusOnly = false } = {}) {
   _catalogStatsCache.at = 0;
   _catalogStatsCache.value = null;
   _runsListCache.at = 0;
   _runsListCache.value = null;
+  _profilesLiteRevision += 1;
   if (!statusOnly) {
     _profilesLiteCache.value = null;
     _catalogSlowAggCache.at = 0;
@@ -1184,6 +1193,7 @@ function invalidateCatalogStatsCache({ statusOnly = false } = {}) {
 }
 
 function patchProfilesLiteStatusInPlace(id, nextStatus) {
+  _profilesLiteRevision += 1;
   if (!Array.isArray(_profilesLiteCache.value)) return;
   const targetId = String(id || "");
   for (const row of _profilesLiteCache.value) {
@@ -1235,18 +1245,35 @@ function setProfileStatus(id, status, { reason, headless } = {}) {
     return getProfile(id);
   }
   let effectiveReason = String(reason || "").trim();
+  const profileNameTrim = String(prevRow?.name || "").trim();
+  const is8xxxProfile = /^#?8\d{3}$/.test(profileNameTrim);
   if (!/headless|👻|by agent|by system/i.test(effectiveReason)) {
-    const isSysReason = /^(?:reconcile|watchdog|opening-stale|startup-reconciled)$/i.test(effectiveReason);
+    const isSysReason = /^(?:reconcile|watchdog|opening-stale|startup-reconciled|dead-sidecar-pid)$/i.test(
+      effectiveReason,
+    );
     let isHeadlessOrAgent = Boolean(
       headless === true ||
-        prevRow?.headless ||
-        /^9\d{3}$/.test(String(prevRow?.name || "")),
+        (headless !== false &&
+          !is8xxxProfile &&
+          (prevRow?.headless || /^9\d{3}$/.test(profileNameTrim))),
     );
-    if (!isHeadlessOrAgent) {
+    if (headless === false || (is8xxxProfile && headless !== true)) {
+      try {
+        const recentMap = globalThis.__STEALTH_RECENT_HEADLESS_PROFILE_IDS__;
+        if (recentMap instanceof Map) recentMap.delete(strId);
+      } catch {
+        /* ignore */
+      }
+    } else if (!isHeadlessOrAgent && nextStatus !== "closed" && !isSysReason) {
       try {
         const { isAgentSmokeLaunch } = require("../lib/agent-smoke-mode.cjs");
         const recentMap = globalThis.__STEALTH_RECENT_HEADLESS_PROFILE_IDS__;
-        if (isAgentSmokeLaunch() || (recentMap instanceof Map && recentMap.has(strId))) {
+        const recentAt = recentMap instanceof Map ? Number(recentMap.get(strId) || 0) : 0;
+        const recentFresh = recentAt > 0 && Date.now() - recentAt < 120_000;
+        if (!recentFresh && recentMap instanceof Map && recentAt > 0) {
+          recentMap.delete(strId);
+        }
+        if (isAgentSmokeLaunch() || recentFresh) {
           isHeadlessOrAgent = true;
         }
       } catch {
@@ -2470,6 +2497,7 @@ module.exports = {
   listProfiles: withAutoReindexOnCorrupt(listProfiles),
   listRecentlyOpenedProfiles: withAutoReindexOnCorrupt(listRecentlyOpenedProfiles),
   listProfilesLite: withAutoReindexOnCorrupt(listProfilesLite),
+  getProfilesLiteRevision,
   listProfilesPage: withAutoReindexOnCorrupt(listProfilesPage),
   listActiveProfileIds: withAutoReindexOnCorrupt(listActiveProfileIds),
   countProfiles: withAutoReindexOnCorrupt(countProfiles),

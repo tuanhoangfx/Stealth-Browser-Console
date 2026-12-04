@@ -541,6 +541,7 @@ async function applyNativeProfileTaskbarChrome(userDataDir, title, code, opts = 
     Ico: icoPath,
     AppId: appId,
     HintPid: browserPid,
+    IsReinforce: Boolean(opts.isReinforce),
   };
 
   try {
@@ -640,6 +641,7 @@ async function applyNativeProfileTaskbarChromeWithRetry(userDataDir, title, code
     last = await applyNativeProfileTaskbarChrome(userDataDir, title, code, {
       browserPid: freshPid,
       headless: Boolean(opts.headless),
+      isReinforce: Boolean(opts.isReinforce),
       pidWaitMs: attempt === 0 ? firstPidWaitMs : 0,
       hwndWaitMs: attempt === 0 && Number(opts.hwndWaitMs) > 0 ? Number(opts.hwndWaitMs) : 0,
       icoWarm: attempt === 0 ? opts.icoWarm : undefined,

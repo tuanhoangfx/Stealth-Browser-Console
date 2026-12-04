@@ -1,7 +1,7 @@
 const { Tray, Menu, nativeImage } = require("electron");
 const path = require("node:path");
 const { resolveAppIconPathIfExists } = require("./lib/desktop-app-icon.cjs");
-const REFRESH_MS = 12000;
+const REFRESH_MS = 60_000;
 
 function resolveTrayIcon() {
   const rootDir = path.join(__dirname, "..");

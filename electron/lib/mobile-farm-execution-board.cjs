@@ -35,8 +35,8 @@ function isPidAliveDefault(pid) {
   try {
     process.kill(n, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    return err?.code === "EPERM";
   }
 }
 
@@ -425,10 +425,33 @@ function buildFleetEfficiencyEvaluation({ devices = [], masterOrch = null, fbHis
   };
 }
 
+const BOARD_CACHE_TTL_MS = 4_000;
+const _boardCacheByDir = new Map();
+
 /**
  * Builds the live Mobile Farm Execution Progress & Task Board payload from P0002 runtime status files.
  */
 function collectMobileFarmExecutionBoard({
+  dataDir = process.env.P0002_SOCIAL_DATA_DIR || DEFAULT_SOCIAL_DATA_DIR,
+  nowMs = Date.now(),
+  isPidAliveFn = isPidAliveDefault,
+  forceRefresh = false,
+} = {}) {
+  const canUseCache = !forceRefresh && isPidAliveFn === isPidAliveDefault;
+  if (canUseCache) {
+    const cached = _boardCacheByDir.get(dataDir);
+    if (cached && Math.abs(nowMs - cached.nowMs) < BOARD_CACHE_TTL_MS) {
+      return cached.payload;
+    }
+  }
+  const payload = collectMobileFarmExecutionBoardUncached({ dataDir, nowMs, isPidAliveFn });
+  if (canUseCache) {
+    _boardCacheByDir.set(dataDir, { nowMs, payload });
+  }
+  return payload;
+}
+
+function collectMobileFarmExecutionBoardUncached({
   dataDir = process.env.P0002_SOCIAL_DATA_DIR || DEFAULT_SOCIAL_DATA_DIR,
   nowMs = Date.now(),
   isPidAliveFn = isPidAliveDefault,
@@ -523,6 +546,7 @@ function collectMobileFarmExecutionBoard({
     const active = pidAlive && isFreshTimestamp(outlookDaemon.updatedAt || outlookDaemon.lastBatchAt, nowMs, 20 * 60_000);
     tasks.push({
       id: "outlook-daemon",
+      canControl: true,
       title: "Outlook & OWA Heal Daemon",
       kind: "daemon",
       status: rem === 0 && attempted > 0 ? "completed" : active ? "running" : "standby",
@@ -992,7 +1016,91 @@ const CONTROLLED_DAEMONS = Object.freeze({
     statusFile: path.join("..", ".outlook-forwarding-sync.state.json"),
     logName: "outlook-forwarding-sync.log",
   },
+  "outlook-daemon": {
+    scriptRel: path.join("scripts", "run-outlook-daemon.mjs"),
+    args: [],
+    statusFile: "outlook-daemon1-status.json",
+    logName: "outlook-daemon1.log",
+  },
 });
+
+const CORE_SUPERVISED_DAEMON_IDS = Object.freeze([
+  "hardware-watchdog",
+  "mobile-farm-master-orchestrator",
+  "kaizen-coordinator",
+  "fb-multi-method-100",
+  "gmail-daemon",
+  "outlook-daemon",
+  "fasttrack-healer",
+  "fanpage-fleet",
+]);
+
+const DEFAULT_OPERATOR_CTRL_FILE = path.resolve(
+  DEFAULT_SOCIAL_DATA_DIR,
+  "..",
+  "..",
+  ".ship",
+  "daemon-operator-control.json",
+);
+
+const _autoRestartAttemptAtMs = new Map();
+
+function readOperatorDaemonControl(operatorCtrlFile = DEFAULT_OPERATOR_CTRL_FILE) {
+  return readJsonSafe(operatorCtrlFile) || {};
+}
+
+function isDaemonPausedByOperator(daemonId, opDoc) {
+  if (!opDoc || typeof opDoc !== "object") return false;
+  if (opDoc.operatorPaused === true) return true;
+  if (opDoc.pausedDaemons?.[daemonId] === true) return true;
+  if (opDoc.jobs?.[daemonId]?.paused === true) return true;
+  if (
+    daemonId === "kaizen-coordinator" &&
+    (opDoc.pausedDaemons?.["kaizen-production-coordinator"] === true ||
+      opDoc.jobs?.["kaizen-production-coordinator"]?.paused === true)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function persistOperatorDaemonPausedState(
+  daemonId,
+  paused,
+  operatorCtrlFile = DEFAULT_OPERATOR_CTRL_FILE,
+) {
+  try {
+    const dir = path.dirname(operatorCtrlFile);
+    fs.mkdirSync(dir, { recursive: true });
+    const prev = readJsonSafe(operatorCtrlFile) || {};
+    const next = {
+      ...prev,
+      pausedDaemons: {
+        ...(prev.pausedDaemons && typeof prev.pausedDaemons === "object" ? prev.pausedDaemons : {}),
+        [daemonId]: Boolean(paused),
+      },
+      jobs: {
+        ...(prev.jobs && typeof prev.jobs === "object" ? prev.jobs : {}),
+        ...(prev.jobs?.[daemonId] || paused
+          ? {
+              [daemonId]: {
+                ...(prev.jobs?.[daemonId] && typeof prev.jobs[daemonId] === "object" ? prev.jobs[daemonId] : {}),
+                paused: Boolean(paused),
+                updatedAt: new Date().toISOString(),
+              },
+            }
+          : {}),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    const tmp = `${operatorCtrlFile}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), "utf8");
+    fs.renameSync(tmp, operatorCtrlFile);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function resolveNodeBinary() {
   if (process.env.P0002_NODE_BIN && fs.existsSync(process.env.P0002_NODE_BIN)) {
@@ -1005,30 +1113,61 @@ function resolveNodeBinary() {
   return process.versions?.electron ? "node" : process.execPath;
 }
 
-function controlMobileFarmDaemon({
-  daemonId = "",
-  action = "start",
-  dataDir = process.env.P0002_SOCIAL_DATA_DIR || DEFAULT_SOCIAL_DATA_DIR,
-  isPidAliveFn = isPidAliveDefault,
-} = {}) {
+function prepareDaemonControl(
+  {
+    daemonId = "",
+    action = "start",
+    dataDir = process.env.P0002_SOCIAL_DATA_DIR || DEFAULT_SOCIAL_DATA_DIR,
+    operatorCtrlFile = DEFAULT_OPERATOR_CTRL_FILE,
+    isPidAliveFn = isPidAliveDefault,
+  } = {},
+) {
+  _boardCacheByDir.delete(dataDir);
   const id = String(daemonId || "").trim();
+  const normalizedAction = String(action || "start").trim().toLowerCase();
   const cfg = CONTROLLED_DAEMONS[id];
   if (!cfg) {
-    return { ok: false, error: `Unknown controllable daemonId: ${id}` };
+    return { done: true, response: { ok: false, error: `Unknown controllable daemonId: ${id}` } };
   }
   const socialRoot = path.resolve(dataDir, "..");
   const scriptAbs = path.join(socialRoot, cfg.scriptRel);
   if (!fs.existsSync(scriptAbs)) {
-    return { ok: false, error: `Script not found: ${scriptAbs}` };
+    return { done: true, response: { ok: false, error: `Script not found: ${scriptAbs}` } };
   }
 
   const st = readJsonSafe(path.join(dataDir, cfg.statusFile));
   const existingPid = Number(st?.pid || 0);
   const alive = existingPid > 0 && isPidAliveFn(existingPid);
-  if (alive && action !== "restart") {
-    return { ok: true, daemonId: id, pid: existingPid, alreadyRunning: true };
+
+  if (normalizedAction === "stop" || normalizedAction === "pause") {
+    let killed = false;
+    if (alive && existingPid !== process.pid) {
+      try {
+        process.kill(existingPid);
+        killed = true;
+      } catch {
+        /* ignore */
+      }
+    }
+    persistOperatorDaemonPausedState(id, true, operatorCtrlFile);
+    return {
+      done: true,
+      response: {
+        ok: true,
+        action: normalizedAction,
+        daemonId: id,
+        paused: true,
+        killed,
+        previousPid: existingPid || null,
+      },
+    };
   }
-  if (alive && action === "restart" && existingPid !== process.pid) {
+
+  persistOperatorDaemonPausedState(id, false, operatorCtrlFile);
+  if (alive && normalizedAction !== "restart") {
+    return { done: true, response: { ok: true, daemonId: id, pid: existingPid, alreadyRunning: true } };
+  }
+  if (alive && normalizedAction === "restart" && existingPid !== process.pid) {
     try {
       process.kill(existingPid);
     } catch {
@@ -1039,32 +1178,18 @@ function controlMobileFarmDaemon({
   const logsDir = path.join(dataDir, "logs");
   fs.mkdirSync(logsDir, { recursive: true });
   const logFile = path.join(logsDir, cfg.logName);
-  const winShellPath = "E:\\Dev\\Tool\\scripts\\lib\\win-shell-env.cjs";
-  if (process.platform === "win32" && fs.existsSync(winShellPath)) {
-    try {
-      const { startHiddenDetachedProcess } = require(winShellPath);
-      if (typeof startHiddenDetachedProcess === "function") {
-        const pid = startHiddenDetachedProcess({
-          command: resolveNodeBinary(),
-          args: [scriptAbs, ...cfg.args],
-          cwd: socialRoot,
-          logFile,
-        });
-        if (pid) {
-          return {
-            ok: true,
-            started: true,
-            action,
-            daemonId: id,
-            pid,
-            logFile,
-          };
-        }
-      }
-    } catch {
-      /* fall through */
-    }
-  }
+  return {
+    done: false,
+    id,
+    cfg,
+    normalizedAction,
+    socialRoot,
+    scriptAbs,
+    logFile,
+  };
+}
+
+function spawnDaemonFallbackNode({ scriptAbs, cfg, socialRoot, logFile, normalizedAction, id }) {
   const { spawn } = require("node:child_process");
   const outFd = fs.openSync(logFile, "a");
   try {
@@ -1078,7 +1203,7 @@ function controlMobileFarmDaemon({
     return {
       ok: true,
       started: true,
-      action,
+      action: normalizedAction,
       daemonId: id,
       pid: child.pid || null,
       logFile,
@@ -1092,9 +1217,158 @@ function controlMobileFarmDaemon({
   }
 }
 
+function controlMobileFarmDaemon(opts = {}) {
+  const prep = prepareDaemonControl(opts);
+  if (prep.done) return prep.response;
+  const { id, cfg, normalizedAction, socialRoot, scriptAbs, logFile } = prep;
+  const winShellPath = "E:\\Dev\\Tool\\scripts\\lib\\win-shell-env.cjs";
+  if (process.platform === "win32" && fs.existsSync(winShellPath)) {
+    try {
+      const { startHiddenDetachedProcess } = require(winShellPath);
+      if (typeof startHiddenDetachedProcess === "function") {
+        const pid = startHiddenDetachedProcess({
+          command: resolveNodeBinary(),
+          args: [scriptAbs, ...cfg.args],
+          cwd: socialRoot,
+          logFile,
+        });
+        if (pid) {
+          return { ok: true, started: true, action: normalizedAction, daemonId: id, pid, logFile };
+        }
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+  return spawnDaemonFallbackNode({ scriptAbs, cfg, socialRoot, logFile, normalizedAction, id });
+}
+
+async function controlMobileFarmDaemonAsync(opts = {}) {
+  const prep = prepareDaemonControl(opts);
+  if (prep.done) return prep.response;
+  const { id, cfg, normalizedAction, socialRoot, scriptAbs, logFile } = prep;
+  const winShellPath = "E:\\Dev\\Tool\\scripts\\lib\\win-shell-env.cjs";
+  if (process.platform === "win32" && fs.existsSync(winShellPath)) {
+    try {
+      const { startHiddenDetachedProcessAsync, startHiddenDetachedProcess } = require(winShellPath);
+      const launcher =
+        typeof startHiddenDetachedProcessAsync === "function"
+          ? startHiddenDetachedProcessAsync
+          : startHiddenDetachedProcess;
+      if (typeof launcher === "function") {
+        const pid = await Promise.resolve(
+          launcher({
+            command: resolveNodeBinary(),
+            args: [scriptAbs, ...cfg.args],
+            cwd: socialRoot,
+            logFile,
+          }),
+        );
+        if (pid) {
+          return { ok: true, started: true, action: normalizedAction, daemonId: id, pid, logFile };
+        }
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+  return spawnDaemonFallbackNode({ scriptAbs, cfg, socialRoot, logFile, normalizedAction, id });
+}
+
+function collectDaemonsNeedingRecovery({
+  dataDir = process.env.P0002_SOCIAL_DATA_DIR || DEFAULT_SOCIAL_DATA_DIR,
+  operatorCtrlFile = DEFAULT_OPERATOR_CTRL_FILE,
+  daemonIds = CORE_SUPERVISED_DAEMON_IDS,
+  cooldownMs = 120_000,
+  nowMs = Date.now(),
+  isPidAliveFn = isPidAliveDefault,
+} = {}) {
+  const opDoc = readOperatorDaemonControl(operatorCtrlFile);
+  const toStart = [];
+  const alreadyAlive = [];
+  const pausedSkipped = [];
+  const cooldownSkipped = [];
+
+  for (const id of daemonIds) {
+    const cfg = CONTROLLED_DAEMONS[id];
+    if (!cfg) continue;
+    if (isDaemonPausedByOperator(id, opDoc)) {
+      pausedSkipped.push(id);
+      continue;
+    }
+    const st = readJsonSafe(path.join(dataDir, cfg.statusFile));
+    const existingPid = Number(st?.pid || 0);
+    if (existingPid > 0 && isPidAliveFn(existingPid)) {
+      alreadyAlive.push(id);
+      continue;
+    }
+    const attemptKey = `${dataDir}:${id}`;
+    const lastAttempt = _autoRestartAttemptAtMs.get(attemptKey) || 0;
+    if (lastAttempt > 0 && nowMs - lastAttempt < cooldownMs) {
+      cooldownSkipped.push(id);
+      continue;
+    }
+    _autoRestartAttemptAtMs.set(attemptKey, nowMs);
+    toStart.push(id);
+  }
+  return { toStart, alreadyAlive, pausedSkipped, cooldownSkipped };
+}
+
+function ensureCoreMobileFarmDaemonsRunning(opts = {}) {
+  const {
+    dataDir = process.env.P0002_SOCIAL_DATA_DIR || DEFAULT_SOCIAL_DATA_DIR,
+    operatorCtrlFile = DEFAULT_OPERATOR_CTRL_FILE,
+    isPidAliveFn = isPidAliveDefault,
+    spawnDaemonFn = null,
+  } = opts;
+  const { toStart, alreadyAlive, pausedSkipped, cooldownSkipped } = collectDaemonsNeedingRecovery(opts);
+  const started = [];
+  const errors = [];
+
+  for (const id of toStart) {
+    const res =
+      typeof spawnDaemonFn === "function"
+        ? spawnDaemonFn({ daemonId: id, action: "start", dataDir })
+        : controlMobileFarmDaemon({ daemonId: id, action: "start", dataDir, operatorCtrlFile, isPidAliveFn });
+    if (res?.ok && res?.started) started.push(id);
+    else if (res?.ok && res?.alreadyRunning) alreadyAlive.push(id);
+    else if (!res?.ok) errors.push({ daemonId: id, error: res?.error || "start_failed" });
+  }
+  return { ok: errors.length === 0, started, alreadyAlive, pausedSkipped, cooldownSkipped, errors };
+}
+
+async function ensureCoreMobileFarmDaemonsRunningAsync(opts = {}) {
+  const {
+    dataDir = process.env.P0002_SOCIAL_DATA_DIR || DEFAULT_SOCIAL_DATA_DIR,
+    operatorCtrlFile = DEFAULT_OPERATOR_CTRL_FILE,
+    isPidAliveFn = isPidAliveDefault,
+    spawnDaemonFn = null,
+  } = opts;
+  const { toStart, alreadyAlive, pausedSkipped, cooldownSkipped } = collectDaemonsNeedingRecovery(opts);
+  const started = [];
+  const errors = [];
+
+  for (const id of toStart) {
+    const res =
+      typeof spawnDaemonFn === "function"
+        ? await Promise.resolve(spawnDaemonFn({ daemonId: id, action: "start", dataDir }))
+        : await controlMobileFarmDaemonAsync({ daemonId: id, action: "start", dataDir, operatorCtrlFile, isPidAliveFn });
+    if (res?.ok && res?.started) started.push(id);
+    else if (res?.ok && res?.alreadyRunning) alreadyAlive.push(id);
+    else if (!res?.ok) errors.push({ daemonId: id, error: res?.error || "start_failed" });
+  }
+  return { ok: errors.length === 0, started, alreadyAlive, pausedSkipped, cooldownSkipped, errors };
+}
+
 module.exports = {
   collectMobileFarmExecutionBoard,
   controlMobileFarmDaemon,
+  controlMobileFarmDaemonAsync,
+  ensureCoreMobileFarmDaemonsRunning,
+  ensureCoreMobileFarmDaemonsRunningAsync,
+  isPidAliveDefault,
   CONTROLLED_DAEMONS,
+  CORE_SUPERVISED_DAEMON_IDS,
   DEFAULT_SOCIAL_DATA_DIR,
+  DEFAULT_OPERATOR_CTRL_FILE,
 };

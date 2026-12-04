@@ -108,4 +108,7 @@ runStep("hot-patch-loader", "node", ["--test", "electron/lib/hot-patch-loader.te
 runStep("prepare-profile-launch", "node", ["--test", "electron/engine/prepare-profile-launch.test.cjs"]);
 runStep("check-launch-speed", "node", ["scripts/check-launch-speed.mjs"]);
 runStep("profile-ops", "electron-node", ["electron/services/profile-ops.test.cjs"]);
+runStep("agent-worker-memory-guard", "node", ["--test", "electron/lib/agent-worker-memory-guard.test.cjs"]);
+runStep("deferred-queue-drainer", "node", ["--test", "electron/lib/deferred-queue-drainer.test.cjs"]);
+runStep("profile-routes-cache", "node", ["--test", "electron/routes/profile-routes-cache.test.cjs"]);
 runStep("api-routes", "electron-node", ["electron/api-routes.test.cjs"]);

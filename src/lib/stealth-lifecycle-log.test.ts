@@ -27,4 +27,31 @@ describe("formatStealthLifecycleLogLine", () => {
     expect(line).toContain("update=6.1.1");
     expect(line).toContain("state=downloaded");
   });
+
+  it("formats unexpected-exit, crash-guard, and child-process-gone rows", () => {
+    expect(
+      formatStealthLifecycleLogLine({
+        at: "2026-12-01T08:00:00.000Z",
+        kind: "unexpected-exit",
+        exitCode: 1,
+        uptimeSec: 120,
+      }),
+    ).toContain("Unexpected exit code=1");
+    expect(
+      formatStealthLifecycleLogLine({
+        at: "2026-12-01T08:00:00.000Z",
+        kind: "crash-guard",
+        event: "uncaughtException",
+        message: "test-err",
+      }),
+    ).toContain("Crash guard (uncaughtException): test-err");
+    expect(
+      formatStealthLifecycleLogLine({
+        at: "2026-12-01T08:00:00.000Z",
+        kind: "child-process-gone",
+        processType: "GPU",
+        reason: "crashed",
+      }),
+    ).toContain("Child gone (GPU): crashed");
+  });
 });

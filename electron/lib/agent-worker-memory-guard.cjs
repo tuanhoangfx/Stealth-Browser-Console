@@ -11,12 +11,25 @@
  *    unlocked (e.g., on `will-quit` or when the desktop app closes).
  */
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
-const DEFAULT_MAX_RAM_MB = Number(process.env.STEALTH_WORKER_MAX_RAM_MB || 4096);
+function resolveDefaultWorkerMaxRamMb() {
+  const explicit = Number(process.env.STEALTH_WORKER_MAX_RAM_MB || 0);
+  const totalSysMemMb = Math.round(os.totalmem() / (1024 * 1024));
+  const scaled = totalSysMemMb >= 98304 ? 32768 : totalSysMemMb >= 49152 ? 16384 : 4096;
+  if (explicit > 0) {
+    // Auto-lift legacy 12288 boot ceiling on >=96 GB workstations unless user explicitly set a custom non-legacy ceiling.
+    if (explicit === 12288 && scaled > 12288) return scaled;
+    return explicit;
+  }
+  return scaled;
+}
+
+const DEFAULT_MAX_RAM_MB = resolveDefaultWorkerMaxRamMb();
 const DEFAULT_MAX_IDLE_MS = Number(process.env.STEALTH_WORKER_MAX_IDLE_MS || 180_000);
-const DEFAULT_SWEEP_INTERVAL_MS = Number(process.env.STEALTH_WORKER_GUARD_INTERVAL_MS || 20_000);
+const DEFAULT_SWEEP_INTERVAL_MS = Number(process.env.STEALTH_WORKER_GUARD_INTERVAL_MS || 45_000);
 
 const sessionActivityMap =
   globalThis.__stealthWorkerSessionActivityMap instanceof Map
@@ -75,6 +88,9 @@ function getWorkerSessionLastActivity(profileId, fallbackStartedAt) {
 function measureHeadlessChromeRamMb(runningHeadlessSessions = []) {
   if (!Array.isArray(runningHeadlessSessions) || runningHeadlessSessions.length === 0) {
     return 0;
+  }
+  if (runningHeadlessSessions.every((s) => s && Number.isFinite(s.ramMb))) {
+    return runningHeadlessSessions.reduce((acc, s) => acc + Math.max(0, Number(s.ramMb) || 0), 0);
   }
   try {
     const {
@@ -327,6 +343,8 @@ function trySwapStagedAsar({ allowWrite = false } = {}) {
   }
 }
 
+const NODE_CUI_EXE = "E:\\Dev\\.tools\\node-v22\\node.exe";
+const NODEW_LEGACY_EXE = "E:\\Dev\\.tools\\nodew.exe";
 const USER_RESERVED_PROFILE_CODES = new Set([
   ...Array.from({ length: 21 }, (_, idx) => String(idx + 1).padStart(4, "0")),
   "0059",
@@ -337,8 +355,46 @@ const USER_RESERVED_PROFILE_CODES = new Set([
   "8001",
   "8002",
   "8003",
+  "8997",
   "8999",
 ]);
+
+function isCustomer8xxxProfileCode(code) {
+  const num = Number(String(code || "").trim());
+  return Number.isInteger(num) && num >= 8000 && num <= 8999;
+}
+
+function hasLiveHeadedUserWindow(sessionManager, s, id) {
+  if (s && s.headless !== true && s.shadowLane !== true) return true;
+  if (
+    sessionManager &&
+    typeof sessionManager.isUserInteractiveSession === "function" &&
+    sessionManager.isUserInteractiveSession(id)
+  ) {
+    return true;
+  }
+  const udd = String(s?.userDataDir || "").trim();
+  if (udd) {
+    try {
+      const { findLiveHeadedBrowserPidNative } = require("./profile-browser-orphan.cjs");
+      if (
+        typeof findLiveHeadedBrowserPidNative === "function" &&
+        findLiveHeadedBrowserPidNative(udd, { forceFresh: true }) > 0
+      ) {
+        return true;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return false;
+}
+
+function isProtectedUserOrHeadedSession(sessionManager, s, id, code) {
+  if (isCustomer8xxxProfileCode(code)) return true;
+  if (!USER_RESERVED_PROFILE_CODES.has(code)) return false;
+  return hasLiveHeadedUserWindow(sessionManager, s, id);
+}
 
 function readProtectedCrossProcessAgentCodes(now = Date.now()) {
   const lockedCodes = new Set();
@@ -398,11 +454,16 @@ function isPidAliveWin(pid) {
 }
 
 function ensureP0002BulkWorkersRunning() {
-  if (process.env.STEALTH_PAUSE_BULK_WORKERS === "1") return [];
+  if (
+    process.env.STEALTH_PAUSE_BULK_WORKERS === "1" ||
+    process.env.STEALTH_AGENT_WORKER === "1"
+  ) {
+    return [];
+  }
   const restarted = [];
   const p0002Root = "E:\\Dev\\Tool\\P0002-Social-Hub";
-  const nodewExe = "E:\\Dev\\.tools\\nodew.exe";
-  if (!fs.existsSync(p0002Root) || !fs.existsSync(nodewExe)) return restarted;
+  const workerExe = fs.existsSync(NODE_CUI_EXE) ? NODE_CUI_EXE : NODEW_LEGACY_EXE;
+  if (!fs.existsSync(p0002Root) || !fs.existsSync(workerExe)) return restarted;
   try {
     const opCtrlPath = "E:\\Dev\\Tool\\.ship\\daemon-operator-control.json";
     if (fs.existsSync(opCtrlPath)) {
@@ -449,7 +510,7 @@ function ensureP0002BulkWorkersRunning() {
       }
       if (!alive) {
         const { spawn } = require("node:child_process");
-        const child = spawn(nodewExe, [d.scriptPath], {
+        const child = spawn(workerExe, [d.scriptPath], {
           cwd: p0002Root,
           detached: true,
           stdio: "ignore",
@@ -465,23 +526,177 @@ function ensureP0002BulkWorkersRunning() {
   return restarted;
 }
 
+let _guardBgWorker = null;
+let _guardBgWorkerSeq = 0;
+const _guardBgPending = new Map();
+
+function terminateExistingGuardBgWorker() {
+  const prev = _guardBgWorker || globalThis.__stealthGuardBgWorker || null;
+  _guardBgWorker = null;
+  globalThis.__stealthGuardBgWorker = null;
+  if (prev && typeof prev.terminate === "function") {
+    try {
+      Promise.resolve(prev.terminate()).catch(() => {});
+    } catch {
+      /* ignore */
+    }
+  }
+  for (const entry of _guardBgPending.values()) {
+    try {
+      entry.resolve(null);
+    } catch {
+      /* ignore */
+    }
+  }
+  _guardBgPending.clear();
+}
+
+function getGuardBgWorker() {
+  if (_guardBgWorker) return _guardBgWorker;
+  const { Worker } = require("node:worker_threads");
+  const { resolveElectronLibScript } = require("./powershell-exec.cjs");
+  const workerPath = resolveElectronLibScript("win32-guard-background-worker.cjs", __dirname);
+  if (!fs.existsSync(workerPath)) return null;
+  const w = new Worker(workerPath);
+  w.on("message", (msg) => {
+    const entry = _guardBgPending.get(msg?.id);
+    if (entry) {
+      _guardBgPending.delete(msg.id);
+      entry.resolve(msg);
+    }
+  });
+  w.on("error", () => {
+    if (_guardBgWorker === w) _guardBgWorker = null;
+    if (globalThis.__stealthGuardBgWorker === w) globalThis.__stealthGuardBgWorker = null;
+    for (const entry of _guardBgPending.values()) {
+      entry.resolve(null);
+    }
+    _guardBgPending.clear();
+  });
+  w.on("exit", () => {
+    if (_guardBgWorker === w) _guardBgWorker = null;
+    if (globalThis.__stealthGuardBgWorker === w) globalThis.__stealthGuardBgWorker = null;
+    for (const entry of _guardBgPending.values()) {
+      entry.resolve(null);
+    }
+    _guardBgPending.clear();
+  });
+  if (typeof w.unref === "function") w.unref();
+  _guardBgWorker = w;
+  globalThis.__stealthGuardBgWorker = w;
+  return w;
+}
+
+function runGuardBatchInWorkerThread(payload, timeoutMs = 15_000) {
+  return new Promise((resolve) => {
+    let w;
+    try {
+      w = getGuardBgWorker();
+    } catch {
+      w = null;
+    }
+    if (!w) {
+      resolve(null);
+      return;
+    }
+    const id = ++_guardBgWorkerSeq;
+    const timer = setTimeout(() => {
+      _guardBgPending.delete(id);
+      resolve(null);
+    }, timeoutMs);
+    if (typeof timer.unref === "function") timer.unref();
+    _guardBgPending.set(id, {
+      resolve: (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+    });
+    w.postMessage({ id, ...payload });
+  });
+}
+
 async function runWorkerGuardSweep({
   sessionManager,
   maxRamMb = guardState.maxRamMb,
   maxIdleMs = guardState.maxIdleMs,
+  useWorkerThread = false,
+  runUntrackedReap = false,
 } = {}) {
   const now = Date.now();
   const evicted = [];
 
   trySwapStagedAsar();
-  ensureP0002BulkWorkersRunning();
-  try {
-    const { reapOrphanAdbScrcpyProcessesNative } = require("./profile-browser-orphan.cjs");
-    if (typeof reapOrphanAdbScrcpyProcessesNative === "function") {
-      reapOrphanAdbScrcpyProcessesNative();
+
+  let workerResult = null;
+  let untrackedArgs = null;
+  const runningAll = sessionManager && typeof sessionManager.listRunning === "function"
+    ? sessionManager.listRunning() || []
+    : [];
+
+  if (useWorkerThread && runUntrackedReap && process.platform === "win32" && process.env.STEALTH_WORKER_SKIP_ORPHAN_REAP !== "1") {
+    try {
+      const [p6003, p6004] = await Promise.all([
+        fetchPeerSessionsSafe(6003),
+        fetchPeerSessionsSafe(6004),
+      ]);
+      if (!p6003.timedOut && !p6004.timedOut) {
+        const allSessions = [...runningAll, ...p6003.sessions, ...p6004.sessions];
+        const trackedDirs = [];
+        const trackedIds = [];
+        const trackedPorts = [];
+        for (const s of allSessions) {
+          if (!s || typeof s !== "object") continue;
+          if (s.userDataDir) trackedDirs.push(String(s.userDataDir));
+          if (s.id || s.profileId) trackedIds.push(String(s.id || s.profileId));
+          const port = Number(s.debugPort || s.port || 0);
+          if (Number.isInteger(port) && port > 0) trackedPorts.push(port);
+        }
+        untrackedArgs = { trackedDirs, trackedIds, trackedPorts, minAgeMs: 180_000 };
+      }
+    } catch {
+      /* ignore */
     }
-  } catch {
-    /* ignore */
+  }
+
+  if (useWorkerThread) {
+    const preHeadless = runningAll
+      .filter((s) => s && (s.headless === true || s.shadowLane === true))
+      .map((s) => ({
+        profileId: s.profileId,
+        id: s.id,
+        name: s.name,
+        pid: s.pid,
+        browserPid: s.browserPid,
+        debugPort: s.debugPort,
+        port: s.port,
+        userDataDir: s.userDataDir,
+      }));
+    workerResult = await runGuardBatchInWorkerThread({
+      kind: "guard-sweep",
+      runBulkWorkers: true,
+      skipBulkWorkers:
+        process.env.STEALTH_PAUSE_BULK_WORKERS === "1" ||
+        process.env.STEALTH_AGENT_WORKER === "1",
+      runOrphanReap: true,
+      headlessSessions: preHeadless,
+      runUntrackedReap: Boolean(untrackedArgs),
+      untrackedArgs,
+    });
+  }
+
+  if (!workerResult?.ok) {
+    ensureP0002BulkWorkersRunning();
+    try {
+      const { reapOrphanAdbScrcpyProcessesNative } = require("./profile-browser-orphan.cjs");
+      if (typeof reapOrphanAdbScrcpyProcessesNative === "function") {
+        reapOrphanAdbScrcpyProcessesNative();
+      }
+    } catch {
+      /* ignore */
+    }
+    if (runUntrackedReap && !useWorkerThread) {
+      await reapUntrackedHeadlessAcrossPeers(sessionManager).catch(() => {});
+    }
   }
 
   if (!sessionManager || typeof sessionManager.listRunning !== "function") {
@@ -498,6 +713,18 @@ async function runWorkerGuardSweep({
     }
     return true;
   });
+  if (workerResult?.ok && workerResult.treeStats?.bySessionEntries?.length > 0) {
+    const statsMap = new Map(workerResult.treeStats.bySessionEntries);
+    for (const s of headlessList) {
+      const key = String(s.profileId || s.id || s.name || "");
+      const st = statsMap.get(key);
+      if (st) {
+        if (st.rootPid) s.rootPid = st.rootPid;
+        s.procCount = st.procCount;
+        s.ramMb = st.ramMb;
+      }
+    }
+  }
   const protectedCodes = readProtectedCrossProcessAgentCodes(now);
 
   // 1. Reap idle headless sessions (> maxIdleMs), strictly skipping active/priority locked or Support-Chat profiles
@@ -535,6 +762,7 @@ async function runWorkerGuardSweep({
       await sessionManager.close(profileId, {
         force: true,
         forcePriority,
+        agentOnly: true,
         ignoreIfUserInteractive: true,
       });
     } else if (typeof sessionManager.closeProfile === "function") {
@@ -570,8 +798,25 @@ async function runWorkerGuardSweep({
         ? 10_000
         : maxIdleMs;
     if (!isLocked && idleMs > effectiveMaxIdleMs) {
+      if (
+        isCustomer8xxxProfileCode(code) ||
+        hasLiveHeadedUserWindow(sessionManager, s, id) ||
+        (isProtectedUserOrHeadedSession(sessionManager, s, id, code) && !inlineCallerDead)
+      ) {
+        stillActive.push({
+          ...s,
+          profileId: id,
+          code,
+          callerId: normCallerId,
+          supportChatProtected,
+          lastActive,
+          idleMs,
+          isLocked: true,
+        });
+        continue;
+      }
       try {
-        await closeHeadlessSession(id, code, true);
+        await closeHeadlessSession(id, code, false);
         sessionActivityMap.delete(id);
         guardState.totalIdleEvicted += 1;
         evicted.push({
@@ -598,10 +843,10 @@ async function runWorkerGuardSweep({
     }
   }
 
-  // 1b. Enforce MAX_PER_CALLER = 3 per canonical callerId (never evicting supportChatProtected)
+  // 1b. Enforce MAX_PER_CALLER = 8 per canonical callerId (never evicting supportChatProtected, locked, or reserved user profiles)
   const MAX_PER_CALLER = Math.max(
     1,
-    Math.min(10, Number(process.env.STEALTH_MAX_HEADLESS_PER_CALLER || 3) || 3),
+    Math.min(20, Number(process.env.STEALTH_MAX_HEADLESS_PER_CALLER || 8) || 8),
   );
   const byCallerMap = new Map();
   for (const item of stillActive) {
@@ -612,19 +857,19 @@ async function runWorkerGuardSweep({
   const callerEvictedIds = new Set();
   for (const [cid, list] of byCallerMap.entries()) {
     if (list.length <= MAX_PER_CALLER) continue;
-    list.sort((a, b) => {
-      if (Boolean(a.supportChatProtected) !== Boolean(b.supportChatProtected)) {
-        return a.supportChatProtected ? 1 : -1;
-      }
-      if (Boolean(a.isLocked) !== Boolean(b.isLocked)) return a.isLocked ? 1 : -1;
-      return a.lastActive - b.lastActive;
-    });
-    const toEvict = list
-      .filter((x) => !x.supportChatProtected)
-      .slice(0, list.length - MAX_PER_CALLER);
+    const evictable = list.filter(
+      (x) =>
+        !x.supportChatProtected &&
+        !x.isLocked &&
+        !isProtectedUserOrHeadedSession(sessionManager, x, x.profileId, x.code),
+    );
+    if (evictable.length === 0) continue;
+    evictable.sort((a, b) => a.lastActive - b.lastActive);
+    const excessCount = Math.min(evictable.length, list.length - MAX_PER_CALLER);
+    const toEvict = evictable.slice(0, excessCount);
     for (const victim of toEvict) {
       try {
-        await closeHeadlessSession(victim.profileId, victim.code, true);
+        await closeHeadlessSession(victim.profileId, victim.code, false);
         sessionActivityMap.delete(victim.profileId);
         callerEvictedIds.add(victim.profileId);
         guardState.totalIdleEvicted += 1;
@@ -655,7 +900,12 @@ async function runWorkerGuardSweep({
   });
   let totalRamMb = measureHeadlessChromeRamMb(stillActive);
   while (totalRamMb > maxRamMb && stillActive.length > 0) {
-    const unlockedIdx = stillActive.findIndex((s) => !s.isLocked);
+    const unlockedIdx = stillActive.findIndex(
+      (s) =>
+        !s.isLocked &&
+        !s.supportChatProtected &&
+        !isProtectedUserOrHeadedSession(sessionManager, s, s.profileId, s.code),
+    );
     if (unlockedIdx === -1) break;
     const [oldest] = stillActive.splice(unlockedIdx, 1);
     if (!oldest) break;
@@ -719,6 +969,7 @@ function startAgentWorkerMemoryGuard({
     }
     globalThis.__stealthWorkerGuardTimer = null;
   }
+  terminateExistingGuardBgWorker();
 
   if (sessionManager && typeof sessionManager.onChange === "function" && !sessionManager._workerGuardOnChangeRegistered) {
     sessionManager._workerGuardOnChangeRegistered = true;
@@ -737,24 +988,32 @@ function startAgentWorkerMemoryGuard({
     });
   }
 
+  const useBgWorker =
+    process.platform === "win32" && !process.env.NODE_TEST_CONTEXT && process.env.STEALTH_DISABLE_WORKER_THREAD !== "1";
   let sweepCount = 0;
-  const timer = setInterval(() => {
+  let sweepBusy = false;
+  const runTick = (forceUntracked = false) => {
+    if (sweepBusy) return;
+    sweepBusy = true;
     sweepCount += 1;
-    runWorkerGuardSweep({ sessionManager, maxRamMb, maxIdleMs })
-      .then(() => {
-        if (sweepCount % 3 === 0) {
-          return reapUntrackedHeadlessAcrossPeers(sessionManager);
-        }
-        return null;
-      })
-      .catch(() => {});
-  }, intervalMs);
+    const runUntracked = forceUntracked || sweepCount % 3 === 0;
+    runWorkerGuardSweep({
+      sessionManager,
+      maxRamMb,
+      maxIdleMs,
+      useWorkerThread: useBgWorker,
+      runUntrackedReap: runUntracked,
+    })
+      .catch(() => {})
+      .finally(() => {
+        sweepBusy = false;
+      });
+  };
+  const timer = setInterval(() => runTick(false), intervalMs);
   if (typeof timer.unref === "function") timer.unref();
   globalThis.__stealthWorkerGuardTimer = timer;
 
-  setImmediate(() => {
-    runWorkerGuardSweep({ sessionManager, maxRamMb, maxIdleMs }).catch(() => {});
-  });
+  setTimeout(() => runTick(false), 3_000).unref?.();
 
   return {
     stop: () => {
@@ -774,7 +1033,15 @@ function getWorkerGuardState(sessionManager) {
     const now = Date.now();
     const protectedCodes = readProtectedCrossProcessAgentCodes(now);
     const headlessList = (sessionManager.listRunning() || []).filter(
-      (s) => s && (s.headless === true || s.shadowLane === true) && !USER_RESERVED_PROFILE_CODES.has(extractSessionProfileCode(s)),
+      (s) =>
+        s &&
+        (s.headless === true || s.shadowLane === true) &&
+        !isProtectedUserOrHeadedSession(
+          sessionManager,
+          s,
+          String(s.profileId || s.id || ""),
+          extractSessionProfileCode(s),
+        ),
     );
     guardState.lastTotalHeadlessRamMb = measureHeadlessChromeRamMb(headlessList);
     guardState.lastRunningHeadlessCount = headlessList.length;
@@ -832,6 +1099,9 @@ function scheduleStagedAsarSwapOnQuit() {
 }
 
 module.exports = {
+  isCustomer8xxxProfileCode,
+  hasLiveHeadedUserWindow,
+  isProtectedUserOrHeadedSession,
   touchWorkerSessionActivity,
   setOpenUrlProfileActive,
   measureHeadlessChromeRamMb,

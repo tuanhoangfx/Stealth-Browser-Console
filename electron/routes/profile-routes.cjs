@@ -20,6 +20,29 @@ const {
   runWithAgentSmokeRequest,
   getAgentCallerId,
 } = require("../lib/agent-smoke-context.cjs");
+const { listLiveHeadedProfileDirsNative } = require("../lib/profile-browser-orphan.cjs");
+const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
+
+const LIVE_HEADED_SCAN_CACHE_TTL_MS = 2_500;
+const RECONCILE_THROTTLE_MS = 1_500;
+const PROFILES_BUFFER_CACHE_TTL_MS = 5_000;
+let _liveHeadedScanCache = { atMs: 0, root: "", rows: [] };
+let _lastReconcileAtMs = 0;
+const _serializedProfilesListCache = new Map();
+
+function writeRawJsonBufferCompat(send, res, statusCode, buf) {
+  if (typeof send?.rawJsonBuffer === "function") {
+    return send.rawJsonBuffer(res, statusCode, buf);
+  }
+  if (res.writableEnded || res.destroyed) return;
+  const bodyBuf = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf || ""), "utf8");
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+    "Content-Length": bodyBuf.length,
+  });
+  res.end(bodyBuf);
+}
 
 function buildProfileRoutes(deps) {
   const {
@@ -33,6 +56,69 @@ function buildProfileRoutes(deps) {
   } = deps;
   const { isCodePriorityLocked, readActivePriorityLockedCodes } = lockGuards;
   const { patchProfileHandler } = runtimeHelpers;
+
+  const reconcileActiveStatusesThrottled = (force = false) => {
+    const now = Date.now();
+    if (!force && now - _lastReconcileAtMs < RECONCILE_THROTTLE_MS) return;
+    _lastReconcileAtMs = now;
+    try {
+      if (typeof sessionManager.reconcileActiveStatuses === "function") {
+        sessionManager.reconcileActiveStatuses();
+      } else if (typeof sessionManager.syncProfileStatuses === "function") {
+        sessionManager.syncProfileStatuses();
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const mergeTaskbarHeadedRows = (rows = []) => {
+    const out = Array.isArray(rows) ? [...rows] : [];
+    const seenIds = new Set(out.map((r) => String(r?.id || r?.profileId || "")).filter(Boolean));
+    try {
+      const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
+      const profilesRoot = resolveProfilesRoot(root);
+      const now = Date.now();
+      let liveHeaded;
+      if (_liveHeadedScanCache.root === profilesRoot && now - _liveHeadedScanCache.atMs < LIVE_HEADED_SCAN_CACHE_TTL_MS) {
+        liveHeaded = _liveHeadedScanCache.rows;
+      } else {
+        liveHeaded = listLiveHeadedProfileDirsNative(profilesRoot);
+        _liveHeadedScanCache = {
+          atMs: now,
+          root: profilesRoot,
+          rows: Array.isArray(liveHeaded) ? liveHeaded : [],
+        };
+      }
+      for (const item of Array.isArray(liveHeaded) ? liveHeaded : []) {
+        const rid = String(item?.profileId || "").trim();
+        if (!rid || seenIds.has(rid)) continue;
+        const prof = profileService.getProfile(rid);
+        if (!prof) continue;
+        if (prof.status !== "running") {
+          try {
+            profileService.setProfileStatus(rid, "running", { headless: false });
+          } catch {
+            /* ignore */
+          }
+        }
+        seenIds.add(rid);
+        out.push({
+          id: rid,
+          profileId: rid,
+          name: prof.name || rid,
+          userDataDir: item.userDataDir,
+          debugPort: Number(item.debugPort) || 0,
+          headless: false,
+          shadowLane: false,
+          callerId: "user:headed:taskbar",
+        });
+      }
+    } catch {
+      /* best-effort taskbar detection */
+    }
+    return out;
+  };
 
   return [
     {
@@ -97,11 +183,7 @@ function buildProfileRoutes(deps) {
       method: "GET",
       pattern: /^\/api\/(?:v1\/)?sessions$/,
       handler(ctx) {
-        try {
-          sessionManager.reconcileActiveStatuses();
-        } catch {
-          /* ignore */
-        }
+        reconcileActiveStatusesThrottled(ctx.query?.get?.("reconcile") === "1");
         return send.json(ctx.res, 200, {
           ok: true,
           sessions: sessionManager.listRunning(),
@@ -159,20 +241,16 @@ function buildProfileRoutes(deps) {
       method: "GET",
       pattern: /^\/api\/profiles$/,
       async handler(ctx) {
-        if (typeof sessionManager.reconcileActiveStatuses === "function") {
-          sessionManager.reconcileActiveStatuses();
-        } else if (typeof sessionManager.syncProfileStatuses === "function") {
-          sessionManager.syncProfileStatuses();
-        }
         const q = ctx.query || new URLSearchParams();
+        reconcileActiveStatusesThrottled(q.get("reconcile") === "1");
         const includeUserHeadedPort =
           q.get("includeUserHeadedPort") === "1" ||
           process.env.STEALTH_ALLOW_AGENT_ON_USER_HEADED === "1";
-        const workerSessions =
-          q.get("localOnly") === "1" ? [] : await refreshWorkerSessionsSnapshot();
+        const localOnly = q.get("localOnly") === "1";
+        const workerSessions = localOnly ? [] : await refreshWorkerSessionsSnapshot();
         // Build O(1) lookup map once per request instead of O(N) legacySm.listRunning() per profile!
         const localRunningRows = (typeof sessionManager.listRunning === "function" ? sessionManager.listRunning() : []) || [];
-        const runningRows = mergeLocalAndWorkerSessions(localRunningRows, workerSessions);
+        const runningRows = mergeTaskbarHeadedRows(mergeLocalAndWorkerSessions(localRunningRows, workerSessions));
         const runningById = new Map();
         for (const r of runningRows) {
           const rid = String(r.id || r.profileId || "");
@@ -189,7 +267,7 @@ function buildProfileRoutes(deps) {
           return {
             id: p.id,
             name: p.name,
-            status: p.status,
+            status: isRunning ? "running" : p.status,
             running: isRunning,
             userInteractiveHeaded: isUserHeaded || undefined,
             debugPort:
@@ -207,20 +285,107 @@ function buildProfileRoutes(deps) {
           };
         };
 
+        const hasFilter = q.has("search") || q.has("group") || q.has("status") || q.has("sort");
+        if (q.get("running") === "1" && !hasFilter) {
+          const runningProfiles = [];
+          for (const [rid, sess] of runningById.entries()) {
+            const prof = profileService.getProfile(rid);
+            if (prof) {
+              runningProfiles.push(enrich(prof));
+            } else {
+              const isUserHeaded = Boolean(sess && sess.headless !== true && sess.shadowLane !== true);
+              runningProfiles.push({
+                id: rid,
+                name: sess?.name || rid,
+                status: "running",
+                running: true,
+                userInteractiveHeaded: isUserHeaded || undefined,
+                debugPort:
+                  isUserHeaded && !includeUserHeadedPort
+                    ? undefined
+                    : sess?.debugPort
+                      ? Number(sess.debugPort)
+                      : undefined,
+              });
+            }
+          }
+          return send.json(ctx.res, 200, {
+            ok: true,
+            profiles: runningProfiles,
+            total: runningProfiles.length,
+          });
+        }
+
+        const queryCodeOrName = String(q.get("code") || q.get("name") || "").trim();
+        if (queryCodeOrName && !hasFilter && typeof profileService.findProfilesByName === "function") {
+          const tokens = [queryCodeOrName];
+          if (/^\d{1,5}$/.test(queryCodeOrName)) {
+            const padded = queryCodeOrName.padStart(4, "0");
+            if (padded !== queryCodeOrName) tokens.push(padded);
+          }
+          const matchedMap = new Map();
+          for (const tok of tokens) {
+            for (const row of profileService.findProfilesByName(tok) || []) {
+              if (row && row.id && !matchedMap.has(String(row.id))) {
+                matchedMap.set(String(row.id), enrich(row));
+              }
+            }
+          }
+          const matched = [...matchedMap.values()];
+          return send.json(ctx.res, 200, {
+            ok: true,
+            profiles: matched,
+            total: matched.length,
+          });
+        }
+
+        const liteRev =
+          typeof profileService.getProfilesLiteRevision === "function"
+            ? Number(profileService.getProfilesLiteRevision()) || 0
+            : 0;
+        const buildRunningSig = () =>
+          [...runningById.entries()]
+            .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+            .map(
+              ([rid, r]) =>
+                `${rid}:${r.headless === true ? 1 : 0}:${r.shadowLane === true ? 1 : 0}:${Number(r.debugPort) || 0}`,
+            )
+            .join(",");
+
+        const sendCachedFullCatalog = (variantKey, buildPayload) => {
+          const now = Date.now();
+          if (liteRev > 0) {
+            const cacheKey = `${variantKey}|${liteRev}|${includeUserHeadedPort ? 1 : 0}|${localOnly ? 1 : 0}|${buildRunningSig()}`;
+            const hit = _serializedProfilesListCache.get(variantKey);
+            if (hit && hit.key === cacheKey && now - hit.atMs < PROFILES_BUFFER_CACHE_TTL_MS) {
+              return writeRawJsonBufferCompat(send, ctx.res, 200, hit.buf);
+            }
+            const payload = buildPayload();
+            const buf = Buffer.from(JSON.stringify(payload), "utf8");
+            if (_serializedProfilesListCache.size >= 8) {
+              _serializedProfilesListCache.clear();
+            }
+            _serializedProfilesListCache.set(variantKey, { key: cacheKey, atMs: now, buf });
+            return writeRawJsonBufferCompat(send, ctx.res, 200, buf);
+          }
+          return send.json(ctx.res, 200, buildPayload());
+        };
+
         // Fast-path for agent full-catalog queries (e.g. ?limit=10000 with no search/group/status filter):
         // Use listProfilesLite() (id, name, status only) instead of listProfilesPage() (LEFT JOIN + 10k JSON.parse).
         const requestedLimit = Number(q.get("limit") || 0);
         const requestedOffset = Number(q.get("offset") || 0);
-        const hasFilter = q.has("search") || q.has("group") || q.has("status") || q.has("sort");
         if (requestedLimit >= 2000 && requestedOffset === 0 && !hasFilter) {
-          const allLite = profileService.listProfilesLite();
-          const sliced = allLite.slice(0, requestedLimit).map(enrich);
-          return send.json(ctx.res, 200, {
-            ok: true,
-            profiles: sliced,
-            total: allLite.length,
-            limit: requestedLimit,
-            offset: 0,
+          return sendCachedFullCatalog(`limit:${requestedLimit}`, () => {
+            const allLite = profileService.listProfilesLite();
+            const sliced = allLite.slice(0, requestedLimit).map(enrich);
+            return {
+              ok: true,
+              profiles: sliced,
+              total: allLite.length,
+              limit: requestedLimit,
+              offset: 0,
+            };
           });
         }
 
@@ -258,9 +423,11 @@ function buildProfileRoutes(deps) {
         }
 
         // Backward-compat: không param → trả toàn bộ (P0025 dựa vào điều này).
-        // Dùng projection lite (id/name/status) → ~7x nhanh hơn ở 5k+ row.
-        const profiles = profileService.listProfilesLite().map(enrich);
-        return send.json(ctx.res, 200, { ok: true, profiles });
+        // Dùng projection lite (id/name/status) + pre-serialized Buffer cache.
+        return sendCachedFullCatalog("all", () => {
+          const profiles = profileService.listProfilesLite().map(enrich);
+          return { ok: true, profiles };
+        });
       },
     },
     {
@@ -424,7 +591,7 @@ function buildProfileRoutes(deps) {
       method: "POST",
       pattern: /^\/api\/sessions\/close-all$/,
       async handler(ctx) {
-        const headlessOnly = Boolean(ctx.body?.headlessOnly || isAgentSmokeLaunch());
+        const headlessOnly = ctx.body?.headlessOnly === false && !isAgentSmokeLaunch() ? false : true;
         const priorityLockedCodes = readActivePriorityLockedCodes();
         const sessions = sessionManager.listRunning().filter((row) => {
           if (headlessOnly && !row.headless) return false;
@@ -452,7 +619,7 @@ function buildProfileRoutes(deps) {
         const workerSessions = localOnly ? [] : await refreshWorkerSessionsSnapshot();
         return send.json(ctx.res, 200, {
           ok: true,
-          sessions: mergeLocalAndWorkerSessions(localSessions, workerSessions),
+          sessions: mergeTaskbarHeadedRows(mergeLocalAndWorkerSessions(localSessions, workerSessions)),
           deferredAgentQueue: sessionManager.listDeferredAgentTasks?.() || [],
         });
       },

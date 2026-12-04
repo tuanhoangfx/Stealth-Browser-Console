@@ -18,6 +18,7 @@ const WORKER_HOST = "127.0.0.1";
 let lastSpawnAttemptAt = 0;
 const workerHealthyCacheByPort = new Map();
 const inFlightStartByPort = new Map();
+const hungWorkerFailureTrackerByPort = new Map();
 
 function resolveWorkerDaemonScriptPath() {
   const candidates = [
@@ -102,9 +103,131 @@ function probeWorkerHealth(port = DEFAULT_WORKER_PORT, timeoutMs = 1500) {
   });
 }
 
+function resolveP0003InstallLockPath() {
+  const explicit = String(process.env.P0003_INSTALL_LOCK_FILE || "").trim();
+  if (explicit) return explicit;
+  const candidates = [
+    path.resolve(__dirname, "..", "..", "..", ".ship", "install-P0003.lock.json"),
+    "E:\\Dev\\Tool\\.ship\\install-P0003.lock.json",
+  ];
+  for (const c of candidates) {
+    try {
+      if (fs.existsSync(c)) return c;
+    } catch {
+      /* ignore */
+    }
+  }
+  return candidates[0];
+}
+
+function isP0003InstallLocked(nowMs = Date.now()) {
+  try {
+    const lockPath = resolveP0003InstallLockPath();
+    if (!lockPath || !fs.existsSync(lockPath)) return false;
+    const data = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+    const createdMs = Date.parse(data?.createdAt || "");
+    if (Number.isFinite(createdMs) && nowMs - createdMs > 15 * 60_000) return false;
+    const pid = Number(data?.pid || 0);
+    if (Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (err) {
+        return err?.code === "EPERM";
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isPidAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === "EPERM");
+  }
+}
+
+function readWorkerPidFromPidFile(port = DEFAULT_WORKER_PORT) {
+  try {
+    const os = require("node:os");
+    const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+    const candidates = [
+      path.join(os.tmpdir(), `stealth-agent-worker-${port}.pid`),
+      path.join(appData, `stealth-agent-worker-${port}`, "data", `stealth-agent-worker-${port}.lock`),
+    ];
+    for (const pidFile of candidates) {
+      if (!fs.existsSync(pidFile)) continue;
+      const raw = fs.readFileSync(pidFile, "utf8").trim();
+      const pid = Number(raw);
+      if (Number.isInteger(pid) && pid > 0 && isPidAlive(pid)) {
+        return pid;
+      }
+    }
+    return 0;
+  } catch {
+    return 0;
+  }
+}
+
+function isWorkerPidAlive(port = DEFAULT_WORKER_PORT) {
+  const pid = readWorkerPidFromPidFile(port);
+  return pid > 0 && isPidAlive(pid);
+}
+
+function tryKillConfirmedWedgedWorkerPid(port = DEFAULT_WORKER_PORT) {
+  if (process.platform !== "win32" || isP0003InstallLocked()) return false;
+  const pid = readWorkerPidFromPidFile(port);
+  if (!pid || pid === process.pid || pid === process.ppid) return false;
+  try {
+    const orphan = require("./profile-browser-orphan.cjs");
+    if (typeof orphan.getProcessExitCodeNative === "function") {
+      orphan.getProcessExitCodeNative(process.pid);
+    }
+    const nApi = globalThis.__STEALTH_ORPHAN_NATIVE_API__;
+    if (!nApi) return false;
+    const h = nApi.OpenProcess(0x1000, false, pid);
+    if (!h) return false;
+    let cmdLower = "";
+    try {
+      const buf = Buffer.alloc(16384);
+      const ret = [0];
+      if (nApi.NtQueryInformationProcess(h, 60, buf, buf.length, ret) === 0) {
+        const len = buf.readUInt16LE(0);
+        if (len > 0 && 16 + len <= buf.length) {
+          cmdLower = buf.subarray(16, 16 + len).toString("utf16le").toLowerCase();
+        }
+      }
+    } finally {
+      nApi.CloseHandle(h);
+    }
+    if (!cmdLower.includes("stealth-agent-worker-daemon")) return false;
+    process.kill(pid);
+    try {
+      const os = require("node:os");
+      const pidFile = path.join(os.tmpdir(), `stealth-agent-worker-${port}.pid`);
+      if (fs.existsSync(pidFile)) fs.unlinkSync(pidFile);
+    } catch {
+      /* ignore */
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function ensureAgentWorkerDaemonRunning(port = DEFAULT_WORKER_PORT, { maxWaitAttempts = 30 } = {}) {
   if (process.env.STEALTH_ENABLE_SPLIT_WORKER_6004 !== "1") return false;
-  if (await probeWorkerHealth(port, 1200)) return true;
+  if (await probeWorkerHealth(port, 3500)) {
+    hungWorkerFailureTrackerByPort.delete(port);
+    return true;
+  }
+  if (isP0003InstallLocked()) return false;
 
   const existingInFlight = inFlightStartByPort.get(port);
   if (existingInFlight) {
@@ -114,15 +237,51 @@ async function ensureAgentWorkerDaemonRunning(port = DEFAULT_WORKER_PORT, { maxW
   const startPromise = (async () => {
     const rounds = Number.isInteger(maxWaitAttempts) && maxWaitAttempts >= 0 ? maxWaitAttempts : 30;
     if (rounds > 1) {
-      await new Promise((r) => setTimeout(r, 200));
-      if (await probeWorkerHealth(port, 1200)) return true;
+      await new Promise((r) => setTimeout(r, 250));
+      if (await probeWorkerHealth(port, 1800)) {
+        hungWorkerFailureTrackerByPort.delete(port);
+        return true;
+      }
+    }
+
+    // If the :6004 daemon PID is still alive (just temporarily busy), retry probing instead of spawning
+    // duplicate Stealth Browser Console.exe instances that fail with EADDRINUSE.
+    // However, if the confirmed stealth-agent-worker-daemon PID stays completely unresponsive across
+    // >= 3 consecutive cycles (> 30s), terminate only that wedged worker daemon so it can respawn cleanly.
+    if (isWorkerPidAlive(port)) {
+      const retryAttempts = Math.min(Math.max(rounds, 1), 4);
+      for (let i = 0; i < retryAttempts; i++) {
+        await new Promise((r) => setTimeout(r, 600));
+        if (await probeWorkerHealth(port, 2000)) {
+          hungWorkerFailureTrackerByPort.delete(port);
+          return true;
+        }
+      }
+      const curPid = readWorkerPidFromPidFile(port);
+      const nowFailure = Date.now();
+      const prevTrack = hungWorkerFailureTrackerByPort.get(port);
+      const track =
+        prevTrack && prevTrack.pid === curPid
+          ? { pid: curPid, firstAt: prevTrack.firstAt, count: prevTrack.count + 1 }
+          : { pid: curPid, firstAt: nowFailure, count: 1 };
+      hungWorkerFailureTrackerByPort.set(port, track);
+      if (track.count >= 3 && nowFailure - track.firstAt >= 30_000) {
+        hungWorkerFailureTrackerByPort.delete(port);
+        if (!tryKillConfirmedWedgedWorkerPid(port)) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    } else {
+      hungWorkerFailureTrackerByPort.delete(port);
     }
 
     const now = Date.now();
-    if (now - lastSpawnAttemptAt < 5000) {
+    if (now - lastSpawnAttemptAt < 15_000) {
       for (let i = 0; i < Math.min(rounds, 10); i++) {
         await new Promise((r) => setTimeout(r, 250));
-        if (await probeWorkerHealth(port, 1000)) return true;
+        if (await probeWorkerHealth(port, 1500)) return true;
       }
       return false;
     }
@@ -157,7 +316,7 @@ async function ensureAgentWorkerDaemonRunning(port = DEFAULT_WORKER_PORT, { maxW
           command: exePath,
           args: [scriptPath],
           cwd: path.dirname(scriptPath),
-          pidFile: path.join(os.tmpdir(), `stealth-agent-worker-${port}.pid`),
+          pidFile: path.join(os.tmpdir(), `stealth-agent-worker-${port}-spawn.pid`),
           logFile: path.join(os.tmpdir(), `stealth-agent-worker-${port}.log`),
           env: childEnv,
         };
@@ -227,7 +386,10 @@ function shouldOffloadAgentRequestToWorker({
   sessionManager,
 }) {
   if (process.env.STEALTH_ENABLE_SPLIT_WORKER_6004 !== "1") return false;
-  if (!agentSmoke) return false;
+  const isExplicitHeadlessAgentCall = Boolean(
+    body && typeof body === "object" && (body.headless === true || body.shadowLane === true),
+  );
+  if (!agentSmoke && !isExplicitHeadlessAgentCall) return false;
   if (process.env.STEALTH_AGENT_WORKER === "1") return false;
   if (Number(apiPort) !== 6003) return false;
 
@@ -252,11 +414,16 @@ function shouldOffloadAgentRequestToWorker({
   const targetProfileId = extractTargetProfileId({ urlPath, params, body });
   if (targetProfileId && sessionManager) {
     try {
-      const existing =
-        typeof sessionManager.getSession === "function"
-          ? sessionManager.getSession(targetProfileId)
-          : sessionManager.sessions?.get?.(targetProfileId);
-      if (existing) return false;
+      const hasLocalSession =
+        typeof sessionManager.isRunning === "function"
+          ? Boolean(sessionManager.isRunning(targetProfileId))
+          : typeof sessionManager.getSession === "function"
+            ? Boolean(sessionManager.getSession(targetProfileId))
+            : Boolean(sessionManager.sessions?.get?.(targetProfileId));
+      const hasInteractiveHeaded =
+        typeof sessionManager.isUserInteractiveSession === "function" &&
+        Boolean(sessionManager.isUserInteractiveSession(targetProfileId));
+      if (hasLocalSession || hasInteractiveHeaded) return false;
     } catch {
       /* ignore lookup failure */
     }
@@ -338,6 +505,7 @@ function proxyRequestToWorker({ req, res, urlPath, query, body, port = DEFAULT_W
 
 module.exports = {
   DEFAULT_WORKER_PORT,
+  isP0003InstallLocked,
   probeWorkerHealth,
   ensureAgentWorkerDaemonRunning,
   shouldOffloadAgentRequestToWorker,

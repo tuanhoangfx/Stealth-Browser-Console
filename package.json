@@ -1,6 +1,6 @@
 {
   "name": "stealth-browser-console",
-  "version": "9.2.597",
+  "version": "9.2.612",
   "private": true,
   "description": "Standalone desktop console for CloakBrowser antidetect profiles and automation.",
   "author": "Stealth Browser Console",
@@ -36,6 +36,7 @@
     "test:fast": "node scripts/run-unit-tests.mjs --fast",
     "test:smoke": "pnpm build",
     "smoke:desktop": "node ../scripts/node-run.mjs ../scripts/smoke-desktop-ui.mjs --code P0003 --scenario profiles-real --port 9335",
+    "smoke:headless-soak": "node scripts/verify-headless-humanize-soak.mjs --cycles=15",
     "engine:check-pin": "node scripts/check-cloakbrowser-pin.mjs",
     "engine:bump": "node scripts/bump-cloakbrowser.mjs",
     "preview": "vite preview --host 127.0.0.1",
@@ -144,12 +145,12 @@
     ],
     "asar": true,
     "asarUnpack": [
+      "electron/**",
+      "**/electron/**",
       "**/node_modules/better-sqlite3/**",
       "**/node_modules/sql.js/**",
       "**/node_modules/cloakbrowser/**",
-      "**/node_modules/playwright-core/**",
-      "**/electron/lib/*.ps1",
-      "**/electron/lib/*.mjs"
+      "**/node_modules/playwright-core/**"
     ],
     "afterExtract": "./electron/lib/electron-builder-pack-guard.cjs",
     "afterPack": "./electron/after-pack.cjs",

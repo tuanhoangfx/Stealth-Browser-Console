@@ -1,5 +1,245 @@
 # Changelog
 
+## 2026-12-05 - Harden Prod exe stability, debounce renderer unresponsive reload & preserve Monitor 1 windows
+
+- Version: `9.2.612`
+- Timestamp: 2026-12-05 02:29 (UTC+7)
+- Type: Patch
+- Status: Committed
+
+### Changes
+
+- Debounce transient renderer `unresponsive` events (`60s` with `responsive` cancel) in `electron/main.cjs` so brief UI pauses never wipe and reload the desktop console, isolate `:6004` worker `.pid` ownership from duplicate spawns, stop background bulk-worker spawn storms, break away from Windows Job Objects on KeepAlive relaunches, and keep Monitor 1 Taskbar PWA & customer windows on their current display.
+
+### Verification
+
+- node --test electron/lib/agent-worker-proxy.test.cjs electron/lib/agent-worker-memory-guard.test.cjs electron/lib/taskbar-apply-worker.test.cjs electron/lib/taskbar-badge-guard.test.cjs, verify-desktop-exe-ssot PASS
+
+---
+## 2026-12-02 - Fix Local State DPAPI key coherence, snapshot rotation deadlock & cookie-vault.db fallback
+
+- Version: `9.2.611`
+- Timestamp: 2026-12-02 16:28 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Preserve DPAPI Local State coherence across native backup/restore, break severeRowDrop snapshot deadlock after key rotation, load cookie-vault.db in vault hydration, and guard worker 6004 DPAPI token
+
+### Verification
+
+- node --test electron/lib/profile-cookie-guard.test.cjs electron/lib/omnibox-search-guard.test.cjs electron/engine/launch-purity-gate.test.cjs
+
+---
+## 2026-12-02 - Polish Runtime health labels and harden Watchdog daemon/standby locks
+
+- Version: `9.2.610`
+- Timestamp: 2026-12-02 16:09 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Shorten Console and Worker field labels in Runtime health to avoid truncation, harden telegram-ide-bridge lock against recycled OS PIDs with Watchdog auto-heal, and fix Standby Postgres stopping/EBUSY lock handling.
+
+### Verification
+
+- vitest 57/57 (231 tests), smoke-ui-render PASS, Stealth 9000 Runtime health screenshot verified, dev-pc-health-watchdog test 17/17
+
+---
+## 2026-12-01 - Guard post-onboard stealth_status & concurrent self-mismatch in P0020 sync
+
+- Version: `9.2.609`
+- Timestamp: 2026-12-01 19:06 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add 3m post-onboard logged_in grace guard in shouldPreserveChallengedState and pre-PATCH concurrent self-mismatch / fresh onboard check in syncProfilePlatformsToP0020IfChanged.
+
+### Verification
+
+- google-session-detect.test.cjs 25/25 pass (0 fail)
+
+---
+## 2026-12-01 - Reduce headless launch pacer gap (1.5s) and wire stability alerts to Watchdog
+
+- Version: `9.2.608`
+- Timestamp: 2026-12-01 17:55 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Lower HEADLESS_LAUNCH_MIN_GAP_MS default from 5000ms to 1500ms, skip redundant launch slot wait on already-attached sessions in session-manager.cjs, integrate stability-summary anomaly detection into dev-pc-health-watchdog.mjs, and visually verify Runtime health Settings panel in headless Stealth 9990.
+
+### Verification
+
+- 23/23 Watchdog/SessionManager tests + headless UI screenshot (1440px, 0 overflow)
+
+---
+## 2026-12-01 - Fix packaged shipLogsDir mutex resolution, worker :6004 PID fallback, and loopback soak URL
+
+- Version: `9.2.607`
+- Timestamp: 2026-12-01 17:17 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Resolve E:\\Dev\\Tool\\.ship\\logs on packaged :6003 stability-summary, fall back to :6004 stability-summary for worker PID/uptime, and use fast loopback target + close retry in verify-headless-humanize-soak.mjs.
+
+### Verification
+
+- 21/21 Watchdog/shutdown/api-routes + soak script syntax PASS
+
+---
+## 2026-12-01 - Add Runtime Health panel, run-log pruning/command trace, and headless humanize soak verification
+
+- Version: `9.2.606`
+- Timestamp: 2026-12-01 17:06 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Trace spawned command/elapsedMs in win-hidden-detach-runner, prune stale run-*.log files in dev-pc-health-watchdog, expose /api/system/stability-summary & Runtime health UI section in Settings, and add 15-cycle headless humanize soak script (9990-9999).
+
+### Verification
+
+- 21/21 Watchdog/shutdown/api-routes + 3/3 Vitest lifecycle log + P0003 build PASS
+
+---
+## 2026-12-01 - Wire installHubChunkReloadGuard in SPA entrypoint
+
+- Version: `9.2.605`
+- Timestamp: 2026-12-01 16:59 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Wire installHubChunkReloadGuard into client entry (and hubAppVersionPlugin on P0009) to satisfy verify-hub-perf-contract chunk-reload-guard-installed-in-entry.
+
+### Verification
+
+- verify-hub-perf-contract + tsc ok
+
+---
+## 2026-12-01 - Fix Playwright disposable close races, exit listener leaks, and KeepAlive/Watchdog mutex
+
+- Version: `9.2.604`
+- Timestamp: 2026-12-01 16:51 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Harden Playwright Connection.dispatch & applyHumanizeToContext against post-close wire races, install crash guard on :6004 worker, deduplicate exit listeners across hot-reload/locks/CDP sessions, align 2 stale P0003 tests, and add inter-process mutex + 25s state cache between Watchdog and KeepAlive.
+
+### Verification
+
+- 383/383 P0003 electron tests + 25/25 KeepAlive/Watchdog tests PASS
+
+---
+## 2026-12-01 - Eliminate sync PowerShell/ADB event-loop freezes, enable Crashpad/exit guard, and harden 6004 offload
+
+- Version: `9.2.603`
+- Timestamp: 2026-12-01 16:36 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Skip GetCursorPos on showWindow=0 in tryCreateProcessDirectKoffi; convert spawnHiddenWireproxy and ADB cellular commands to non-blocking async; enable Crashpad local dumps + unexpected-exit/child-process-gone logging in main.cjs; check live :6004 PID before duplicate spawn and offload explicit headless launches in agent-worker-proxy; switch daemon-control & deferred drainer to async spawn.
+
+### Verification
+
+- node --test agent-worker-proxy.test.cjs (4/4), api-routes.test.cjs, mobile-farm-execution-board.test.cjs (13/13), live Electron koffi spawn (22ms)
+
+---
+## 2026-12-01 - Fix NSIS app.asar.unpacked upgrade deletion order
+
+- Version: `9.2.602`
+- Timestamp: 2026-12-01 16:35 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Move RMDir /r app.asar.unpacked out of customInit into customRemoveFiles and stop INSTDIR processes unconditionally during upgrade
+
+### Verification
+
+- desktop-updater.test.cjs 3/3 pass; verify-desktop-exe-ssot strict pass; gate --stage post pass
+
+---
+## 2026-11-30 - Offload P0003 Win32 sweeps & supervisors off Main + SSE + electron/** unpack
+
+- Version: `9.2.601`
+- Timestamp: 2026-11-30 17:50 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- ok 1 2: move Win32 native scans & bulk worker sweeps to win32-guard-background-worker (worker_threads), move android watchdog/daemon supervisor/tailscale proxy to ELECTRON_RUN_AS_NODE=1 child, unpack electron/** out of app.asar, wire SSE live-events across Runtime/Settings/MobileFarm, reduce LRU tabs to 2 and cooldown reconcile/runtime scans.
+
+### Verification
+
+- node --test 97/97 pass; gate --code P0003 --stage post passed
+
+---
+## 2026-11-30 - Eliminate P0003 Main/IPC/UI polling lag & supervise outlook-daemon
+
+- Version: `9.2.600`
+- Timestamp: 2026-11-30 17:03 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Perf + ok 3: remove hot delete require.cache reloads, add 5s cache to resolveHotPatchRoot and 4s cache to execution-board, use async hidden process launcher in api-server/daemon-supervisor, scope webRequest CSP to file frames, tune poll/sweep intervals (tray 60s, guard 45s, ticker 45s, hostMetrics 6s), and add outlook-daemon to CORE_SUPERVISED_DAEMON_IDS.
+
+### Verification
+
+- node --test 83/83 pass; gate --code P0003 --stage post passed
+
+---
+## 2026-11-30 - Fix EPERM daemon liveness & auto-supervise core Mobile Farm daemons
+
+- Version: `9.2.599`
+- Timestamp: 2026-11-30 16:47 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- ok 1: fix isPidAliveDefault EPERM handling; persist stop/pause flags in daemon-operator-control.json; export ensureCoreMobileFarmDaemonsRunning and auto-supervise core Mobile Farm daemons on P0003 api-server startup/90s tick.
+
+### Verification
+
+- node --test mobile-farm-execution-board.test.cjs + P0002 suite (82/82 pass); gate --code P0003 --stage post passed
+
+---
+## 2026-11-29 - Guard :6004 worker spawn during P0003 NSIS install & harden smoke cleanup
+
+- Version: `9.2.598`
+- Timestamp: 2026-11-29 11:13 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add install-P0003.lock check to agent-worker-proxy + stealth-agent-worker-daemon and EBUSY cleanup retry in workflow-launch-smoke
+
+### Verification
+
+- tsc --noEmit 0 errors; agent-worker-proxy.test.cjs 3/3 PASS; workflow-launch-smoke exit 0
+
+---
 ## 2026-11-29 - P0003: Self-port Mobile API routing, CSP 6005/mjpeg alignment, Android retry, MobileFarm idle pause
 
 - Version: `9.2.597`

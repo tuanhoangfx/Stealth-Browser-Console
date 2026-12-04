@@ -288,6 +288,22 @@ function shouldPreserveChallengedState(
   }
 
   if (loggedIn) return false;
+  const onboardFreshMs = Math.max(
+    Date.parse(String(curSnap?.grok_email_migrated_at || "")) || 0,
+    Date.parse(String(curSnap?.email_migrated_at || "")) || 0,
+    Date.parse(String(curSnap?.onboarded_at || "")) || 0,
+    /onboard|grok_finalize|chatgpt_onboard/i.test(String(curSnap?.source || ""))
+      ? Date.parse(String(curSnap?.checked_at || row?.updated_at || "")) || 0
+      : 0,
+  );
+  if (
+    !hasExplicitServiceLogout &&
+    curSnapStatus === "logged_in" &&
+    onboardFreshMs > 0 &&
+    Date.now() - onboardFreshMs <= 180_000
+  ) {
+    return true;
+  }
   if (
     !hasExplicitServiceLogout &&
     curSnapStatus === "logged_in" &&
@@ -345,6 +361,7 @@ function buildP0020RowSnapshotAndPatch({
   verifiedAiMethod,
   verifiedElevenLabsOnboarding,
   verifiedCapcutConnectsCount,
+  verifiedCapcutSubscription,
   cachedGoogleHttpVerify,
   cachedMicrosoftHttpVerify,
   hasVerifiedGoogleLiveTab = false,
@@ -363,6 +380,11 @@ function buildP0020RowSnapshotAndPatch({
   hasFreshDecryptedPairs,
   needsBrowserAssignmentUpdate,
 }) {
+    const actualAccNorm = String(match.actualAccount || "").trim().toLowerCase();
+    const rowAccNorm = String(row?.account || "").trim().toLowerCase();
+    const isSelfAccountMatch = Boolean(
+      match.resultCode === "account_mismatch" && actualAccNorm && rowAccNorm && actualAccNorm === rowAccNorm,
+    );
     const nextSnap = {
       ...(curSnap || {}),
       v: 1,
@@ -380,7 +402,7 @@ function buildP0020RowSnapshotAndPatch({
       source: `${source}:${svc.toLowerCase()}`,
       assigned_browser: code,
       actual_browser: code,
-      mismatch: match.resultCode === "account_mismatch",
+      mismatch: !isSelfAccountMatch && match.resultCode === "account_mismatch",
       profile_id: profileId || curSnap?.profile_id || null,
       evidence: fbForcedOverride?.evidence
         ? fbForcedOverride.evidence
@@ -388,7 +410,7 @@ function buildP0020RowSnapshotAndPatch({
           ? gcpLiveRestriction.evidence
           : match.loggedIn
             ? `${svc}:logged_in (${match.matchedNames.slice(0, 3).join(",")}) on #${code}`
-            : match.resultCode === "account_mismatch" && match.actualAccount
+            : !isSelfAccountMatch && match.resultCode === "account_mismatch" && match.actualAccount
               ? `${svc}:account_mismatch (${match.actualAccount} != ${row.account}) on #${code}`
               : `${svc}:not_logged_in on #${code}`,
     };
@@ -449,6 +471,19 @@ function buildP0020RowSnapshotAndPatch({
       delete nextSnap.auto_unlock_exhausted_reason;
       delete nextSnap.exhausted_totp_secret;
       delete nextSnap.exhausted_with_password;
+      delete nextSnap.cooldown_until;
+      delete nextSnap.cooldown_tier;
+      delete nextSnap.cooldown_hours;
+      delete nextSnap.last_cooldown_reason;
+      if (isGoogleFamilyService(svcLower)) {
+        nextSnap.skip_web_reconcile = false;
+        if (
+          nextSnap.cockpit_auth_mode === "oauth_only_web_changed" ||
+          nextSnap.cockpit_auth_mode === "web_challenged"
+        ) {
+          delete nextSnap.cockpit_auth_mode;
+        }
+      }
       nextSnap.note = isLiveWindow
         ? `Logged into ${svc} on #${code} (Live Window · Port ${cleanDebugPort})`
         : `Logged into ${svc} on #${code} (live session synced)`;
@@ -517,12 +552,27 @@ function buildP0020RowSnapshotAndPatch({
         if (svcLower === "elevenlabs" && match.firebaseRefreshToken) {
           nextSnap.firebase_refresh_token = match.firebaseRefreshToken;
         }
-        if (svcLower === "capcut" && Number.isFinite(verifiedCapcutConnectsCount)) {
-          nextSnap.passport_connects_count = verifiedCapcutConnectsCount;
-          if (verifiedCapcutConnectsCount === 0) {
-            delete nextSnap.verified_mail_google;
-            delete nextSnap.google_oauth_verified;
-          }
+      }
+      if (svcLower === "capcut" && Number.isFinite(verifiedCapcutConnectsCount)) {
+        nextSnap.passport_connects_count = verifiedCapcutConnectsCount;
+        if (verifiedCapcutConnectsCount === 0) {
+          delete nextSnap.verified_mail_google;
+          delete nextSnap.google_oauth_verified;
+        }
+      }
+      if (svcLower === "capcut" && verifiedCapcutSubscription && typeof verifiedCapcutSubscription === "object") {
+        nextSnap.is_vip = Boolean(verifiedCapcutSubscription.isVip);
+        nextSnap.vip_source = Number(verifiedCapcutSubscription.vipSource || 0);
+        nextSnap.has_team_pro = Boolean(verifiedCapcutSubscription.hasTeamPro);
+        if (verifiedCapcutSubscription.probeSource) {
+          nextSnap.capcut_probe_source = verifiedCapcutSubscription.probeSource;
+        }
+        if (verifiedCapcutSubscription.spaceId) {
+          nextSnap.capcut_space_id = String(verifiedCapcutSubscription.spaceId);
+        }
+        if (verifiedCapcutSubscription.teamExpiresAt) {
+          nextSnap.team_expires_at = verifiedCapcutSubscription.teamExpiresAt;
+          nextSnap.capcut_team_expires_at = verifiedCapcutSubscription.teamExpiresAt;
         }
       }
       if (isGoogleFamilyService(svcLower)) {
@@ -700,7 +750,7 @@ function buildP0020RowSnapshotAndPatch({
       }
       if (!hasTotpSecretMismatchLock && !fbForcedOverride?.note && !curSnap?.auto_unlock_exhausted && !curSnap?.sms_quarantined) {
         nextSnap.note =
-          match.resultCode === "account_mismatch" && match.actualAccount
+          !isSelfAccountMatch && match.resultCode === "account_mismatch" && match.actualAccount
             ? `Not logged into ${svc} on #${code} (account_mismatch: session belongs to ${match.actualAccount})`
             : `Not logged into ${svc} on #${code} (${match.resultCode || "login_page"})`;
       }
@@ -713,7 +763,9 @@ function buildP0020RowSnapshotAndPatch({
     };
     if (
       !match.loggedIn &&
-      (fbForcedOverride?.banned || fbForcedOverride?.expired || match.resultCode === "account_mismatch") &&
+      (fbForcedOverride?.banned ||
+        fbForcedOverride?.expired ||
+        (match.resultCode === "account_mismatch" && !isSelfAccountMatch)) &&
       Array.isArray(row.stealth_cookies) &&
       row.stealth_cookies.length > 0
     ) {
@@ -1135,6 +1187,10 @@ const FORWARDING_SNAPSHOT_PRESERVE_KEYS = [
   "forwarding_target",
   "forwarding_domain",
   "forwarding_status",
+  "forwarding_method",
+  "forwarding_rule_id",
+  "forwarding_rule_source",
+  "owa_rule_verified_at",
   "forwarding_updated_at",
   "forwarding_verified_e2e_at",
   "infi_forwarding_hub",

@@ -103,6 +103,59 @@ test("clears password_reverify_needed once password_verified_at is newer than fl
   assert.match(patchBody.note, /Member since Sep 2026/);
 });
 
+test("clears stale skip_web_reconcile, cooldown_*, and oauth_only_web_changed when Google row promotes to logged_in", () => {
+  const { nextSnap, patchBody } = buildP0020RowSnapshotAndPatch({
+    row: {
+      id: "row-1109",
+      account: "flyff.bel13@gmail.com",
+      status: "checkpoint_qr",
+      note: "",
+      stealth_cookies: [],
+    },
+    svc: "Gmail",
+    svcLower: "gmail",
+    code: "1109",
+    profileId: "prof-1109",
+    source: "p0003_live_nav",
+    nowIso: "2026-12-04T10:15:00.000Z",
+    match: { loggedIn: true, resultCode: "google_cookies", matchedNames: ["SID", "__Secure-1PSID"] },
+    curSnap: {
+      status: "quarantined_sms",
+      result_code: "checkpoint_qr",
+      skip_web_reconcile: true,
+      sms_quarantined: true,
+      auto_unlock_exhausted: true,
+      cooldown_until: "2026-12-01T10:28:46.290Z",
+      cooldown_tier: 1,
+      cooldown_hours: 1,
+      last_cooldown_reason: "incorrect_info",
+      cockpit_auth_mode: "oauth_only_web_changed",
+      ag_error_reason: "TOS_VIOLATION",
+    },
+    targetStatus: "logged_in",
+    rowStatusLower: "checkpoint_qr",
+    pairs: [],
+    vaultEntryCookies: [],
+    needsRowStatusPromotion: true,
+    hasStaleChallengeNoteWhenLoggedIn: false,
+    existingRowNote: "",
+    hasFreshDecryptedPairs: false,
+    needsBrowserAssignmentUpdate: false,
+  });
+
+  assert.equal(patchBody.status, "active");
+  assert.equal(nextSnap.status, "logged_in");
+  assert.equal(nextSnap.skip_web_reconcile, false);
+  assert.equal(nextSnap.sms_quarantined, undefined);
+  assert.equal(nextSnap.auto_unlock_exhausted, undefined);
+  assert.equal(nextSnap.cooldown_until, undefined);
+  assert.equal(nextSnap.cooldown_tier, undefined);
+  assert.equal(nextSnap.cooldown_hours, undefined);
+  assert.equal(nextSnap.last_cooldown_reason, undefined);
+  assert.equal(nextSnap.cockpit_auth_mode, undefined);
+  assert.equal(nextSnap.ag_error_reason, "TOS_VIOLATION");
+});
+
 test("P0003 twofa_accounts REST/Supabase PATCH writers omit client batch-start updated_at", () => {
   const electronDir = path.resolve(__dirname, "..");
   const checks = [
@@ -457,4 +510,133 @@ test("preserves and saves canonical .google.com stealth_cookies for Google rows 
   assert.equal(freshPatch.stealth_cookies.length, 2);
   assert.equal(freshPatch.stealth_cookies.every((c) => c.domain === ".google.com"), true);
   assert.equal(freshSnap.cookie_telemetry?.cookie_count, 2);
+});
+
+test("buildP0020RowSnapshotAndPatch refreshes CapCut Team Pro fields from verifiedCapcutSubscription", () => {
+  const { nextSnap } = buildP0020RowSnapshotAndPatch({
+    svc: "CapCut",
+    svcLower: "capcut",
+    match: { loggedIn: true, resultCode: "capcut_passport_account_info_api", matchedNames: ["sid_tt"] },
+    row: {
+      id: "row-cc-0201",
+      service: "CapCut",
+      account: "c0201@infi28.com",
+      status: "active",
+      stealth_snapshot: {
+        status: "logged_in",
+        is_vip: false,
+        vip_source: 0,
+        has_team_pro: false,
+        capcut_space_id: "7673756557959528468",
+      },
+    },
+    curSnap: {
+      status: "logged_in",
+      is_vip: false,
+      vip_source: 0,
+      has_team_pro: false,
+      capcut_space_id: "7673756557959528468",
+    },
+    targetStatus: "logged_in",
+    rowStatusLower: "active",
+    pairs: [],
+    vaultEntryCookies: [],
+    code: "0786",
+    profileId: "prof-0786",
+    source: "p0003_live_nav:capcut",
+    nowIso: "2026-12-02T15:20:00.000Z",
+    verifiedCapcutConnectsCount: 1,
+    verifiedCapcutSubscription: {
+      hasPersonalPro: false,
+      hasTeamPro: true,
+      isVip: true,
+      vipSource: 11,
+      probeSource: "team_pro",
+      spaceId: "7577002716333948944",
+      teamExpiresAt: "2027-01-02T09:01:44.000Z",
+    },
+    needsRowStatusPromotion: false,
+    hasStaleChallengeNoteWhenLoggedIn: false,
+    existingRowNote: "",
+    hasFreshDecryptedPairs: false,
+    needsBrowserAssignmentUpdate: false,
+  });
+  assert.equal(nextSnap.is_vip, true);
+  assert.equal(nextSnap.vip_source, 11);
+  assert.equal(nextSnap.has_team_pro, true);
+  assert.equal(nextSnap.capcut_probe_source, "team_pro");
+  assert.equal(nextSnap.capcut_space_id, "7577002716333948944");
+  assert.equal(nextSnap.team_expires_at, "2027-01-02T09:01:44.000Z");
+  assert.equal(nextSnap.capcut_team_expires_at, "2027-01-02T09:01:44.000Z");
+  assert.equal(nextSnap.passport_connects_count, 1);
+});
+
+test("verifyRowPlatformAndAiSession & syncProfilePlatformsToP0020IfChanged never promote disable or deactivated ChatGPT rows to active on cookie-only or mismatch", async () => {
+  const { syncProfilePlatformsToP0020IfChanged } = require("../stealth-multiplatform-sync.cjs");
+  const patchedPayloads = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url || "");
+    const method = String(init.method || "GET").toUpperCase();
+    if (u.includes("/rest/v1/twofa_accounts") && method === "GET") {
+      return new Response(
+        JSON.stringify([
+          {
+            id: "5805426a-df75-415f-b04e-8ecbac14e085",
+            service: "ChatGPT",
+            browser: "0152",
+            account: "c0152@infi28.com",
+            status: "error",
+            quota_status: "deactivated",
+            note: "04/12/26 : [Warranty Live Probe 2026-12-04: chatgpt_account_deactivated]",
+            stealth_snapshot: { status: "not_logged_in", result_code: "account_mismatch" },
+            stealth_cookies: [],
+          },
+          {
+            id: "row-cg-disable",
+            service: "ChatGPT",
+            browser: "0152",
+            account: "disabled0152@infi28.com",
+            status: "disable",
+            note: "",
+            stealth_snapshot: { status: "disabled", result_code: "account_disabled_banned" },
+            stealth_cookies: [],
+          },
+        ]),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (u.includes("chatgpt.com/api/auth/session")) {
+      // Simulate Cloudflare 403 / unverified HTTP session while another account's cookie sits on disk
+      return new Response("Just a moment...", { status: 403 });
+    }
+    if (u.includes("/rest/v1/twofa_accounts") && method === "PATCH") {
+      patchedPayloads.push(JSON.parse(String(init.body || "{}")));
+      return new Response("", { status: 204 });
+    }
+    return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const prevUrl = process.env.DATABOX_SUPABASE_URL;
+  const prevKey = process.env.DATABOX_SUPABASE_SERVICE_ROLE;
+  process.env.DATABOX_SUPABASE_URL = "https://mock.databox.local";
+  process.env.DATABOX_SUPABASE_SERVICE_ROLE = "mock-service-role";
+  try {
+    await syncProfilePlatformsToP0020IfChanged({
+      profileCode: "0152",
+      profileId: "prof-0152",
+      source: "p0003_live_nav",
+      pairs: [
+        { name: "__Secure-next-auth.session-token", value: "eyJ" + "a".repeat(520), domain: ".chatgpt.com", path: "/" },
+      ],
+    });
+    for (const body of patchedPayloads) {
+      assert.notEqual(body.status, "active", "Must never promote deactivated or disable ChatGPT rows to active");
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevUrl === undefined) delete process.env.DATABOX_SUPABASE_URL;
+    else process.env.DATABOX_SUPABASE_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.DATABOX_SUPABASE_SERVICE_ROLE;
+    else process.env.DATABOX_SUPABASE_SERVICE_ROLE = prevKey;
+  }
 });

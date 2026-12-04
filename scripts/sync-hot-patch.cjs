@@ -260,7 +260,8 @@ function syncTargetAtomicIfChanged(from, to, filter) {
   return updated;
 }
 
-    const targets = ["electron", "dist", "package.json", "tool.manifest.json", "CHANGELOG.md"];
+    // Copy package.json FIRST so concurrent workers calling resolveHotPatchRoot() never treat a freshly created hot-patch dir as unversioned and quarantine/delete it mid-sync.
+    const targets = ["package.json", "tool.manifest.json", "CHANGELOG.md", "electron", "dist"];
     const synced = [];
     const syncFilter = (src) => {
       const norm = src.replace(/\\/g, "/");

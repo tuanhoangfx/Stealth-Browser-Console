@@ -64,6 +64,7 @@ function getOrphanNativeApi() {
         Process32NextW: kernel32.func(`bool __stdcall Process32NextW(void*, _Inout_ ${peName}*)`),
         OpenProcess: kernel32.func("void* __stdcall OpenProcess(uint32_t, bool, uint32_t)"),
         TerminateProcess: kernel32.func("bool __stdcall TerminateProcess(void*, uint32_t)"),
+        GetExitCodeProcess: kernel32.func("bool __stdcall GetExitCodeProcess(void*, _Out_ uint32_t*)"),
         SetPriorityClass: kernel32.func("bool __stdcall SetPriorityClass(void*, uint32_t)"),
         GetProcessTimes: kernel32.func("bool __stdcall GetProcessTimes(void*, void*, void*, void*, void*)"),
         K32GetProcessMemoryInfo: (() => {
@@ -356,12 +357,110 @@ const NEVER_TERMINATE_EXE_NAMES = new Set([
   "lsass.exe",
 ]);
 
-function terminateProcessTreeNative(rootPids) {
+function resolveChromeKillAuditPath() {
+  try {
+    const appData =
+      process.env.APPDATA ||
+      path.join(require("node:os").homedir(), "AppData", "Roaming");
+    return path.join(appData, "stealth-browser-console", "logs", "chrome-kill-audit.jsonl");
+  } catch {
+    return "";
+  }
+}
+
+function appendChromeKillAudit(entry) {
+  if (process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === "test") return;
+  try {
+    const logPath = resolveChromeKillAuditPath();
+    if (!logPath) return;
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    const record = {
+      at: new Date().toISOString(),
+      pid: process.pid,
+      ...entry,
+    };
+    fs.appendFileSync(logPath, `${JSON.stringify(record)}\n`, "utf8");
+  } catch {
+    /* telemetry audit must never throw */
+  }
+}
+
+function readProcessCommandLineNative(api, pid) {
+  if (!api || !pid || process.platform !== "win32") return "";
+  const h = api.OpenProcess(0x1000, false, pid);
+  if (!h) return "";
+  const buf = Buffer.alloc(16384);
+  const retLen = [0];
+  try {
+    if (api.NtQueryInformationProcess(h, 60, buf, buf.length, retLen) === 0) {
+      const len = buf.readUInt16LE(0);
+      const ptr = Number(buf.readBigUInt64LE(8));
+      if (len > 0 && ptr > 0 && 16 + len <= buf.length) {
+        return buf.subarray(16, 16 + len).toString("utf16le");
+      }
+    }
+  } catch {
+    /* ignore */
+  } finally {
+    api.CloseHandle(h);
+  }
+  return "";
+}
+
+function getProcessExitCodeNative(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0 || process.platform !== "win32") return null;
+  const api = getOrphanNativeApi();
+  if (!api || typeof api.GetExitCodeProcess !== "function") return null;
+  const h = api.OpenProcess(0x1000, false, n);
+  if (!h) return null;
+  const codeOut = [0];
+  try {
+    if (!api.GetExitCodeProcess(h, codeOut)) return null;
+    const code = Number(codeOut[0]) >>> 0;
+    return {
+      code,
+      hex: `0x${code.toString(16).padStart(8, "0")}`,
+      stillActive: code === 259,
+    };
+  } catch {
+    return null;
+  } finally {
+    api.CloseHandle(h);
+  }
+}
+
+function isProtectedUserChromeCmd(cmd, { allowKillHeadedUser = false, allowTaskbarPwa = false } = {}) {
+  const lower = String(cmd || "").toLowerCase();
+  if (!lower) return "";
+  const isChild = lower.includes("--type=");
+  const isHeadless =
+    /--headless(?:=|\b)/i.test(lower) ||
+    lower.includes("chrome-headless.exe") ||
+    lower.includes("chrome-headless-shell.exe");
+  if (!allowTaskbarPwa && (lower.includes("--source-shortcut=") || lower.includes("--app-id="))) {
+    return "taskbar_pwa_shortcut";
+  }
+  if (!allowKillHeadedUser && !isChild && !isHeadless) {
+    return "headed_user_chrome_root";
+  }
+  if (
+    !allowKillHeadedUser &&
+    /--stealth-profile-code=(?:8\d{3}|00(?:0[1-9]|1\d|2[01]|59|69)|0120|4220)\b/i.test(lower) &&
+    !isHeadless
+  ) {
+    return "protected_user_profile_code";
+  }
+  return "";
+}
+
+function terminateProcessTreeNative(rootPids, options = {}) {
   const api = getOrphanNativeApi();
   if (!api || !rootPids || rootPids.length === 0) return null;
   const snap = api.CreateToolhelp32Snapshot(0x00000002, 0);
   if (!snap) return null;
   const parentByPid = new Map();
+  const exeByPid = new Map();
   const protectedPids = new Set([process.pid, process.ppid]);
   const pe = { dwSize: api.peSize };
   try {
@@ -373,6 +472,7 @@ function terminateProcessTreeNative(rootPids) {
         let end = 0;
         while (end < 260 && pe.szExeFile[end] !== 0) end++;
         const name = String.fromCharCode(...pe.szExeFile.subarray(0, end)).toLowerCase();
+        exeByPid.set(pid, name);
         if (NEVER_TERMINATE_EXE_NAMES.has(name)) {
           protectedPids.add(pid);
         }
@@ -381,11 +481,45 @@ function terminateProcessTreeNative(rootPids) {
   } finally {
     api.CloseHandle(snap);
   }
-  const targetPids = new Set(
-    rootPids
-      .map(Number)
-      .filter((n) => n > 0 && !protectedPids.has(n)),
-  );
+  const allowKillHeadedUser = Boolean(options?.allowKillHeadedUser);
+  const allowTaskbarPwa = Boolean(options?.allowTaskbarPwa);
+  const sourceLabel = String(options?.source || "terminateProcessTreeNative");
+  const callerStack = (() => {
+    try {
+      return String(new Error().stack || "").split(/\r?\n/).slice(1, 6).join(" | ");
+    } catch {
+      return "";
+    }
+  })();
+  const initialRoots = rootPids.map(Number).filter((n) => n > 0 && !protectedPids.has(n));
+  const cmdCache = new Map();
+  const getCmd = (pid) => {
+    if (cmdCache.has(pid)) return cmdCache.get(pid);
+    const exe = exeByPid.get(pid) || "";
+    const cmd =
+      CHROME_NAMES.has(exe) || exe === "chrome_proxy.exe" || exe === "chrome-headless-shell.exe"
+        ? readProcessCommandLineNative(api, pid)
+        : "";
+    cmdCache.set(pid, cmd);
+    return cmd;
+  };
+  for (const rootPid of initialRoots) {
+    const rootCmd = getCmd(rootPid);
+    const guardReason = isProtectedUserChromeCmd(rootCmd, { allowKillHeadedUser, allowTaskbarPwa });
+    if (guardReason) {
+      protectedPids.add(rootPid);
+      appendChromeKillAudit({
+        action: "blocked_protected",
+        guardReason,
+        source: sourceLabel,
+        targetPid: rootPid,
+        exe: exeByPid.get(rootPid) || "",
+        cmd: rootCmd.slice(0, 500),
+        stack: callerStack,
+      });
+    }
+  }
+  const targetPids = new Set(initialRoots.filter((n) => !protectedPids.has(n)));
   if (targetPids.size === 0) return 0;
   let added = true;
   while (added) {
@@ -396,6 +530,21 @@ function terminateProcessTreeNative(rootPids) {
         !protectedPids.has(childPid) &&
         targetPids.has(ppid)
       ) {
+        const childCmd = getCmd(childPid);
+        const childGuard = isProtectedUserChromeCmd(childCmd, { allowKillHeadedUser, allowTaskbarPwa });
+        if (childGuard) {
+          protectedPids.add(childPid);
+          appendChromeKillAudit({
+            action: "blocked_protected",
+            guardReason: childGuard,
+            source: sourceLabel,
+            targetPid: childPid,
+            exe: exeByPid.get(childPid) || "",
+            cmd: childCmd.slice(0, 500),
+            stack: callerStack,
+          });
+          continue;
+        }
         targetPids.add(childPid);
         added = true;
       }
@@ -407,7 +556,20 @@ function terminateProcessTreeNative(rootPids) {
     const h = api.OpenProcess(0x0001, false, pid);
     if (h) {
       try {
-        if (api.TerminateProcess(h, 1)) killed++;
+        if (api.TerminateProcess(h, 1)) {
+          killed++;
+          const exe = exeByPid.get(pid) || "";
+          if (CHROME_NAMES.has(exe) || exe === "chrome_proxy.exe" || exe === "chrome-headless-shell.exe") {
+            appendChromeKillAudit({
+              action: "killed",
+              source: sourceLabel,
+              targetPid: pid,
+              exe,
+              cmd: getCmd(pid).slice(0, 500),
+              stack: callerStack,
+            });
+          }
+        }
       } finally {
         api.CloseHandle(h);
       }
@@ -497,6 +659,48 @@ function getProcessCreatedEpochMs(api, hProc, ftBuf) {
     /* ignore */
   }
   return 0;
+}
+
+/**
+ * List live non-headless root Chrome processes whose `--user-data-dir` resides directly
+ * under `profilesRoot` (e.g. Taskbar PWAs `--source-shortcut=... --app-id=...`).
+ * Zero PowerShell spawns (<2ms via Toolhelp32Snapshot + NtQueryInformationProcess).
+ * @param {string} profilesRoot
+ * @param {{ rows?: Array<{ pid: number, cmd?: string, cmdLower?: string }> }} [opts]
+ * @returns {Array<{ profileId: string, pid: number, userDataDir: string, debugPort: number }>}
+ */
+function listLiveHeadedProfileDirsNative(profilesRoot, opts = {}) {
+  if (!profilesRoot || (process.platform !== "win32" && !Array.isArray(opts?.rows))) return [];
+  const rows = Array.isArray(opts?.rows) ? opts.rows : scanChromeProcessesNative();
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const rootResolved = path.resolve(String(profilesRoot));
+  const rootPrefixWin = rootResolved.toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "") + "\\";
+  const byId = new Map();
+  for (const r of rows) {
+    const cmd = String(r?.cmd || "");
+    const cmdLow = String(r?.cmdLower || cmd.toLowerCase());
+    if (!cmdLow || cmdLow.includes("--type=") || cmdLow.includes("--headless")) continue;
+    const mDir = cmd.match(/--user-data-dir=(?:"([^"]+)"|([^\s]+))/i);
+    const rawDir = String(mDir?.[1] || mDir?.[2] || "").trim();
+    if (!rawDir) continue;
+    const normWin = path.resolve(rawDir).toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
+    if (!normWin.startsWith(rootPrefixWin)) continue;
+    const rel = normWin.slice(rootPrefixWin.length);
+    if (!rel || rel.includes("\\")) continue;
+    const pid = Number(r?.pid || 0);
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    const portMatch = cmd.match(/--remote-debugging-port=(\d+)/i);
+    const debugPort = portMatch ? Number(portMatch[1]) || 0 : 0;
+    if (!byId.has(rel)) {
+      byId.set(rel, {
+        profileId: rel,
+        pid,
+        userDataDir: path.join(rootResolved, rel),
+        debugPort,
+      });
+    }
+  }
+  return [...byId.values()];
 }
 
 /**
@@ -780,7 +984,7 @@ function reapDuplicateTaskbarPwaProcessesNative() {
  * Find a live non-headless main Chrome PID holding `userDataDir` (including Taskbar PWA `--source-shortcut=` / `--app-id=` windows)
  * and heal `stealth-pid.json` (`headless: false`) if missing or stale.
  */
-function findLiveHeadedBrowserPidNative(userDataDir) {
+function findLiveHeadedBrowserPidNative(userDataDir, options = {}) {
   if (!userDataDir || process.platform !== "win32") return 0;
   try {
     const { profileDirNeedles } = require("./chrome-process-query.cjs");
@@ -788,7 +992,9 @@ function findLiveHeadedBrowserPidNative(userDataDir) {
       .map((n) => String(n || "").replace(/''/g, "'").toLowerCase())
       .filter(Boolean);
     if (needlesLower.length === 0) return 0;
-    const rows = scanChromeProcessesNative();
+    const rows = Array.isArray(options?.rows)
+      ? options.rows
+      : scanChromeProcessesNative({ forceFresh: Boolean(options?.forceFresh) });
     if (!Array.isArray(rows) || rows.length === 0) return 0;
     for (const r of rows) {
       const cmd = String(r.cmdLower || "");
@@ -830,6 +1036,48 @@ function findLiveHeadedBrowserPidNative(userDataDir) {
     /* ignore */
   }
   return 0;
+}
+
+/**
+ * List live non-headless root Chrome processes whose `--user-data-dir` resides directly
+ * under `profilesRoot` (e.g. Taskbar PWAs `--source-shortcut=... --app-id=...`).
+ * Zero PowerShell spawns (<2ms via Toolhelp32Snapshot + NtQueryInformationProcess).
+ * @param {string} profilesRoot
+ * @param {{ rows?: Array<{ pid: number, cmd?: string, cmdLower?: string }> }} [opts]
+ * @returns {Array<{ profileId: string, pid: number, userDataDir: string, debugPort: number }>}
+ */
+function listLiveHeadedProfileDirsNative(profilesRoot, opts = {}) {
+  if (!profilesRoot || (process.platform !== "win32" && !Array.isArray(opts?.rows))) return [];
+  const rows = Array.isArray(opts?.rows) ? opts.rows : scanChromeProcessesNative();
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const rootResolved = path.resolve(String(profilesRoot));
+  const rootPrefixWin = rootResolved.toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "") + "\\";
+  const byId = new Map();
+  for (const r of rows) {
+    const cmd = String(r?.cmd || "");
+    const cmdLow = String(r?.cmdLower || cmd.toLowerCase());
+    if (!cmdLow || cmdLow.includes("--type=") || cmdLow.includes("--headless")) continue;
+    const mDir = cmd.match(/--user-data-dir=(?:"([^"]+)"|([^\s]+))/i);
+    const rawDir = String(mDir?.[1] || mDir?.[2] || "").trim();
+    if (!rawDir) continue;
+    const normWin = path.resolve(rawDir).toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
+    if (!normWin.startsWith(rootPrefixWin)) continue;
+    const rel = normWin.slice(rootPrefixWin.length);
+    if (!rel || rel.includes("\\")) continue;
+    const pid = Number(r?.pid || 0);
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    const portMatch = cmd.match(/--remote-debugging-port=(\d+)/i);
+    const debugPort = portMatch ? Number(portMatch[1]) || 0 : 0;
+    if (!byId.has(rel)) {
+      byId.set(rel, {
+        profileId: rel,
+        pid,
+        userDataDir: path.join(rootResolved, rel),
+        debugPort,
+      });
+    }
+  }
+  return [...byId.values()];
 }
 
 function listChromeProcessesPs(userDataDir) {
@@ -1119,7 +1367,7 @@ async function killOrphanProfileBrowser(userDataDir, options = {}) {
     return { killed: 0, skipped: "priority_agent_locked" };
   }
   if (!options?.allowKillHeadedUser) {
-    const liveHeadedPid = findLiveHeadedBrowserPidNative(userDataDir);
+    const liveHeadedPid = findLiveHeadedBrowserPidNative(userDataDir, { forceFresh: true });
     if (liveHeadedPid > 0) {
       return { killed: 0, skipped: "user_interactive_session", pid: liveHeadedPid };
     }
@@ -1127,6 +1375,9 @@ async function killOrphanProfileBrowser(userDataDir, options = {}) {
 
   // Fast path: resolve known PID from sidecar + listening debugPort (including explicit debugPortHint)
   const sidecar = readFastSidecarMeta(userDataDir);
+  if (!options?.allowKillHeadedUser && sidecar && sidecar.headless === false && Number(sidecar.pid) > 0 && isPidAliveFast(Number(sidecar.pid))) {
+    return { killed: 0, skipped: "user_interactive_sidecar", pid: Number(sidecar.pid) };
+  }
   const debugPort = Number(options?.debugPortHint || sidecar?.debugPort || readDevToolsActivePort(userDataDir) || 0);
   const fastPids = new Set();
   if (Number(sidecar?.pid) > 0 && isPidAliveFast(Number(sidecar.pid))) fastPids.add(Number(sidecar.pid));
@@ -1135,13 +1386,18 @@ async function killOrphanProfileBrowser(userDataDir, options = {}) {
     if (portPid > 0) fastPids.add(portPid);
   }
 
+  const termOpts = {
+    allowKillHeadedUser: Boolean(options?.allowKillHeadedUser),
+    allowTaskbarPwa: Boolean(options?.allowTaskbarPwa),
+    source: String(options?.source || "killOrphanProfileBrowser"),
+  };
   let killed = 0;
   if (fastPids.size > 0) {
     markProfileChromeCleanExit(userDataDir);
-    const nativeKilled = terminateProcessTreeNative([...fastPids]);
+    const nativeKilled = terminateProcessTreeNative([...fastPids], termOpts);
     if (nativeKilled !== null) {
       killed += nativeKilled;
-    } else {
+    } else if (options?.allowKillHeadedUser || sidecar?.headless === true) {
       for (const pid of fastPids) {
         try {
           await execFileAsync("taskkill", ["/PID", String(pid), "/T", "/F"], {
@@ -1149,6 +1405,12 @@ async function killOrphanProfileBrowser(userDataDir, options = {}) {
             windowsHide: true,
           });
           killed += 1;
+          appendChromeKillAudit({
+            action: "killed_taskkill",
+            source: termOpts.source,
+            targetPid: pid,
+            userDataDir,
+          });
         } catch {
           // process may already be gone
         }
@@ -1171,10 +1433,10 @@ async function killOrphanProfileBrowser(userDataDir, options = {}) {
   markProfileChromeCleanExit(userDataDir);
 
   const remainingPids = pids.filter((pid) => !fastPids.has(pid));
-  const nativeKilledRem = terminateProcessTreeNative(remainingPids);
+  const nativeKilledRem = terminateProcessTreeNative(remainingPids, termOpts);
   if (nativeKilledRem !== null) {
     killed += nativeKilledRem;
-  } else {
+  } else if (options?.allowKillHeadedUser || sidecar?.headless === true) {
     for (const pid of remainingPids) {
       try {
         await execFileAsync("taskkill", ["/PID", String(pid), "/T", "/F"], {
@@ -1182,6 +1444,12 @@ async function killOrphanProfileBrowser(userDataDir, options = {}) {
           windowsHide: true,
         });
         killed += 1;
+        appendChromeKillAudit({
+          action: "killed_taskkill",
+          source: termOpts.source,
+          targetPid: pid,
+          userDataDir,
+        });
       } catch {
         // process may already be gone
       }
@@ -1207,13 +1475,26 @@ function readDevToolsActivePort(userDataDir) {
 /** Bring an orphan profile browser window to foreground (no Playwright context). */
 async function focusProfileBrowserWindow(userDataDir, options = {}) {
   if (!userDataDir || process.platform !== "win32") return { ok: false, reason: "unsupported" };
-  let targetWorkArea = options?.targetWorkArea || null;
-  if (!targetWorkArea) {
+  const explicitTargetWorkArea = options?.targetWorkArea || null;
+  let fallbackWorkArea = explicitTargetWorkArea;
+  let allDisplayBounds = [];
+  try {
+    const { screen } = require("electron");
+    if (screen && typeof screen.getAllDisplays === "function") {
+      allDisplayBounds = screen
+        .getAllDisplays()
+        .map((d) => d?.bounds || d?.workArea)
+        .filter((b) => b && Number.isFinite(b.x) && Number.isFinite(b.y) && b.width > 0 && b.height > 0);
+    }
+  } catch {
+    /* ignore outside Electron main */
+  }
+  if (!fallbackWorkArea) {
     try {
       const { resolveTargetDisplayWorkArea } = require("./app-settings.cjs");
-      targetWorkArea = resolveTargetDisplayWorkArea()?.workArea || null;
+      fallbackWorkArea = resolveTargetDisplayWorkArea()?.workArea || null;
     } catch {
-      targetWorkArea = null;
+      fallbackWorkArea = null;
     }
   }
 
@@ -1256,22 +1537,29 @@ async function focusProfileBrowserWindow(userDataDir, options = {}) {
       }
 
       if (
-        targetWorkArea &&
-        Number.isFinite(targetWorkArea.x) &&
-        Number.isFinite(targetWorkArea.y) &&
-        targetWorkArea.width >= 320 &&
-        targetWorkArea.height >= 240
+        fallbackWorkArea &&
+        Number.isFinite(fallbackWorkArea.x) &&
+        Number.isFinite(fallbackWorkArea.y) &&
+        fallbackWorkArea.width >= 320 &&
+        fallbackWorkArea.height >= 240
       ) {
-        const waX = Math.round(targetWorkArea.x);
-        const waY = Math.round(targetWorkArea.y);
-        const waW = Math.round(targetWorkArea.width);
-        const waH = Math.round(targetWorkArea.height);
+        const waX = Math.round(fallbackWorkArea.x);
+        const waY = Math.round(fallbackWorkArea.y);
+        const waW = Math.round(fallbackWorkArea.width);
+        const waH = Math.round(fallbackWorkArea.height);
         const rc = { Left: 0, Top: 0, Right: 0, Bottom: 0 };
         if (u32.GetWindowRect(hwnd, rc)) {
           const cx = Math.trunc((rc.Left + rc.Right) / 2);
           const cy = Math.trunc((rc.Top + rc.Bottom) / 2);
-          const onTarget = cx >= waX && cx < waX + waW && cy >= waY && cy < waY + waH;
-          if (!onTarget) {
+          const onExplicitTarget = cx >= waX && cx < waX + waW && cy >= waY && cy < waY + waH;
+          const onAnyConnectedDisplay =
+            allDisplayBounds.length > 0
+              ? allDisplayBounds.some(
+                  (b) => cx >= b.x && cx < b.x + b.width && cy >= b.y && cy < b.y + b.height,
+                )
+              : cx >= -16 && cx < 7680 && cy >= -16 && cy < 4320;
+          const shouldRelocate = explicitTargetWorkArea ? !onExplicitTarget : !onAnyConnectedDisplay;
+          if (shouldRelocate) {
             const wasMax = Boolean(u32.IsZoomed(hwnd));
             u32.ShowWindow(hwnd, 9);
             const nw = Math.min(1440, Math.max(800, waW - 80));
@@ -1395,7 +1683,7 @@ function reapUntrackedHeadlessBrowsersNative({
     }
     if (!cmd || /--type=/i.test(cmd) || !/--headless\b/i.test(cmd)) continue;
     if (createdMs <= 0 || now - createdMs < minAgeMs) continue;
-    if (/--stealth-profile-code=(?:8\d{3}|00(?:0[1-9]|1\d|2[01]|59|69))\b/i.test(cmd)) continue;
+    if (/--stealth-profile-code=(?:8\d{3}|00(?:0[1-9]|1\d|2[01]|59|69)|0120|4220)\b/i.test(cmd)) continue;
 
     const mDir = cmd.match(/--user-data-dir=(?:"([^"]+)"|([^\s]+))/i);
     const dirLower = String(mDir?.[1] || mDir?.[2] || "").trim().toLowerCase();
@@ -1411,7 +1699,12 @@ function reapUntrackedHeadlessBrowsersNative({
   }
 
   if (toKillRoots.length === 0) return { scanned: headlessProcs.length, killed: 0, rootTrees: 0 };
-  const killed = terminateProcessTreeNative(toKillRoots) || 0;
+  const killed =
+    terminateProcessTreeNative(toKillRoots, {
+      allowKillHeadedUser: false,
+      allowTaskbarPwa: false,
+      source: "reapUntrackedHeadlessBrowsersNative",
+    }) || 0;
   return { scanned: headlessProcs.length, killed, rootTrees: toKillRoots.length };
 }
 
@@ -1533,6 +1826,48 @@ function resolveHeadlessSessionRootPid(session, alivePidSet = null, scanRows = n
     }
   }
   return 0;
+}
+
+/**
+ * List live non-headless root Chrome processes whose `--user-data-dir` resides directly
+ * under `profilesRoot` (e.g. Taskbar PWAs `--source-shortcut=... --app-id=...`).
+ * Zero PowerShell spawns (<2ms via Toolhelp32Snapshot + NtQueryInformationProcess).
+ * @param {string} profilesRoot
+ * @param {{ rows?: Array<{ pid: number, cmd?: string, cmdLower?: string }> }} [opts]
+ * @returns {Array<{ profileId: string, pid: number, userDataDir: string, debugPort: number }>}
+ */
+function listLiveHeadedProfileDirsNative(profilesRoot, opts = {}) {
+  if (!profilesRoot || (process.platform !== "win32" && !Array.isArray(opts?.rows))) return [];
+  const rows = Array.isArray(opts?.rows) ? opts.rows : scanChromeProcessesNative();
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const rootResolved = path.resolve(String(profilesRoot));
+  const rootPrefixWin = rootResolved.toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "") + "\\";
+  const byId = new Map();
+  for (const r of rows) {
+    const cmd = String(r?.cmd || "");
+    const cmdLow = String(r?.cmdLower || cmd.toLowerCase());
+    if (!cmdLow || cmdLow.includes("--type=") || cmdLow.includes("--headless")) continue;
+    const mDir = cmd.match(/--user-data-dir=(?:"([^"]+)"|([^\s]+))/i);
+    const rawDir = String(mDir?.[1] || mDir?.[2] || "").trim();
+    if (!rawDir) continue;
+    const normWin = path.resolve(rawDir).toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
+    if (!normWin.startsWith(rootPrefixWin)) continue;
+    const rel = normWin.slice(rootPrefixWin.length);
+    if (!rel || rel.includes("\\")) continue;
+    const pid = Number(r?.pid || 0);
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    const portMatch = cmd.match(/--remote-debugging-port=(\d+)/i);
+    const debugPort = portMatch ? Number(portMatch[1]) || 0 : 0;
+    if (!byId.has(rel)) {
+      byId.set(rel, {
+        profileId: rel,
+        pid,
+        userDataDir: path.join(rootResolved, rel),
+        debugPort,
+      });
+    }
+  }
+  return [...byId.values()];
 }
 
 /**
@@ -1672,6 +2007,9 @@ module.exports = {
   focusProfileBrowserWindow,
   resolveExistingProfileLockFiles,
   terminateProcessTreeNative,
+  isProtectedUserChromeCmd,
+  appendChromeKillAudit,
+  getProcessExitCodeNative,
   scanChromeProcessesNative,
   reapOrphanAdbScrcpyProcessesNative,
   reapDuplicateTaskbarPwaProcessesNative,
@@ -1680,6 +2018,7 @@ module.exports = {
   measureHeadlessChromeSessionTreesMbNative,
   resolveHeadlessSessionRootPid,
   findLiveHeadedBrowserPidNative,
+  listLiveHeadedProfileDirsNative,
   getOrphanUser32Api,
   findMainWindowForPidsNative,
   hasMainWindowForPidNative,

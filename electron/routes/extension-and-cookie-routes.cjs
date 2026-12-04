@@ -205,10 +205,17 @@ function buildCookieGuardRoutes(deps) {
           const userDataDir = path.join(resolveProfilesRoot(screenshotsRoot()), String(profile.id));
           const profileCode = extractProfileCode(profile.name, profile.id);
           const isRunning = sessionManager.isRunning(profile.id);
-          const debugPort = isRunning ? Number(sessionManager.getDebugPort?.(profile.id) || 0) : 0;
-          const context = isRunning
-            ? (await sessionManager.ensureConnectedContext?.(profile.id)) || sessionManager.getContext(profile.id)
-            : null;
+          const { readSidecarPid } = require("../lib/profile-user-data-repair.cjs");
+          const { readDevToolsActivePort } = require("../lib/profile-browser-orphan.cjs");
+          const debugPort = isRunning
+            ? Number(
+                sessionManager.getDebugPort?.(profile.id) ||
+                  readSidecarPid(userDataDir)?.debugPort ||
+                  readDevToolsActivePort(userDataDir) ||
+                  0,
+              )
+            : 0;
+          const context = isRunning ? sessionManager.getContext(profile.id) : null;
           let cookiePairs = null;
           if (context && typeof context.cookies === "function") {
             await syncLiveContextCookiesToVaultIfChanged(context, { profileCode }).catch(() => undefined);

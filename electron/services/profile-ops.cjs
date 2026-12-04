@@ -401,7 +401,7 @@ function resetProfileToLocalIpIfUnpinned(profileService, profileIdOrName, opts =
   return false;
 }
 
-async function closeProfile(deps, { id, name, forcePriority } = {}) {
+async function closeProfile(deps, { id, name, forcePriority, explicitUserClose } = {}) {
   const profile = deps.profileService.resolveProfileForLaunch({ id, name });
   if (!profile) throw new Error("Profile not found.");
   if (!forcePriority) {
@@ -420,7 +420,10 @@ async function closeProfile(deps, { id, name, forcePriority } = {}) {
       /* ignore */
     }
   }
-  let res = await deps.sessionManager.close(profile.id);
+  let res = await deps.sessionManager.close(
+    profile.id,
+    explicitUserClose ? { explicitUserClose: true } : undefined,
+  );
   if (
     res?.status === "closed" &&
     !deps.sessionManager.isRunning?.(profile.id) &&

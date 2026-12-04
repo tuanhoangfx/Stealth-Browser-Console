@@ -415,6 +415,46 @@ export type EngineHealth = {
   info?: Record<string, unknown>;
 };
 
+export type StealthStabilitySummary = {
+  ok: boolean;
+  console: {
+    version: string;
+    apiPort: number;
+    pid: number;
+    uptimeSec: number;
+    exitListeners: number;
+  };
+  lifecycle: {
+    totalEvents: number;
+    bootCount: number;
+    shutdownCount: number;
+    unexpectedExitCount: number;
+    crashGuardCount: number;
+    childProcessGoneCount: number;
+    lastBootAt: string | null;
+    lastUnexpectedExit: { at: string | null; exitCode: number | null; uptimeSec: number | null } | null;
+    lastCrashGuard: { at: string | null; event: string | null; message: string } | null;
+    recentAlerts: Array<{ kind: string; at: string | null; detail: string }>;
+  };
+  worker6004: {
+    online: boolean;
+    port: number;
+    pid: number | null;
+    uptimeSec: number | null;
+    crashGuardLines: number;
+    lastCrashGuardLine: string | null;
+  };
+  keepaliveMutex: {
+    locked: boolean;
+    holderPid: number | null;
+    holderCaller: string | null;
+    lastStatus: string | null;
+    lastCaller: string | null;
+    lastUpdatedAt: string | null;
+    ageSec: number | null;
+  };
+};
+
 /** Host device sample from Electron `os` — Profiles header CPU / RAM. */
 export type HostMetrics = {
   ok: boolean;

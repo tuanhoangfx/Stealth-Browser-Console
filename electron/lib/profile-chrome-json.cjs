@@ -11,7 +11,38 @@ function readJson(file) {
 
 function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(data), "utf8");
+  let payloadToWrite = data;
+  if (
+    path.basename(file) === "Local State" &&
+    data &&
+    typeof data === "object" &&
+    !data?.os_crypt?.encrypted_key &&
+    fs.existsSync(file)
+  ) {
+    const existing = readJson(file);
+    if (existing?.os_crypt?.encrypted_key) {
+      payloadToWrite = {
+        ...data,
+        os_crypt: {
+          ...(existing.os_crypt || {}),
+          ...(data.os_crypt && typeof data.os_crypt === "object" ? data.os_crypt : {}),
+          encrypted_key: existing.os_crypt.encrypted_key,
+        },
+      };
+    }
+  }
+  const tmpFile = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(payloadToWrite), "utf8");
+  try {
+    fs.renameSync(tmpFile, file);
+  } catch {
+    fs.copyFileSync(tmpFile, file);
+    try {
+      fs.unlinkSync(tmpFile);
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 module.exports = {

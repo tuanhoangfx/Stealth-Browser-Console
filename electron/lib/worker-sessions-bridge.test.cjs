@@ -5,6 +5,7 @@ const {
   mergeLocalAndWorkerSessions,
   refreshWorkerSessionsSnapshot,
   getCachedWorkerSessions,
+  hasFreshWorkerSessionsSnapshot,
   _resetWorkerSessionsBridgeCacheForTest,
 } = require("./worker-sessions-bridge.cjs");
 
@@ -52,6 +53,9 @@ describe("worker-sessions-bridge", () => {
       const cached = getCachedWorkerSessions({ triggerRefresh: false });
       assert.equal(cached.length, 1);
       assert.equal(cached[0].id, "p-4837");
+      assert.equal(hasFreshWorkerSessionsSnapshot(), true);
+      _resetWorkerSessionsBridgeCacheForTest();
+      assert.equal(hasFreshWorkerSessionsSnapshot(), false);
     } finally {
       if (prev === undefined) delete process.env.STEALTH_ENABLE_WORKER_SESSIONS_BRIDGE_IN_TEST;
       else process.env.STEALTH_ENABLE_WORKER_SESSIONS_BRIDGE_IN_TEST = prev;

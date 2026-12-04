@@ -310,6 +310,8 @@ function test(name, fn) {
     assert.strictEqual(okPayload.ok, true);
     assert.strictEqual(okPayload.product, "P0003");
     assert.strictEqual(okPayload.apiPort, 6003);
+    assert.strictEqual(Number.isInteger(okPayload.pid), true);
+    assert.strictEqual(typeof okPayload.uptimeSec, "number");
     assert.strictEqual(okPayload.packagedRuntime.ok, true);
     assert.strictEqual(okPayload.packagedRuntime.cloakbrowserUnpacked, true);
     assert.ok(Array.isArray(okPayload.packagedRuntime.missing));
@@ -406,6 +408,17 @@ function test(name, fn) {
       const body = await r.json();
       assert.strictEqual(body.ok, false);
       assert.strictEqual(body.reason, "unknown_live_control_action:unknown-ping");
+
+      const sumRes = await fetch(`http://127.0.0.1:${port}/api/system/stability-summary`, {
+        signal: AbortSignal.timeout(4000),
+      });
+      assert.strictEqual(sumRes.status, 200);
+      const sumBody = await sumRes.json();
+      assert.strictEqual(sumBody.ok, true);
+      assert.strictEqual(Number.isInteger(sumBody.console?.exitListeners), true);
+      assert.strictEqual(typeof sumBody.lifecycle?.unexpectedExitCount, "number");
+      assert.strictEqual(typeof sumBody.worker6004?.online, "boolean");
+      assert.strictEqual(typeof sumBody.keepaliveMutex?.locked, "boolean");
     } finally {
       await new Promise((resolve) => srv.close(resolve));
       try { require("./lib/android-bridge-loader.cjs").invalidateAndroidStealthBridgeWorker(); } catch {}

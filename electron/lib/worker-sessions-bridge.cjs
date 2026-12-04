@@ -107,6 +107,12 @@ function getCachedWorkerSessions({ triggerRefresh = true, port = DEFAULT_WORKER_
   return [];
 }
 
+function hasFreshWorkerSessionsSnapshot() {
+  if (!isWorkerSessionsBridgeEnabled()) return false;
+  const now = Date.now();
+  return _cache.fetchedAt > 0 && now - _cache.fetchedAt <= STALE_EXPIRE_MS;
+}
+
 /**
  * Merge local `:6003` sessions with `:6004` worker sessions.
  * Local `:6003` headed sessions always win over remote `:6004` entries for the same id;
@@ -139,6 +145,7 @@ module.exports = {
   isWorkerSessionsBridgeEnabled,
   refreshWorkerSessionsSnapshot,
   getCachedWorkerSessions,
+  hasFreshWorkerSessionsSnapshot,
   mergeLocalAndWorkerSessions,
   _resetWorkerSessionsBridgeCacheForTest,
 };

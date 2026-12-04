@@ -168,6 +168,25 @@ async function main() {
       throw new Error(`expected swept ephemeral proxy to reset to Local IP, got ${JSON.stringify(afterSweep)}`);
     }
 
+    // Explicit headless=false must never be tagged Headless by recent headless map or agent smoke env
+    const p8000 = profileService.createProfile({ name: "8000", headless: false });
+    const prevRecent = globalThis.__STEALTH_RECENT_HEADLESS_PROFILE_IDS__;
+    const prevSmokeEnv = process.env.STEALTH_AGENT_SMOKE;
+    try {
+      globalThis.__STEALTH_RECENT_HEADLESS_PROFILE_IDS__ = new Map([[p8000.id, Date.now()]]);
+      process.env.STEALTH_AGENT_SMOKE = "1";
+      profileService.setProfileStatus(p8000.id, "running", { headless: false });
+      const ev8000 = profileService.listProfileEvents(p8000.id, 5);
+      const launch8000 = ev8000.find((e) => e.eventType === "launch");
+      if (!launch8000 || /Headless|👻/i.test(launch8000.message || "")) {
+        throw new Error(`explicit headless=false launch mislabeled: ${launch8000?.message}`);
+      }
+    } finally {
+      globalThis.__STEALTH_RECENT_HEADLESS_PROFILE_IDS__ = prevRecent;
+      if (prevSmokeEnv === undefined) delete process.env.STEALTH_AGENT_SMOKE;
+      else process.env.STEALTH_AGENT_SMOKE = prevSmokeEnv;
+    }
+
     console.log("profile-service.test: ok");
   } finally {
     closeDatabase();
