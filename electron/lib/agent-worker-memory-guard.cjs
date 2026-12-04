@@ -516,6 +516,7 @@ function ensureP0002BulkWorkersRunning() {
           stdio: "ignore",
           windowsHide: true,
         });
+        child.on("error", () => {});
         child.unref();
         restarted.push({ name: d.name, pid: child.pid });
       }

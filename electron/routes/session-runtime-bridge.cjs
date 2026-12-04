@@ -566,19 +566,7 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
       }
     }
     if (!isAgentOrHeadless && hasLegacyHeadedSession(id)) {
-      const legRes = await legacySm.launch(profile, opts);
-      if (targetWorkArea) {
-        try {
-          const { moveChromeWindowsToTargetWorkAreaNative } = require("../lib/taskbar-apply-worker.cjs");
-          moveChromeWindowsToTargetWorkAreaNative(targetWorkArea, {
-            code: extractProfileCode(profile?.name || "", id),
-            maximize: true,
-          });
-        } catch {
-          /* ignore */
-        }
-      }
-      return legRes;
+      return legacySm.launch(profile, opts);
     }
     const alreadyRunning = Boolean(id && unifiedSm.isRunning(id));
     if (alreadyRunning) {
@@ -614,27 +602,43 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
       process.env.STEALTH_FORCE_TEMP_SHADOW_DIR === "1"
         ? { ...profile, ...(isAgentOrHeadless ? { headless: true, callerId } : {}) }
         : { ...profile, shadowLane: false, ...(isAgentOrHeadless ? { headless: true, callerId } : {}) };
-    if (!isAgentOrHeadless && targetWorkArea && Number.isFinite(targetWorkArea.x) && Number.isFinite(targetWorkArea.y)) {
-      const winMode = String(cleanedProfile.windowMode || "host-maximized").toLowerCase();
-      const extraArgs = Array.isArray(cleanedProfile.extraChromeArgs)
-        ? cleanedProfile.extraChromeArgs.filter((a) => !String(a).startsWith("--window-position="))
-        : [];
-      if (winMode !== "host-maximized") {
-        extraArgs.push(`--window-position=${targetWorkArea.x + 32},${targetWorkArea.y + 24}`);
-      }
-      cleanedProfile.extraChromeArgs = extraArgs;
+    let preserveExistingMonitor = alreadyRunning;
+    let launchProfileDir = "";
+    if (
+      !isAgentOrHeadless &&
+      !alreadyRunning &&
+      targetWorkArea &&
+      Number.isFinite(targetWorkArea.x) &&
+      Number.isFinite(targetWorkArea.y)
+    ) {
+      const codeForPrefs = extractProfileCode(cleanedProfile.name || "", id);
       if (id && resolvedRoot) {
         try {
           const { resolveProfileUserDataDir } = require("../lib/profiles-location.cjs");
           const { markProfileChromeCleanExit } = require("../lib/profile-chrome-session.cjs");
-          const uDir = resolveProfileUserDataDir(resolvedRoot, id);
-          markProfileChromeCleanExit(uDir, {
+          launchProfileDir = resolveProfileUserDataDir(resolvedRoot, id);
+          const cleanRes = markProfileChromeCleanExit(launchProfileDir, {
             targetWorkArea,
             windowMode: cleanedProfile.windowMode || "host-maximized",
+            profileCode: codeForPrefs,
+            explicitProfileMonitor: Boolean(cleanedProfile.targetMonitor),
           });
+          if (cleanRes?.preservedPrimaryMonitor || cleanRes?.protectedOrPinned) {
+            preserveExistingMonitor = true;
+          }
         } catch {
           /* ignore */
         }
+      }
+      if (!preserveExistingMonitor) {
+        const winMode = String(cleanedProfile.windowMode || "host-maximized").toLowerCase();
+        const extraArgs = Array.isArray(cleanedProfile.extraChromeArgs)
+          ? cleanedProfile.extraChromeArgs.filter((a) => !String(a).startsWith("--window-position="))
+          : [];
+        if (winMode !== "host-maximized") {
+          extraArgs.push(`--window-position=${targetWorkArea.x + 32},${targetWorkArea.y + 24}`);
+        }
+        cleanedProfile.extraChromeArgs = extraArgs;
       }
     }
     let res;
@@ -703,15 +707,16 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
         waitingHeadlessSince.delete(id);
       }
     }
-    if (!isAgentOrHeadless && targetWorkArea) {
+    if (!isAgentOrHeadless && targetWorkArea && !preserveExistingMonitor && res?.focused !== true) {
       const wantMax = String(cleanedProfile.windowMode || "host-maximized").toLowerCase() === "host-maximized";
       const codeStr = extractProfileCode(cleanedProfile.name || "", id);
+      const effectiveDir = res?.userDataDir || launchProfileDir || "";
       const enforceMonitorPlacement = async () => {
         try {
           const { moveChromeWindowsToTargetWorkAreaNative } = require("../lib/taskbar-apply-worker.cjs");
           let hintPid = 0;
-          if (res?.userDataDir) {
-            const scFile = path.join(res.userDataDir, "stealth-pid.json");
+          if (effectiveDir) {
+            const scFile = path.join(effectiveDir, "stealth-pid.json");
             if (fs.existsSync(scFile)) {
               const sc = JSON.parse(fs.readFileSync(scFile, "utf8"));
               if (Number(sc?.pid) > 0) hintPid = Number(sc.pid);
@@ -720,6 +725,7 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
           moveChromeWindowsToTargetWorkAreaNative(targetWorkArea, {
             hintPid,
             code: codeStr,
+            userDataDir: effectiveDir,
             maximize: wantMax,
           });
         } catch {
@@ -837,11 +843,12 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
       }
     }
     if (
+      process.env.STEALTH_AGENT_WORKER !== "1" &&
       process.env.STEALTH_DEV_ISOLATED !== "1" &&
       profileService &&
       typeof profileService.listActiveProfileIds === "function" &&
       typeof profileService.setProfileStatus === "function" &&
-      now - (sessionManager._lastListRunningReconcileAt || 0) >= 3000
+      now - (sessionManager._lastListRunningReconcileAt || 0) >= 10_000
     ) {
       sessionManager._lastListRunningReconcileAt = now;
       try {
@@ -849,7 +856,7 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
         let workerSnapshotFresh = true;
         const splitWorkerEnabled =
           process.env.STEALTH_AGENT_WORKER !== "1" &&
-          process.env.STEALTH_ENABLE_SPLIT_WORKER_6004 === "1" &&
+          process.env.STEALTH_ENABLE_SPLIT_WORKER_6004 !== "0" &&
           !process.env.NODE_TEST_CONTEXT;
         if (splitWorkerEnabled) {
           try {
@@ -876,13 +883,20 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
             /* ignore */
           }
           const resolvedRoot = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
+          // Refresh the native process snapshot at most ONCE per reconcile batch so N active rows
+          // never trigger N sequential 125ms Toolhelp32+NtQueryInformationProcess sweeps on the main thread.
+          let didFreshHeadedScan = false;
           for (const activeRow of profileService.listActiveProfileIds()) {
             const rid = String(activeRow?.id || "");
             if (!rid || aliveIds.has(rid) || workerAliveIds.has(rid)) continue;
             if (sessionManager.isUserInteractiveSession(rid)) continue;
             if (findLiveHeadedFresh && resolveProfileDirFn && resolvedRoot) {
               const rowDir = resolveProfileDirFn(resolvedRoot, rid);
-              if (rowDir && findLiveHeadedFresh(rowDir, { forceFresh: true }) > 0) continue;
+              if (rowDir) {
+                const forceFresh = !didFreshHeadedScan;
+                didFreshHeadedScan = true;
+                if (findLiveHeadedFresh(rowDir, { forceFresh }) > 0) continue;
+              }
             }
             const updatedMs = activeRow.updatedAt ? Date.parse(activeRow.updatedAt) : 0;
             if (activeRow.status === "opening" && updatedMs && now - updatedMs < 5000) continue;
@@ -1065,12 +1079,19 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
     const boundReconcile = function hotPatchedReconcileActiveStatuses(opts = {}) {
       let changed = Boolean(unifiedSm.reconcileActiveStatuses(opts));
       try {
+        const nowReconcile = Date.now();
+        const shouldScanHeadedNative =
+          opts?.force === true ||
+          nowReconcile - (sessionManager._lastHotPatchedReconcileNativeAt || 0) >= 10_000;
         if (
+          shouldScanHeadedNative &&
+          process.env.STEALTH_AGENT_WORKER !== "1" &&
           process.env.STEALTH_DEV_ISOLATED !== "1" &&
           !process.env.NODE_TEST_CONTEXT &&
           profileService &&
           typeof profileService.listActiveProfileIds === "function"
         ) {
+          sessionManager._lastHotPatchedReconcileNativeAt = nowReconcile;
           const { listLiveHeadedProfileDirsNative } = require("../lib/profile-browser-orphan.cjs");
           const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
           const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;

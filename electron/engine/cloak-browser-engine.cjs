@@ -978,30 +978,19 @@ async function resolveExtensionLaunchArgs(options) {
 }
 
 function positionHeadedWindowsAsync(options) {
-  if (options.headless === true) return;
+  if (options.headless === true || options.preserveExistingMonitor === true) return;
+  const wa = options.targetWorkArea || null;
+  if (!wa) return;
   void (async () => {
     try {
-      let wa = options.targetWorkArea || null;
-      if (!wa) {
-        try {
-          const { resolveTargetDisplayWorkArea } = require("../lib/app-settings.cjs");
-          wa = resolveTargetDisplayWorkArea(options.profile?.targetMonitor)?.workArea || null;
-        } catch {
-          wa = null;
-        }
-      }
-      if (wa) {
-        try {
-          const { moveChromeWindowsToTargetWorkAreaNative } = require("../lib/taskbar-apply-worker.cjs");
-          const { extractProfileCode } = require("../lib/profile-code.cjs");
-          moveChromeWindowsToTargetWorkAreaNative(wa, {
-            code: extractProfileCode(options.profile?.name || "", options.profile?.id || ""),
-            maximize: options.viewport === null,
-          });
-        } catch {
-          /* ignore */
-        }
-      }
+      const { moveChromeWindowsToTargetWorkAreaNative } = require("../lib/taskbar-apply-worker.cjs");
+      const { extractProfileCode } = require("../lib/profile-code.cjs");
+      moveChromeWindowsToTargetWorkAreaNative(wa, {
+        hintPid: Number(options.hintPid) || 0,
+        code: extractProfileCode(options.profile?.name || "", options.profile?.id || ""),
+        userDataDir: options.userDataDir || "",
+        maximize: options.viewport === null,
+      });
     } catch {
       // best-effort — non-fatal if the platform rejects window bounds
     }
@@ -1222,10 +1211,14 @@ async function prepareProfileLaunchPlan(profile, userDataRoot, { userDataDirOver
       targetWorkArea = null;
     }
   }
-  markProfileChromeCleanExit(userDataDir, {
+  const { extractProfileCode } = require("../lib/profile-code.cjs");
+  const cleanRes = markProfileChromeCleanExit(userDataDir, {
     targetWorkArea,
     windowMode: resolveWindowMode(profile),
+    profileCode: extractProfileCode(profile?.name || "", profile?.id || ""),
+    explicitProfileMonitor: Boolean(profile?.targetMonitor),
   });
+  const preserveExistingMonitor = Boolean(cleanRes?.preservedPrimaryMonitor || cleanRes?.protectedOrPinned);
   if (!isHeadlessFastPath) {
     ensureProfileChromeOmniboxSearchPrefs(userDataDir);
     if (!FAST_LAUNCH) {
@@ -1255,7 +1248,9 @@ async function prepareProfileLaunchPlan(profile, userDataRoot, { userDataDirOver
   launchOptions.profile = profile;
   launchOptions.userDataRoot = userDataRoot;
   launchOptions.nativeExtensionPlan = nativeExtensionPlan;
-  launchOptions.targetWorkArea = targetWorkArea;
+  launchOptions.targetWorkArea = preserveExistingMonitor ? null : targetWorkArea;
+  launchOptions.preserveExistingMonitor = preserveExistingMonitor;
+  launchOptions.userDataDir = userDataDir;
   return { launchOptions, userDataDir };
 }
 
@@ -1332,7 +1327,7 @@ async function openPureHeadedProfile(
     windowsHide: false,
   });
   child.unref?.();
-  positionHeadedWindowsAsync(launchOptions);
+  positionHeadedWindowsAsync({ ...launchOptions, hintPid: Number(child.pid) || 0, userDataDir });
   timer.mark("spawn-done");
   timer.flush(resolvedDebugPort > 0 ? "openFastSpawnWithCdp" : "openPureHeadedProfile");
 

@@ -319,14 +319,26 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
 
     // GET /api/health — luôn mở (probe + báo có cần auth không).
     if (req.method === "GET" && urlPath === "/api/health") {
-      await getStealthBridge();
+      void getStealthBridge();
+      let cursorPt = null;
+      try {
+        const { screen } = require("electron");
+        if (screen && typeof screen.getCursorScreenPoint === "function") {
+          cursorPt = screen.getCursorScreenPoint();
+        }
+      } catch {
+        /* standalone node worker has no electron screen */
+      }
       return sendJson(
         res,
         200,
-        buildHealthPayload({
-          apiPort: API_PORT,
-          authRequired: Boolean(getConfiguredToken()),
-        }),
+        {
+          ...buildHealthPayload({
+            apiPort: API_PORT,
+            authRequired: Boolean(getConfiguredToken()),
+          }),
+          ...(cursorPt ? { cursorPt } : {}),
+        },
       );
     }
 
@@ -696,8 +708,13 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
     if (!fs.existsSync(supScript)) return;
     try {
       const { spawn } = require("node:child_process");
+      const rawCwd = path.resolve(__dirname, "..");
+      const safeCwd =
+        /\.asar(?:[\\/]|$)/i.test(rawCwd) || !fs.existsSync(rawCwd) || !fs.statSync(rawCwd).isDirectory()
+          ? path.dirname(process.execPath)
+          : rawCwd;
       const child = spawn(process.execPath, [supScript], {
-        cwd: path.resolve(__dirname, ".."),
+        cwd: safeCwd,
         windowsHide: true,
         stdio: ["ignore", "pipe", "ignore"],
         env: {
@@ -705,6 +722,9 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
           ELECTRON_RUN_AS_NODE: "1",
           STEALTH_API_PORT: String(API_PORT),
         },
+      });
+      child.on("error", (err) => {
+        console.warn(`[BrowserHub] Background supervisor child error: ${err?.message || err}`);
       });
       supervisorChild = child;
       child.stdout?.on("data", (chunk) => {

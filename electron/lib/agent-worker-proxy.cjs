@@ -180,6 +180,31 @@ function isWorkerPidAlive(port = DEFAULT_WORKER_PORT) {
   return pid > 0 && isPidAlive(pid);
 }
 
+function readProcessImageNameNative(nApi, pid) {
+  if (!nApi || !pid || process.platform !== "win32") return "";
+  try {
+    const snap = nApi.CreateToolhelp32Snapshot(0x00000002, 0);
+    if (!snap) return "";
+    const pe = { dwSize: nApi.peSize };
+    try {
+      if (nApi.Process32FirstW(snap, pe)) {
+        do {
+          if (Number(pe.th32ProcessID) === Number(pid)) {
+            let end = 0;
+            while (end < 260 && pe.szExeFile[end] !== 0) end++;
+            return String.fromCharCode(...pe.szExeFile.subarray(0, end)).toLowerCase();
+          }
+        } while (nApi.Process32NextW(snap, pe));
+      }
+    } finally {
+      nApi.CloseHandle(snap);
+    }
+  } catch {
+    /* ignore */
+  }
+  return "";
+}
+
 function tryKillConfirmedWedgedWorkerPid(port = DEFAULT_WORKER_PORT) {
   if (process.platform !== "win32" || isP0003InstallLocked()) return false;
   const pid = readWorkerPidFromPidFile(port);
@@ -192,21 +217,31 @@ function tryKillConfirmedWedgedWorkerPid(port = DEFAULT_WORKER_PORT) {
     const nApi = globalThis.__STEALTH_ORPHAN_NATIVE_API__;
     if (!nApi) return false;
     const h = nApi.OpenProcess(0x1000, false, pid);
-    if (!h) return false;
     let cmdLower = "";
-    try {
-      const buf = Buffer.alloc(16384);
-      const ret = [0];
-      if (nApi.NtQueryInformationProcess(h, 60, buf, buf.length, ret) === 0) {
-        const len = buf.readUInt16LE(0);
-        if (len > 0 && 16 + len <= buf.length) {
-          cmdLower = buf.subarray(16, 16 + len).toString("utf16le").toLowerCase();
+    if (h) {
+      try {
+        const buf = Buffer.alloc(16384);
+        const ret = [0];
+        if (nApi.NtQueryInformationProcess(h, 60, buf, buf.length, ret) === 0) {
+          const len = buf.readUInt16LE(0);
+          if (len > 0 && 16 + len <= buf.length) {
+            cmdLower = buf.subarray(16, 16 + len).toString("utf16le").toLowerCase();
+          }
         }
+      } finally {
+        nApi.CloseHandle(h);
       }
-    } finally {
-      nApi.CloseHandle(h);
     }
-    if (!cmdLower.includes("stealth-agent-worker-daemon")) return false;
+    if (cmdLower) {
+      if (!cmdLower.includes("stealth-agent-worker-daemon")) return false;
+    } else {
+      // If the worker runs elevated and PEB command line cannot be read from a non-elevated host,
+      // still confirm its exe image name via Toolhelp32Snapshot + pidFile match before attempting termination.
+      const img = readProcessImageNameNative(nApi, pid);
+      if (img !== "stealth browser console.exe" && img !== "electron.exe" && img !== "node.exe" && img !== "nodew.exe") {
+        return false;
+      }
+    }
     process.kill(pid);
     try {
       const os = require("node:os");
@@ -326,12 +361,19 @@ async function ensureAgentWorkerDaemonRunning(port = DEFAULT_WORKER_PORT, { maxW
           winShell.startHiddenDetachedProcess(launchOpts);
         }
       } else {
+        const rawCwd = path.resolve(__dirname, "..", "..");
+        const safeCwd =
+          /\.asar(?:[\\/]|$)/i.test(rawCwd) || !fs.existsSync(rawCwd) || !fs.statSync(rawCwd).isDirectory()
+            ? path.dirname(exePath)
+            : rawCwd;
         const child = spawn(exePath, [scriptPath], {
+          cwd: safeCwd,
           detached: process.platform !== "win32",
           stdio: "ignore",
           windowsHide: true,
           env: childEnv,
         });
+        child.on("error", () => {});
         child.unref();
       }
     } catch {

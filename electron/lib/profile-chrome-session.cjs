@@ -12,23 +12,53 @@ const { readJson, writeJson } = require("./profile-chrome-json.cjs");
 const _cleanExitCache = new Map();
 const CLEAN_EXIT_CACHE_TTL_MS = 10_000;
 
+function isSavedOnPrimaryMonitor(wp) {
+  if (!wp || typeof wp !== "object") return false;
+  const waLeft = Number(wp.work_area_left);
+  const waRight = Number(wp.work_area_right);
+  if (Number.isFinite(waLeft) && Number.isFinite(waRight) && waRight > waLeft) {
+    return waLeft >= -32 && waLeft < 1920 && waRight <= 1952;
+  }
+  const left = Number(wp.left);
+  const right = Number(wp.right);
+  if (Number.isFinite(left) && Number.isFinite(right) && right > left) {
+    const cx = (left + right) / 2;
+    return cx >= 0 && cx < 1920;
+  }
+  return false;
+}
+
+function hasAnyPrimaryAppWindowPlacement(appWp) {
+  if (!appWp || typeof appWp !== "object") return false;
+  for (const [k, v] of Object.entries(appWp)) {
+    if (k === "DevToolsApp") continue;
+    if (isSavedOnPrimaryMonitor(v)) return true;
+  }
+  return false;
+}
+
 function markProfileChromeCleanExit(userDataDir, options = {}) {
   if (!userDataDir) return { ok: false };
   const base = path.resolve(String(userDataDir));
-  let wa = options?.targetWorkArea;
-  if (!wa) {
-    try {
-      const { resolveTargetDisplayWorkArea } = require("./app-settings.cjs");
-      wa = resolveTargetDisplayWorkArea()?.workArea || null;
-    } catch {
-      wa = null;
-    }
+  // Never fabricate a fallback targetWorkArea when omitted: session close, headless agent runs,
+  // and orphan cleanup call markProfileChromeCleanExit(userDataDir) without targetWorkArea and
+  // must NEVER overwrite a Monitor 1 placement saved by Chromium with Monitor 2 (1920..3840).
+  const wa = options?.targetWorkArea || null;
+  const forceTargetMonitor = Boolean(options?.forceTargetMonitor === true || options?.explicitProfileMonitor === true);
+  let protectedOrPinned = false;
+  try {
+    const { isProtectedTaskbarPwaOrCustomerWindow } = require("./taskbar-apply-worker.cjs");
+    protectedOrPinned = Boolean(
+      isProtectedTaskbarPwaOrCustomerWindow(0, String(options?.profileCode || ""), base),
+    );
+  } catch {
+    protectedOrPinned = false;
   }
   const isMaximized = options?.windowMode !== "preset-viewport" && options?.windowMode !== "engine-default";
   const waKey =
     wa && Number.isFinite(wa.x) && Number.isFinite(wa.y)
-      ? `${wa.x},${wa.y},${wa.width},${wa.height},${isMaximized ? 1 : 0}`
-      : "none";
+      ? `${wa.x},${wa.y},${wa.width},${wa.height},${isMaximized ? 1 : 0},${forceTargetMonitor ? 1 : 0},${protectedOrPinned ? 1 : 0}`
+      : `none,${protectedOrPinned ? 1 : 0}`;
   const prefsFile = path.join(base, "Default", "Preferences");
   const nowMs = Date.now();
   const cached = _cleanExitCache.get(base);
@@ -36,7 +66,12 @@ function markProfileChromeCleanExit(userDataDir, options = {}) {
     try {
       const st = fs.statSync(prefsFile);
       if (st.size > 4096 && st.mtimeMs === cached.prefsMtime && st.size === cached.prefsSize) {
-        return { ok: true, changed: 0 };
+        return {
+          ok: true,
+          changed: 0,
+          preservedPrimaryMonitor: Boolean(cached.preservedPrimaryMonitor),
+          protectedOrPinned,
+        };
       }
     } catch {
       /* fall through */
@@ -45,6 +80,7 @@ function markProfileChromeCleanExit(userDataDir, options = {}) {
 
   let changed = 0;
   let prefsDirty = false;
+  let preservedPrimaryMonitor = false;
   const prefsExisted = fs.existsSync(prefsFile);
   const prefs = readJson(prefsFile) || {};
   if (!prefsExisted) prefsDirty = true;
@@ -66,7 +102,46 @@ function markProfileChromeCleanExit(userDataDir, options = {}) {
     delete prefs.session.startup_urls;
     prefsDirty = true;
   }
+
+  const prevWp =
+    prefs?.browser?.window_placement && typeof prefs.browser.window_placement === "object"
+      ? prefs.browser.window_placement
+      : null;
+  const appWp =
+    prefs?.browser?.app_window_placement && typeof prefs.browser.app_window_placement === "object"
+      ? prefs.browser.app_window_placement
+      : null;
+
+  // If this profile is pinned on the Windows Taskbar (e.g. `0001 — Grok.lnk`) and its browser.window_placement
+  // was previously poisoned to Monitor 2 while its PWA app_window_placement lives on Monitor 1, heal wp to Monitor 1.
   if (
+    protectedOrPinned &&
+    prevWp &&
+    Number(prevWp.work_area_left) >= 1920 &&
+    hasAnyPrimaryAppWindowPlacement(appWp)
+  ) {
+    prefs.browser.window_placement = {
+      ...prevWp,
+      left: 0,
+      top: 0,
+      right: 1920,
+      bottom: Number(prevWp.work_area_bottom) || 1050,
+      maximized: true,
+      work_area_left: 0,
+      work_area_top: 0,
+      work_area_right: 1920,
+      work_area_bottom: Number(prevWp.work_area_bottom) || 1050,
+    };
+    prefsDirty = true;
+    preservedPrimaryMonitor = true;
+  }
+
+  if (protectedOrPinned) {
+    preservedPrimaryMonitor = true;
+  } else if (prevWp && isSavedOnPrimaryMonitor(prevWp) && !forceTargetMonitor && wa && Number(wa.x) >= 1920) {
+    // Respect Monitor 1 when the user already placed/pinned this browser on Monitor 1.
+    preservedPrimaryMonitor = true;
+  } else if (
     wa &&
     Number.isFinite(wa.x) &&
     Number.isFinite(wa.y) &&
@@ -76,25 +151,22 @@ function markProfileChromeCleanExit(userDataDir, options = {}) {
     wa.height > 200
   ) {
     prefs.browser = prefs.browser && typeof prefs.browser === "object" ? prefs.browser : {};
-    const prevWp =
-      prefs.browser.window_placement && typeof prefs.browser.window_placement === "object"
-        ? prefs.browser.window_placement
-        : {};
+    const curWp = prevWp || {};
     const wantRight = wa.x + wa.width;
     const wantBottom = wa.y + wa.height;
     if (
-      prevWp.left !== wa.x ||
-      prevWp.top !== wa.y ||
-      prevWp.right !== wantRight ||
-      prevWp.bottom !== wantBottom ||
-      prevWp.maximized !== isMaximized ||
-      prevWp.work_area_left !== wa.x ||
-      prevWp.work_area_top !== wa.y ||
-      prevWp.work_area_right !== wantRight ||
-      prevWp.work_area_bottom !== wantBottom
+      curWp.left !== wa.x ||
+      curWp.top !== wa.y ||
+      curWp.right !== wantRight ||
+      curWp.bottom !== wantBottom ||
+      curWp.maximized !== isMaximized ||
+      curWp.work_area_left !== wa.x ||
+      curWp.work_area_top !== wa.y ||
+      curWp.work_area_right !== wantRight ||
+      curWp.work_area_bottom !== wantBottom
     ) {
       prefs.browser.window_placement = {
-        ...prevWp,
+        ...curWp,
         left: wa.x,
         top: wa.y,
         right: wantRight,
@@ -133,13 +205,14 @@ function markProfileChromeCleanExit(userDataDir, options = {}) {
         waKey,
         prefsMtime: st.mtimeMs,
         prefsSize: st.size,
+        preservedPrimaryMonitor,
       });
     }
   } catch {
     /* ignore */
   }
 
-  return { ok: changed > 0 || prefsExisted, changed };
+  return { ok: changed > 0 || prefsExisted, changed, preservedPrimaryMonitor, protectedOrPinned };
 }
 
 function chromeSessionRestoreSuppressionArgs() {

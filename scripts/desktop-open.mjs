@@ -84,25 +84,37 @@ function isAnyPackagedExeBinaryRunning() {
   }
 }
 
-async function isStealthTrappedInNonInteractiveSession() {
-  try {
-    const res = await fetch("http://127.0.0.1:6003/api/system/hot-reload", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ showWindow: true }),
-      signal: AbortSignal.timeout(2500),
-    });
-    if (!res.ok) return false;
-    const body = await res.json().catch(() => null);
-    const cursorX = Number(body?.displayDiagnostics?.cursorPt?.x ?? 0);
-    return cursorX < -100000;
-  } catch {
-    return false;
+async function probeHealthyProdState() {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch("http://127.0.0.1:6003/api/health", {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        if (body?.ok) {
+          const cursorX = Number(body?.cursorPt?.x ?? 0);
+          return { healthy: true, trappedInS4u: cursorX < -100000 };
+        }
+      }
+    } catch {
+      /* retry once before declaring unhealthy */
+    }
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 1200));
+    }
   }
+  return { healthy: false, trappedInS4u: false };
 }
 
-const prodHealthyInitial = await probeDesktopHealth("http://127.0.0.1:6003/api/health", 3500);
-const trappedInS4u = prodHealthyInitial ? await isStealthTrappedInNonInteractiveSession() : false;
+const isBackground = Boolean(
+  flags.background ||
+    process.argv.includes("--background") ||
+    process.argv.includes("--hidden") ||
+    process.env.STEALTH_DEV_NO_FOCUS === "1",
+);
+const { healthy: prodHealthyInitial, trappedInS4u: rawTrappedInS4u } = await probeHealthyProdState();
+const trappedInS4u = isBackground ? false : rawTrappedInS4u;
 const allowEmergencyKillProd = process.env.STEALTH_EMERGENCY_HARD_KILL_PROD === "1" || trappedInS4u;
 let runningMainProcs = !prodHealthyInitial ? inspectRunningStealthMainProcesses() : [];
 
@@ -131,17 +143,22 @@ if (trappedInS4u) {
   killPackagedOnly();
 } else if (flags.replace && (prodHealthyInitial || runningMainProcs.length > 0) && allowEmergencyKillProd) {
   killPackagedOnly();
+} else if (prodHealthyInitial && !flags.replace && isBackground) {
+  console.log(`desktop:open: P0003 (${processName}) already healthy on :6003 (background no-op)`);
+  process.exit(0);
 } else if (prodHealthyInitial || runningMainProcs.length > 0) {
   const res = await openDesktopExeWithPolicy({
     devRoot,
     code: "P0003",
     exePath,
+    args: isBackground ? ["--background", "--hidden"] : [],
     cwd: path.dirname(exePath),
-    env: packagedStealthSpawnEnv(),
+    env: isBackground ? { ...packagedStealthSpawnEnv(), STEALTH_DEV_NO_FOCUS: "1" } : packagedStealthSpawnEnv(),
     replaceRunning: flags.replace,
-    noHotPatch: flags.noHotPatch,
+    noHotPatch: flags.noHotPatch || isBackground || !flags.replace,
     skipBuild: flags.skipBuild,
     releaseProd: flags.releaseProd,
+    showWindow: !isBackground,
     target: flags.target,
     spawnInteractiveDesktopProcess,
   });
@@ -153,7 +170,7 @@ if (trappedInS4u) {
 
 // CRITICAL: Only promote staged/pending app.asar when ALL Stealth Browser Console.exe binaries (including :6004 worker)
 // are completely stopped AND `--no-hot-patch` was NOT requested! Overwriting app.asar while running corrupts mmap offsets.
-if (!isAnyPackagedExeBinaryRunning() && !flags.noHotPatch) {
+if (!isAnyPackagedExeBinaryRunning() && !flags.noHotPatch && !isBackground) {
   try {
     const asar = require("@electron/asar");
     const parseVer = (asarFile) => {
@@ -187,15 +204,16 @@ if (!isAnyPackagedExeBinaryRunning() && !flags.noHotPatch) {
   }
 }
 
-const env = packagedStealthSpawnEnv();
+const baseEnv = packagedStealthSpawnEnv();
+const env = isBackground ? { ...baseEnv, STEALTH_DEV_NO_FOCUS: "1" } : baseEnv;
+const launchArgs = isBackground ? ["--background", "--hidden"] : [];
 const launchRes = await launchDesktopExeVerified({
   exePath,
-  args: [],
+  args: launchArgs,
   cwd: path.dirname(exePath),
   env,
   healthUrl: "http://127.0.0.1:6003/api/health",
   replaceRunning: false,
-  exeName: PACKAGED_EXE_NAME,
   spawnInteractiveDesktopProcess,
 });
 

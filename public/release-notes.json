@@ -1,6 +1,21 @@
 {
-  "generatedAt": "2026-12-04T19:53:00.685Z",
+  "generatedAt": "2026-12-04T21:14:06.400Z",
   "entries": [
+    {
+      "version": "9.2.613",
+      "date": "2026-12-04",
+      "at": "2026-12-04T21:14:06.398Z",
+      "title": "chore: release v9.2.613",
+      "bullets": [
+        "Maintenance and polish since the last documented release."
+      ],
+      "kind": "improve",
+      "userTitle": "Release v9.2.613",
+      "userSummary": "",
+      "userHighlights": [
+        "Maintenance and polish since the last documented release."
+      ]
+    },
     {
       "version": "9.2.612",
       "date": "2026-12-05",
@@ -164,21 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Move RMDir r app.asar.unpacked out of custom Init into custom Remove Files and stop INSTDIR proce…"
-      ]
-    },
-    {
-      "version": "9.2.601",
-      "date": "2026-11-30",
-      "at": "2026-11-30T17:50:00+07:00",
-      "title": "Offload P0003 Win32 sweeps & supervisors off Main + SSE + electron/** unpack",
-      "bullets": [
-        "ok 1 2: move Win32 native scans & bulk worker sweeps to win32-guard-background-worker (worker_threads), move android watchdog/daemon supervisor/tailscale proxy to ELECTRON_RUN_AS_NODE=1 child, unpack electron/** out of app.asar, wire SSE live-events across Runtime/Settings/MobileFarm, reduce LRU tabs to 2 and cooldown reconcile/runtime scans."
-      ],
-      "kind": "improve",
-      "userTitle": "Offload P0003 Win32 sweeps & supervisors off Main + SSE + electron **…",
-      "userSummary": "",
-      "userHighlights": [
-        "Ok 1 2: move Win32 native scans & bulk worker sweeps to win32-guard-background-worker , move andr…"
       ]
     }
   ]

@@ -43,11 +43,15 @@ function resolveKoffiModule() {
 
 function getNativeWin32() {
   if (process.platform !== "win32") return null;
-  if (globalThis.__STEALTH_TASKBAR_NATIVE_WIN32__ && globalThis.__STEALTH_TASKBAR_NATIVE_WIN32__.MoveWindow) {
+  if (
+    globalThis.__STEALTH_TASKBAR_NATIVE_WIN32__ &&
+    globalThis.__STEALTH_TASKBAR_NATIVE_WIN32__.MoveWindow &&
+    globalThis.__STEALTH_TASKBAR_NATIVE_WIN32__.GetProcessTimes
+  ) {
     nativeWin32 = globalThis.__STEALTH_TASKBAR_NATIVE_WIN32__;
     return nativeWin32;
   }
-  if (nativeWin32InitTried && nativeWin32 && nativeWin32.MoveWindow) return nativeWin32;
+  if (nativeWin32InitTried && nativeWin32 && nativeWin32.MoveWindow && nativeWin32.GetProcessTimes) return nativeWin32;
   nativeWin32InitTried = true;
   try {
     const koffi = resolveKoffiModule();
@@ -256,6 +260,9 @@ function getNativeWin32() {
       ),
       OpenProcess: kernel32.func(
         "void* __stdcall OpenProcess(uint32_t dwDesiredAccess, bool bInheritHandle, uint32_t dwProcessId)",
+      ),
+      GetProcessTimes: kernel32.func(
+        "bool __stdcall GetProcessTimes(void* hProcess, _Out_ uint64_t* lpCreationTime, _Out_ uint64_t* lpExitTime, _Out_ uint64_t* lpKernelTime, _Out_ uint64_t* lpUserTime)",
       ),
       SetPriorityClass: kernel32.func(
         "bool __stdcall SetPriorityClass(void* hProcess, uint32_t dwPriorityClass)",
@@ -492,9 +499,122 @@ const firstSeenBrowserPidAt =
     ? globalThis.__STEALTH_FIRST_SEEN_BROWSER_PID_AT__
     : (globalThis.__STEALTH_FIRST_SEEN_BROWSER_PID_AT__ = new Map());
 
-function isProtectedTaskbarPwaOrCustomerWindow(pid, leadCode) {
-  const codeNum = leadCode && /^\d{4}$/.test(leadCode) ? Number(leadCode) : NaN;
+const MAX_NEW_WINDOW_RELOCATE_AGE_MS = 5_500;
+const PINNED_TASKBAR_CACHE_TTL_MS = 10_000;
+let _pinnedTaskbarCache = { atMs: 0, dirs: new Set(), codes: new Set(), appIds: new Set() };
+
+function getProcessAgeMsNative(api, pid) {
+  const cleanPid = Number(pid) || 0;
+  if (!api || cleanPid <= 0 || typeof api.OpenProcess !== "function" || typeof api.GetProcessTimes !== "function") {
+    return -1;
+  }
+  const hProc = api.OpenProcess(0x1000, false, cleanPid); // PROCESS_QUERY_LIMITED_INFORMATION
+  if (!hProc) return -1;
+  try {
+    const cTime = [0n];
+    const eTime = [0n];
+    const kTime = [0n];
+    const uTime = [0n];
+    if (!api.GetProcessTimes(hProc, cTime, eTime, kTime, uTime) || !cTime[0]) return -1;
+    const createdEpochMs = Number(BigInt(cTime[0]) / 10000n - 11644473600000n);
+    return createdEpochMs > 0 ? Math.max(0, Date.now() - createdEpochMs) : -1;
+  } catch {
+    return -1;
+  } finally {
+    try {
+      api.CloseHandle(hProc);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function getTaskbarPinnedBrowserSignatures() {
+  const now = Date.now();
+  if (_pinnedTaskbarCache.atMs > 0 && now - _pinnedTaskbarCache.atMs < PINNED_TASKBAR_CACHE_TTL_MS) {
+    return _pinnedTaskbarCache;
+  }
+  const dirs = new Set();
+  const codes = new Set();
+  const appIds = new Set();
+  try {
+    const appData =
+      process.env.APPDATA ||
+      path.join(process.env.USERPROFILE || os.homedir() || "C:\\Users\\CzP", "AppData", "Roaming");
+    const pinDirs = [
+      path.join(appData, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar"),
+    ];
+    if (!pinDirs[0].toLowerCase().includes("c:\\users\\czp\\")) {
+      pinDirs.push(
+        "C:\\Users\\CzP\\AppData\\Roaming\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar",
+      );
+    }
+    for (const pinDir of pinDirs) {
+      if (!fs.existsSync(pinDir)) continue;
+      let entries = [];
+      try {
+        entries = fs.readdirSync(pinDir);
+      } catch {
+        continue;
+      }
+      for (const name of entries) {
+        if (!String(name).toLowerCase().endsWith(".lnk")) continue;
+        const baseNoExt = String(name).slice(0, -4).trim();
+        const lead = leadingProfileCode(baseNoExt);
+        if (lead) codes.add(lead);
+        try {
+          const buf = fs.readFileSync(path.join(pinDir, name));
+          for (const decoded of [buf.toString("utf16le"), buf.toString("latin1")]) {
+            const dirMatches = decoded.matchAll(/--user-data-dir=(?:"([^"]+)"|([^\s"\0]+))/gi);
+            for (const m of dirMatches) {
+              const rawDir = String(m[1] || m[2] || "")
+                .replace(/\0/g, "")
+                .trim()
+                .replace(/[\\/]+$/, "")
+                .toLowerCase();
+              if (rawDir) {
+                dirs.add(rawDir);
+                const leaf = path.win32.basename(rawDir);
+                if (leaf && leaf.length >= 8) dirs.add(leaf);
+              }
+            }
+            const appMatches = decoded.matchAll(/--app-id=([a-p]{32})/gi);
+            for (const m of appMatches) {
+              if (m[1]) appIds.add(m[1].toLowerCase());
+            }
+          }
+        } catch {
+          /* ignore unreadable .lnk */
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  _pinnedTaskbarCache = { atMs: now, dirs, codes, appIds };
+  return _pinnedTaskbarCache;
+}
+
+function matchesPinnedDir(pinnedDirs, candidateDir) {
+  if (!candidateDir || !pinnedDirs || pinnedDirs.size === 0) return false;
+  const norm = String(candidateDir).trim().replace(/[\\/]+$/, "").toLowerCase();
+  if (!norm) return false;
+  if (pinnedDirs.has(norm)) return true;
+  const leaf = path.win32.basename(norm);
+  return Boolean(leaf && leaf.length >= 8 && pinnedDirs.has(leaf));
+}
+
+function isProtectedTaskbarPwaOrCustomerWindow(pid, leadCode, userDataDir = "") {
+  const cleanLead = leadCode && /^\d{4}$/.test(String(leadCode)) ? String(leadCode) : "";
+  const codeNum = cleanLead ? Number(cleanLead) : NaN;
   if (Number.isInteger(codeNum) && codeNum >= 8000 && codeNum <= 9999) {
+    return true;
+  }
+  const pinned = getTaskbarPinnedBrowserSignatures();
+  if (cleanLead && pinned.codes.has(cleanLead)) {
+    return true;
+  }
+  if (userDataDir && matchesPinnedDir(pinned.dirs, userDataDir)) {
     return true;
   }
   const cleanPid = Number(pid) || 0;
@@ -505,8 +625,22 @@ function isProtectedTaskbarPwaOrCustomerWindow(pid, leadCode) {
     if (Array.isArray(rows)) {
       const hit = rows.find((r) => Number(r?.pid) === cleanPid);
       const cmdLow = String(hit?.cmdLower || "");
-      if (cmdLow && (cmdLow.includes("--source-shortcut=") || cmdLow.includes("--app-id="))) {
-        return true;
+      if (cmdLow) {
+        if (
+          cmdLow.includes("--source-shortcut=") ||
+          cmdLow.includes("--source-shortcut-location=taskbar") ||
+          cmdLow.includes("--app-id=") ||
+          cmdLow.includes("--app=") ||
+          cmdLow.includes("\\google\\chrome\\application\\") ||
+          cmdLow.includes("\\microsoft\\edge\\application\\")
+        ) {
+          return true;
+        }
+        const uMatch = /--user-data-dir=(?:"([^"]+)"|([^\s"]+))/i.exec(cmdLow);
+        const procDir = uMatch ? String(uMatch[1] || uMatch[2] || "") : "";
+        if (procDir && matchesPinnedDir(pinned.dirs, procDir)) {
+          return true;
+        }
       }
     }
   } catch {
@@ -579,7 +713,15 @@ function listProfileChromeWindowsNative() {
 
 function moveChromeWindowsToTargetWorkAreaNative(
   targetWorkArea,
-  { hintPid = 0, code = "", title = "", allHeaded = false, maximize = true } = {},
+  {
+    hintPid = 0,
+    code = "",
+    title = "",
+    userDataDir = "",
+    allHeaded = false,
+    maximize = true,
+    forceMoveExisting = false,
+  } = {},
 ) {
   if (process.platform !== "win32") return { moved: 0, matched: 0 };
   const api = getNativeWin32();
@@ -587,10 +729,24 @@ function moveChromeWindowsToTargetWorkAreaNative(
   const pid = Number(hintPid) || 0;
   const cleanCode = String(code || "").trim();
   const cleanTitle = String(title || "").trim();
+  const nowMs = Date.now();
   const windows = enumerateChromeWindowsNative(api);
   const matched = windows.filter((w) => {
     const leadCode = leadingProfileCode(w.title);
-    if (isProtectedTaskbarPwaOrCustomerWindow(w.pid, leadCode)) return false;
+    if (isProtectedTaskbarPwaOrCustomerWindow(w.pid, leadCode, userDataDir)) return false;
+    if (!forceMoveExisting && w.pid > 0) {
+      const osAgeMs = getProcessAgeMsNative(api, w.pid);
+      if (osAgeMs > MAX_NEW_WINDOW_RELOCATE_AGE_MS) {
+        return false;
+      }
+      const seenAt = firstSeenBrowserPidAt.get(w.pid);
+      if (seenAt && nowMs - seenAt > MAX_NEW_WINDOW_RELOCATE_AGE_MS) {
+        return false;
+      }
+      if (!seenAt) {
+        firstSeenBrowserPidAt.set(w.pid, osAgeMs >= 0 ? nowMs - osAgeMs : nowMs);
+      }
+    }
     if (allHeaded) return Boolean(leadCode);
     if (pid > 0 && w.pid === pid) return true;
     if (cleanCode && leadCode === cleanCode) return true;
@@ -711,7 +867,7 @@ async function applyTaskbarNative(api, payload) {
   const nowMs = Date.now();
   for (const w of matched) {
     const leadCode = leadingProfileCode(w.title);
-    const isProtectedWin = isProtectedTaskbarPwaOrCustomerWindow(w.pid, leadCode);
+    const isProtectedWin = isProtectedTaskbarPwaOrCustomerWindow(w.pid, leadCode, dir);
     if (!isProtectedWin) {
       if (appId) applyAppUserModelNative(api, w.hWnd, appId, title);
       if (title) api.SetWindowTextW(w.hWnd, title);
@@ -721,9 +877,13 @@ async function applyTaskbarNative(api, payload) {
       }
     }
     if (explicitTargetWorkArea && w.pid > 0 && !isProtectedWin) {
+      const osAgeMs = getProcessAgeMsNative(api, w.pid);
+      if (osAgeMs > MAX_NEW_WINDOW_RELOCATE_AGE_MS) {
+        continue;
+      }
       let firstSeen = firstSeenBrowserPidAt.get(w.pid);
       if (!firstSeen && sidecarFresh) {
-        firstSeen = nowMs;
+        firstSeen = osAgeMs >= 0 ? nowMs - osAgeMs : nowMs;
         firstSeenBrowserPidAt.set(w.pid, firstSeen);
       } else if (!firstSeen) {
         firstSeenBrowserPidAt.set(w.pid, 1);
@@ -1011,6 +1171,8 @@ module.exports = {
   balanceBrowserProcessorGroup,
   enqueueExclusive,
   enqueuePooled,
+  getProcessAgeMsNative,
+  getTaskbarPinnedBrowserSignatures,
   isProtectedTaskbarPwaOrCustomerWindow,
   listProfileChromeWindowsNative,
   moveChromeWindowsToTargetWorkAreaNative,

@@ -164,27 +164,40 @@ async function launchProfileOnce(
     ...(cleanAgentReason ? { agentReason: cleanAgentReason } : {}),
   };
   const isHeadedLaunch = Boolean(launchTarget.headless !== true && !effectiveHeadless);
+  const wasAlreadyRunning = Boolean(
+    profile.id && typeof deps.sessionManager?.isRunning === "function" && deps.sessionManager.isRunning(profile.id),
+  );
   let targetWorkArea = null;
-  if (isHeadedLaunch) {
+  let preserveExistingMonitor = wasAlreadyRunning;
+  let resolvedUserDataDir = "";
+  if (isHeadedLaunch && !wasAlreadyRunning) {
     try {
       const { resolveTargetDisplayWorkArea } = require("../lib/app-settings.cjs");
+      const { extractProfileCode } = require("../lib/profile-code.cjs");
       targetWorkArea = resolveTargetDisplayWorkArea(launchTarget.targetMonitor)?.workArea || null;
       if (targetWorkArea && Number.isFinite(targetWorkArea.x) && Number.isFinite(targetWorkArea.y)) {
-        const winMode = String(launchTarget.windowMode || "host-maximized").toLowerCase();
-        if (winMode !== "host-maximized") {
-          const extraArgs = Array.isArray(launchTarget.extraChromeArgs) ? [...launchTarget.extraChromeArgs] : [];
-          extraArgs.push(`--window-position=${targetWorkArea.x + 32},${targetWorkArea.y + 24}`);
-          launchTarget.extraChromeArgs = extraArgs;
-        }
         const userDataRoot = resolveUserDataRoot(deps);
         if (userDataRoot && profile.id) {
           const { resolveProfileUserDataDir } = require("../lib/profiles-location.cjs");
           const { markProfileChromeCleanExit } = require("../lib/profile-chrome-session.cjs");
-          const userDataDir = resolveProfileUserDataDir(userDataRoot, profile.id);
-          markProfileChromeCleanExit(userDataDir, {
+          resolvedUserDataDir = resolveProfileUserDataDir(userDataRoot, profile.id);
+          const cleanRes = markProfileChromeCleanExit(resolvedUserDataDir, {
             targetWorkArea,
             windowMode: launchTarget.windowMode || "host-maximized",
+            profileCode: extractProfileCode(profile.name, profile.id),
+            explicitProfileMonitor: Boolean(launchTarget.targetMonitor),
           });
+          if (cleanRes?.preservedPrimaryMonitor || cleanRes?.protectedOrPinned) {
+            preserveExistingMonitor = true;
+          }
+        }
+        if (!preserveExistingMonitor) {
+          const winMode = String(launchTarget.windowMode || "host-maximized").toLowerCase();
+          if (winMode !== "host-maximized") {
+            const extraArgs = Array.isArray(launchTarget.extraChromeArgs) ? [...launchTarget.extraChromeArgs] : [];
+            extraArgs.push(`--window-position=${targetWorkArea.x + 32},${targetWorkArea.y + 24}`);
+            launchTarget.extraChromeArgs = extraArgs;
+          }
         }
       }
     } catch {
@@ -193,7 +206,7 @@ async function launchProfileOnce(
   }
   const effectiveSkipStartupUrl = Boolean(skipStartupUrl || effectiveHeadless);
   const res = await deps.sessionManager.launch(launchTarget, { skipStartupUrl: effectiveSkipStartupUrl });
-  if (isHeadedLaunch && targetWorkArea) {
+  if (isHeadedLaunch && targetWorkArea && !preserveExistingMonitor && res?.focused !== true) {
     const wantMax = String(launchTarget.windowMode || "host-maximized").toLowerCase() === "host-maximized";
     const applyWin32Placement = () => {
       try {
@@ -203,6 +216,7 @@ async function launchProfileOnce(
         moveChromeWindowsToTargetWorkAreaNative(targetWorkArea, {
           code: extractProfileCode(profile.name, profile.id),
           title: formatProfileWindowLabel(profile),
+          userDataDir: res?.userDataDir || resolvedUserDataDir,
           maximize: wantMax,
         });
       } catch {

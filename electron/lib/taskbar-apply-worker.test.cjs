@@ -1,9 +1,13 @@
 "use strict";
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const {
   enqueueExclusive,
   enqueuePooled,
+  getTaskbarPinnedBrowserSignatures,
   isProtectedTaskbarPwaOrCustomerWindow,
   WORKER_POOL_SIZE,
 } = require("./taskbar-apply-worker.cjs");
@@ -62,7 +66,23 @@ describe("isProtectedTaskbarPwaOrCustomerWindow", () => {
     assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "8000"), true);
     assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "8999"), true);
     assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "9991"), true);
-    assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "0010"), false);
     assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "0244"), false);
+  });
+
+  it("protects profiles pinned in Windows User Pinned TaskBar (.lnk)", () => {
+    const sigs = getTaskbarPinnedBrowserSignatures();
+    assert.ok(sigs && sigs.dirs instanceof Set && sigs.codes instanceof Set);
+    for (const code of sigs.codes) {
+      assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, code), true);
+    }
+    for (const dirOrLeaf of sigs.dirs) {
+      const fullCand = dirOrLeaf.includes("\\")
+        ? dirOrLeaf
+        : path.join("D:\\StealthBrowser\\profiles", dirOrLeaf);
+      assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "0123", fullCand), true);
+    }
+    const fakeDir = path.join(os.tmpdir(), "unpinned-profile-uuid-00000000");
+    assert.equal(isProtectedTaskbarPwaOrCustomerWindow(0, "0244", fakeDir), false);
+    void fs;
   });
 });

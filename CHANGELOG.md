@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-05 - Harden Prod exe stability, debounce renderer unresponsive reload & preserve Moni (ship)
+
+- Version: `9.2.613`
+- Timestamp: 2026-12-05 04:14 (UTC+7)
+- Type: Patch
+- Status: Committed
+
+### Changes
+
+- Auto patch bump for Deploy (P0003): WIP after published v9.2.612.
+
+### Verification
+
+- pending
+
+---
 ## 2026-12-05 - Harden Prod exe stability, debounce renderer unresponsive reload & preserve Monitor 1 windows
 
 - Version: `9.2.612`

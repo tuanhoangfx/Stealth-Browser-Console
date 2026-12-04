@@ -1488,6 +1488,7 @@ class SessionManager {
 
     // (0b) Adopt external live headed Chrome windows (e.g. Windows Taskbar PWAs `--app-id=...`)
     // so P0003 UI/API shows `running` accurately and prevents agents from colliding with them.
+    let cachedLiveHeadedIds = this._cachedLiveHeadedIds instanceof Set ? this._cachedLiveHeadedIds : new Set();
     if (
       !this._untrackedSweepSuperseded &&
       process.env.STEALTH_DEV_ISOLATED !== "1" &&
@@ -1498,9 +1499,11 @@ class SessionManager {
       try {
         const profilesRoot = profileDataDir(this.#userDataRoot, "_probe").replace(/[\\/]_probe$/, "");
         const liveHeaded = listLiveHeadedProfileDirsNative(profilesRoot);
+        const freshHeadedIds = new Set();
         for (const item of Array.isArray(liveHeaded) ? liveHeaded : []) {
           const id = String(item?.profileId || "").trim();
           if (!id) continue;
+          freshHeadedIds.add(id);
           const existing = this.#sessions.get(id);
           if (existing?.alive) continue;
           if (existing) clearSessionTimers(existing);
@@ -1526,20 +1529,28 @@ class SessionManager {
           this.#bindFocusOnlyLifecycle(id, item.userDataDir);
           changed = true;
         }
+        cachedLiveHeadedIds = freshHeadedIds;
+        this._cachedLiveHeadedIds = freshHeadedIds;
       } catch {
         /* best-effort taskbar adoption */
       }
     }
 
     // Periodic 60s native sweep for untracked zombie chrome-headless.exe trees (>3m old).
-    // Skip when superseded by UnifiedSessionManager runtime bridge, and aggregate tracked sets
-    // across all registered SessionManager instances so hot-patched headless lanes are never reaped.
+    // Skip on Electron Main when Split Agent Worker (:6004) or off-main-thread Worker Guard is active:
+    // running synchronous Win32 process scans/terminations on Electron Main stalls :6003 HTTP health probes
+    // AND must never reap :6004's active headless browsers.
     if (!(globalThis.__STEALTH_SESSION_MANAGERS__ instanceof Set)) {
       globalThis.__STEALTH_SESSION_MANAGERS__ = new Set();
     }
     globalThis.__STEALTH_SESSION_MANAGERS__.add(this);
+    const splitWorkerOffloadActive =
+      process.env.STEALTH_AGENT_WORKER !== "1" &&
+      process.env.STEALTH_ENABLE_SPLIT_WORKER_6004 === "1" &&
+      !process.env.NODE_TEST_CONTEXT;
     if (
       !this._untrackedSweepSuperseded &&
+      !splitWorkerOffloadActive &&
       process.env.STEALTH_DEV_ISOLATED !== "1" &&
       this.#launchingIds.size === 0 &&
       this.#agentLaunchingIds.size === 0 &&
@@ -1654,7 +1665,8 @@ class SessionManager {
       }
       if (!this.isRunning(row.id) && !this.isUserInteractiveSession(row.id)) {
         if (isSharedDevSecondary) continue;
-        if (this.#userDataRoot && findLiveHeadedBrowserPidNative(profileDataDir(this.#userDataRoot, row.id), { forceFresh: true }) > 0) {
+        if (cachedLiveHeadedIds.has(rowId)) continue;
+        if (this.#userDataRoot && findLiveHeadedBrowserPidNative(profileDataDir(this.#userDataRoot, row.id)) > 0) {
           continue;
         }
         if (splitWorkerEnabled) {

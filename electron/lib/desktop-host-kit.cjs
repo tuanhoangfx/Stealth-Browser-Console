@@ -1049,12 +1049,15 @@ function scheduleStagedAsarSwapOnQuit(opts = {}) {
         }
       }, 700);
     `;
+    const exeDir = path.dirname(exe);
     const child = spawn(exe, ["-e", inline], {
+      cwd: fs.existsSync(exeDir) ? exeDir : undefined,
       detached: true,
       stdio: "ignore",
       windowsHide: true,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     });
+    child.on("error", () => {});
     child.unref();
     return true;
   } catch {

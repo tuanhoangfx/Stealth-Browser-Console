@@ -182,7 +182,9 @@ if (!gotSingleInstanceLock) {
       /* never block exit */
     }
   };
-  const noFocus = Array.isArray(process.argv) && process.argv.some((a) => a === "--no-focus" || a === "--background");
+  const noFocus =
+    Array.isArray(process.argv) &&
+    process.argv.some((a) => a === "--no-focus" || a === "--background" || a === "--hidden");
   if (!noFocus) {
     try {
       const http = require("node:http");
@@ -1843,11 +1845,15 @@ async function createWindow() {
 
   const showWindow = () => {
     if (win.isDestroyed()) return;
+    const suppressInitialWindowFocus =
+      String(process.env.STEALTH_DEV_NO_FOCUS || "") === "1" ||
+      process.argv.includes("--background") ||
+      process.argv.includes("--hidden");
+    if (suppressInitialWindowFocus) return;
     if (!win.isVisible()) {
-      const noFocus = String(process.env.STEALTH_DEV_NO_FOCUS || "") === "1";
-      if (!noFocus) win.maximize();
+      win.maximize();
       win.show();
-      if (!noFocus) win.focus();
+      win.focus();
     }
   };
 
@@ -1864,7 +1870,9 @@ async function createWindow() {
 
 if (gotSingleInstanceLock) {
   app.on("second-instance", (_event, argv) => {
-    const noFocus = Array.isArray(argv) && argv.some((a) => a === "--no-focus" || a === "--background");
+    const noFocus =
+      Array.isArray(argv) &&
+      argv.some((a) => a === "--no-focus" || a === "--background" || a === "--hidden");
     const existing = BrowserWindow.getAllWindows().find((win) => !win.isDestroyed());
     if (existing) {
       if (!noFocus) {
@@ -2254,12 +2262,15 @@ app.whenReady().then(async () => {
               ? "E:\\Dev\\.tools\\nodew.exe"
               : process.execPath;
             const env = { ...process.env, STEALTH_USER_DATA: userDataRoot(), ELECTRON_RUN_AS_NODE: "1" };
+            const nodeDir = path.dirname(nodeBin);
             const child = spawn(nodeBin, [pruneScript], {
+              cwd: fs.existsSync(nodeDir) ? nodeDir : undefined,
               stdio: "ignore",
               windowsHide: true,
               detached: false,
               env,
             });
+            child.on("error", () => {});
             child.unref();
           } catch {
             // best-effort background sweep

@@ -374,6 +374,27 @@ function appendChromeKillAudit(entry) {
     const logPath = resolveChromeKillAuditPath();
     if (!logPath) return;
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    // Rotate/trim chrome-kill-audit.jsonl when it grows beyond 1 MB (prevents 27+ MB disk/IO bloat).
+    const MAX_AUDIT_BYTES = 1024 * 1024;
+    const KEEP_TAIL_BYTES = 512 * 1024;
+    try {
+      const st = fs.existsSync(logPath) ? fs.statSync(logPath) : null;
+      if (st && st.size > MAX_AUDIT_BYTES) {
+        const tailBuf = Buffer.alloc(KEEP_TAIL_BYTES);
+        const fd = fs.openSync(logPath, "r");
+        try {
+          fs.readSync(fd, tailBuf, 0, KEEP_TAIL_BYTES, st.size - KEEP_TAIL_BYTES);
+        } finally {
+          fs.closeSync(fd);
+        }
+        const tailStr = tailBuf.toString("utf8");
+        const firstNl = tailStr.indexOf("\n");
+        const cleanTail = firstNl >= 0 ? tailStr.slice(firstNl + 1) : tailStr;
+        fs.writeFileSync(logPath, cleanTail, "utf8");
+      }
+    } catch {
+      /* best-effort log trim */
+    }
     const record = {
       at: new Date().toISOString(),
       pid: process.pid,

@@ -112,6 +112,21 @@ function buildSystemAndRuntimeRoutes(deps) {
           /* ignore */
         }
         try {
+          for (const key of Object.keys(require.cache || {})) {
+            if (path.basename(key) === "taskbar-apply-worker.cjs") {
+              try {
+                require.cache[key]?.exports?.shutdownTaskbarApplyWorker?.();
+              } catch {
+                /* ignore */
+              }
+              delete require.cache[key];
+            }
+          }
+          res.taskbarWorkerReloaded = true;
+        } catch {
+          /* ignore */
+        }
+        try {
           const { startAgentWorkerMemoryGuard } = require("../lib/agent-worker-memory-guard.cjs");
           if (typeof startAgentWorkerMemoryGuard === "function" && sessionManager) {
             startAgentWorkerMemoryGuard({ sessionManager });
@@ -151,29 +166,11 @@ function buildSystemAndRuntimeRoutes(deps) {
               return false;
             };
             if (typeof sessionManager.reconcileActiveStatuses === "function") {
-              const origReconcile =
-                sessionManager._origReconcileActiveStatuses ||
-                sessionManager.reconcileActiveStatuses.bind(sessionManager);
-              sessionManager._origReconcileActiveStatuses = origReconcile;
-              sessionManager.reconcileActiveStatuses = (opts = {}) => {
-                let changed = Boolean(origReconcile(opts));
-                try {
-                  if (typeof listLiveHeadedProfileDirsNative === "function" && process.env.STEALTH_DEV_ISOLATED !== "1") {
-                    const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
-                    const profilesRoot = resolveProfilesRoot(root);
-                    for (const item of listLiveHeadedProfileDirsNative(profilesRoot)) {
-                      const prof = profileService.getProfile(item.profileId);
-                      if (prof && prof.status !== "running") {
-                        profileService.setProfileStatus(item.profileId, "running", { headless: false });
-                        changed = true;
-                      }
-                    }
-                  }
-                } catch {
-                  /* ignore */
-                }
-                return changed;
-              };
+              // SessionManager.reconcileActiveStatuses already adopts taskbar headed browsers natively every 15s;
+              // avoid wrapping it with a duplicate synchronous listLiveHeadedProfileDirsNative scan on every call.
+              if (sessionManager._origReconcileActiveStatuses) {
+                sessionManager.reconcileActiveStatuses = sessionManager._origReconcileActiveStatuses;
+              }
             }
             res.sessionManagerHeadedCheckPatched = true;
           }
@@ -528,6 +525,19 @@ function buildSystemAndRuntimeRoutes(deps) {
           /* ignore */
         }
 
+        if (ctx.body?.quitWorkerForInstall === true && process.env.STEALTH_AGENT_WORKER === "1") {
+          try {
+            const { isP0003InstallLocked } = require("../lib/agent-worker-proxy.cjs");
+            if (typeof isP0003InstallLocked === "function" && isP0003InstallLocked()) {
+              res.quittingWorkerForInstall = true;
+              setTimeout(() => {
+                process.exit(0);
+              }, 80);
+            }
+          } catch {
+            /* ignore */
+          }
+        }
         if (ctx.body?.showWindow) {
           try {
             const { app, BrowserWindow } = require("electron");
@@ -776,13 +786,14 @@ function buildSystemAndRuntimeRoutes(deps) {
             /* ignore if headless worker */
           }
         }
-        if (body.moveConsoleNow === true || body.moveBrowsersNow === true) {
+        if (body.moveBrowsersNow === true) {
           _chromeWinListCache = { atMs: 0, rows: [] };
           try {
             const { moveChromeWindowsToTargetWorkAreaNative } = require("../lib/taskbar-apply-worker.cjs");
             const mv = moveChromeWindowsToTargetWorkAreaNative(resolved.workArea, {
               allHeaded: true,
               maximize: true,
+              forceMoveExisting: true,
             });
             movedBrowsersCount = Number(mv?.moved) || 0;
           } catch {
