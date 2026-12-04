@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-04T21:14:06.400Z",
+  "generatedAt": "2026-12-04T21:33:35.683Z",
   "entries": [
     {
       "version": "9.2.613",
       "date": "2026-12-04",
-      "at": "2026-12-04T21:14:06.398Z",
+      "at": "2026-12-04T21:33:35.682Z",
       "title": "chore: release v9.2.613",
       "bullets": [
         "Maintenance and polish since the last documented release."

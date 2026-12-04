@@ -5,7 +5,8 @@
 - Version: `9.2.613`
 - Timestamp: 2026-12-05 04:14 (UTC+7)
 - Type: Patch
-- Status: Committed
+- Status: Verified
+- Release: https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/tag/v9.2.613
 
 ### Changes
 
