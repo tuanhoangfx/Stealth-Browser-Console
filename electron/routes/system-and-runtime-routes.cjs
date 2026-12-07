@@ -11,9 +11,10 @@ const { normalizeAgentCallerId } = require("../lib/agent-smoke-context.cjs");
 let _chromeWinListCache = { atMs: 0, rows: [] };
 const CHROME_WIN_LIST_CACHE_TTL_MS = 3_000;
 
-function collectLocalRuntimeTelemetry() {
+function collectLocalRuntimeTelemetry(sessionManager = null) {
   let geoip = null;
   let nativeScan = null;
+  let launchScheduler = null;
   try {
     const { getCloakGeoipTelemetry } = require("../engine/cloak-browser-engine.cjs");
     if (typeof getCloakGeoipTelemetry === "function") geoip = getCloakGeoipTelemetry();
@@ -26,7 +27,17 @@ function collectLocalRuntimeTelemetry() {
   } catch {
     /* ignore */
   }
-  return { geoip, nativeScan };
+  try {
+    const sm =
+      sessionManager ||
+      (globalThis.__STEALTH_SESSION_MANAGERS__ instanceof Set ? [...globalThis.__STEALTH_SESSION_MANAGERS__][0] : null);
+    if (sm && typeof sm.getLaunchSchedulerStats === "function") {
+      launchScheduler = sm.getLaunchSchedulerStats();
+    }
+  } catch {
+    /* ignore */
+  }
+  return { geoip, nativeScan, ...(launchScheduler ? { launchScheduler } : {}) };
 }
 
 function fetchWorkerRuntimeTelemetryHttp(workerPort = Number(process.env.STEALTH_AGENT_WORKER_PORT || 6004)) {
@@ -1185,7 +1196,7 @@ function buildSystemAndRuntimeRoutes(deps) {
               };
         return send.json(ctx.res, 200, {
           ...basePayload,
-          runtimeTelemetry: collectLocalRuntimeTelemetry(),
+          runtimeTelemetry: collectLocalRuntimeTelemetry(sessionManager),
         });
       },
     },
@@ -1195,7 +1206,7 @@ function buildSystemAndRuntimeRoutes(deps) {
       pattern: /^\/api\/system\/runtime-telemetry$/,
       async handler(ctx) {
         const apiPort = Number(process.env.STEALTH_API_PORT || 6003);
-        const { geoip, nativeScan } = collectLocalRuntimeTelemetry();
+        const { geoip, nativeScan, launchScheduler } = collectLocalRuntimeTelemetry(sessionManager);
         const wantWorker = apiPort === 6003 && ctx.query?.get?.("includeWorker") !== "0";
         const worker6004 = wantWorker ? await fetchWorkerRuntimeTelemetryHttp() : null;
         return send.json(ctx.res, 200, {
@@ -1205,6 +1216,7 @@ function buildSystemAndRuntimeRoutes(deps) {
           uptimeSec: Math.round(process.uptime()),
           geoip,
           nativeScan,
+          ...(launchScheduler ? { launchScheduler } : {}),
           ...(worker6004 ? { worker6004 } : {}),
         });
       },

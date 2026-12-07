@@ -146,3 +146,86 @@ test("runWorkerGuardSweep never closes 8997 even when inlineCallerPid is dead", 
     else process.env.STEALTH_PAUSE_BULK_WORKERS = prevSkip;
   }
 });
+
+test("runWorkerGuardSweep enforces background Tier 2 cap=4 & earlier idle eviction while protecting Tier 0 critical", async () => {
+  const now = Date.now();
+  const bgIdleTs = now - 110_000; // >90s Tier 2 idle TTL, <180s Tier 0/1 TTL
+  const closedIds = [];
+  const sessions = [
+    // 1. Tier 0 critical idle 110s -> MUST survive (<180s)
+    {
+      id: "id-crit-1",
+      profileId: "id-crit-1",
+      name: "1001",
+      headless: true,
+      shadowLane: false,
+      callerId: "agent:g1-family-unlock-service",
+      launchedAt: bgIdleTs,
+      lastActivityAt: bgIdleTs,
+      startedAt: new Date(bgIdleTs).toISOString(),
+      ramMb: 120,
+    },
+    // 2. Tier 2 background idle 110s -> MUST evict (>90s)
+    {
+      id: "id-bg-idle",
+      profileId: "id-bg-idle",
+      name: "1002",
+      headless: true,
+      shadowLane: false,
+      callerId: "agent:run-facebook-fleet-autologin",
+      launchedAt: bgIdleTs,
+      lastActivityAt: bgIdleTs,
+      startedAt: new Date(bgIdleTs).toISOString(),
+      ramMb: 120,
+    },
+    // 3..7. Five active Tier 2 background sessions from same caller (<90s idle) -> oldest 1 evicted to enforce cap=4
+    ...Array.from({ length: 5 }, (_, idx) => {
+      const ts = now - (50_000 - idx * 5_000);
+      return {
+        id: `id-bg-cap-${idx}`,
+        profileId: `id-bg-cap-${idx}`,
+        name: String(1010 + idx),
+        headless: true,
+        shadowLane: false,
+        callerId: "agent:run-muse-fleet-onboard-referral",
+        launchedAt: ts,
+        lastActivityAt: ts,
+        startedAt: new Date(ts).toISOString(),
+        ramMb: 120,
+      };
+    }),
+  ];
+
+  const fakeSessionManager = {
+    listRunning: () => sessions.filter((s) => !closedIds.includes(s.id)),
+    isUserInteractiveSession: () => false,
+    getLaunchSchedulerStats: () => ({ queued: 0, totalAdmitted: 7 }),
+    close: async (id) => {
+      closedIds.push(id);
+    },
+    closeProfile: async (id) => {
+      closedIds.push(id);
+    },
+  };
+
+  const prevSkip = process.env.STEALTH_PAUSE_BULK_WORKERS;
+  process.env.STEALTH_PAUSE_BULK_WORKERS = "1";
+  try {
+    const res = await runWorkerGuardSweep({
+      sessionManager: fakeSessionManager,
+      maxIdleMs: 180_000,
+      maxRamMb: 32768,
+      useWorkerThread: false,
+      runUntrackedReap: false,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(closedIds.includes("id-crit-1"), false, "Tier 0 critical session at 110s must not be idle-evicted");
+    assert.equal(closedIds.includes("id-bg-idle"), true, "Tier 2 background session >90s idle must be evicted");
+    assert.equal(closedIds.includes("id-bg-cap-0"), true, "oldest Tier 2 background session above cap=4 must be evicted");
+    assert.equal(closedIds.includes("id-bg-cap-4"), false, "newest Tier 2 sessions within cap=4 must stay running");
+    assert.deepEqual(res.launchScheduler, { queued: 0, totalAdmitted: 7 });
+  } finally {
+    if (prevSkip === undefined) delete process.env.STEALTH_PAUSE_BULK_WORKERS;
+    else process.env.STEALTH_PAUSE_BULK_WORKERS = prevSkip;
+  }
+});

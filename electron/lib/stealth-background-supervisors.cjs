@@ -8,6 +8,12 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 
+try {
+  require("./ensure-packaged-module-paths.cjs");
+} catch {
+  /* ignore */
+}
+
 const DEFAULT_API_PORT = Number(process.env.STEALTH_API_PORT || 6003) || 6003;
 const EXPECTED_PEER_PROXY_VERSION = 2;
 const ELECTRON_DIR = path.resolve(__dirname, "..");
@@ -162,9 +168,9 @@ async function ensureLocalTailscalePeerProxy() {
       return true;
     }
     if (!peerTok && process.env.P0003_STEALTH_PROXY_ALLOW_OPEN !== "1") return false;
-    const { ensureHiddenNodew, startHiddenDetachedProcessAsync } = require(winShellLib);
-    const nodew = ensureHiddenNodew();
-    await startHiddenDetachedProcessAsync(nodew, [proxyScript], {
+    const { resolveNodeExe, startHiddenDetachedProcessAsync } = require(winShellLib);
+    const nodeCui = resolveNodeExe();
+    await startHiddenDetachedProcessAsync(nodeCui, [proxyScript], {
       cwd: devRoot,
       logFile: path.join(devRoot, ".cache", "p0003-stealth-tailscale-proxy.log"),
     });

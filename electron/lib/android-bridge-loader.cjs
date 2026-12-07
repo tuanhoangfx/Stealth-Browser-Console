@@ -60,6 +60,7 @@ function resolveSystemNodeExecutable() {
   const explicit = String(process.env.P0003_NODE_EXE || "").trim();
   if (explicit && fs.existsSync(explicit)) return { exe: explicit, isElectronNode: false };
   const candidates = [
+    "E:\\Dev\\.tools\\node-v22\\node.exe",
     "C:\\Program Files\\nodejs\\node.exe",
     "C:\\Program Files (x86)\\nodejs\\node.exe",
     "E:\\Dev\\.tools\\node.exe",
@@ -122,7 +123,20 @@ async function ensureBridgeWorker(bridgeFile, versionTag) {
   const env = { ...process.env, P0003_ANDROID_BRIDGE_FILE: bridgeFile };
   if (isElectronNode) env.ELECTRON_RUN_AS_NODE = "1";
 
-  const child = spawn(exe, [workerScript], {
+  const preloadCandidates =
+    process.platform === "win32"
+      ? [
+          typeof process.resourcesPath === "string" && process.resourcesPath
+            ? path.join(process.resourcesPath, "scripts", "lib", "preload-windows-hide.cjs")
+            : "",
+          path.resolve(__dirname, "..", "..", "..", "scripts", "lib", "preload-windows-hide.cjs"),
+          "E:\\Dev\\Tool\\scripts\\lib\\preload-windows-hide.cjs",
+        ].filter(Boolean)
+      : [];
+  const resolvedPreload = preloadCandidates.find((p) => fs.existsSync(p)) || "";
+  const workerArgs = resolvedPreload ? ["--require", resolvedPreload, workerScript] : [workerScript];
+
+  const child = spawn(exe, workerArgs, {
     cwd: path.dirname(bridgeFile),
     env,
     windowsHide: true,

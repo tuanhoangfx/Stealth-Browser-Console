@@ -193,6 +193,13 @@ async function probeFocusSessionLiveSync(id, session) {
 }
 const { bindOmniboxSearchGuard } = require("../lib/omnibox-search-guard.cjs");
 const { isAgentSmokeLaunch } = require("../lib/agent-smoke-mode.cjs");
+const {
+  PRIORITY_TIERS,
+  classifyHeadlessLaunchPriority,
+  resolvePerCallerCapForTier,
+  resolveIdleTtlForTier,
+  HeadlessLaunchScheduler,
+} = require("../lib/headless-launch-scheduler.cjs");
 
 function launchMeta(profile) {
   const agentSmoke = isAgentSmokeLaunch();
@@ -522,28 +529,17 @@ class SessionManager {
   #deferredAgentTasks = new Map();
   /** Round-robin sequence for multi-socket Processor Group (>64 threads) balancing. */
   #processorGroupSeq = 0;
-  /** Serialized headless launch pacer so burst requests never spawn 5+ Chrome trees simultaneously. */
-  #headlessLaunchTail = Promise.resolve();
-  #lastHeadlessLaunchAt = 0;
+  /** Priority-aware headless launch pacer so critical tasks preempt bulk background sweeps. */
+  #launchScheduler = new HeadlessLaunchScheduler({ minGapMs: HEADLESS_LAUNCH_MIN_GAP_MS });
   /** @type {((profileId: string, profile: object, event: string) => void) | null} */
   #onSessionChange = null;
 
-  async #waitHeadlessLaunchSlot() {
-    const prev = this.#headlessLaunchTail;
-    let release;
-    this.#headlessLaunchTail = new Promise((r) => {
-      release = r;
-    });
-    try {
-      await prev;
-      const elapsed = Date.now() - this.#lastHeadlessLaunchAt;
-      if (elapsed < HEADLESS_LAUNCH_MIN_GAP_MS) {
-        await new Promise((r) => setTimeout(r, HEADLESS_LAUNCH_MIN_GAP_MS - elapsed));
-      }
-      this.#lastHeadlessLaunchAt = Date.now();
-    } finally {
-      release();
-    }
+  async #waitHeadlessLaunchSlot(priorityInput = {}) {
+    return this.#launchScheduler.acquire(priorityInput);
+  }
+
+  getLaunchSchedulerStats() {
+    return this.#launchScheduler.getStats();
   }
 
   #persistDeferredQueueFile(extraReadyItem = null) {
@@ -1970,7 +1966,15 @@ class SessionManager {
       if (this.#inLaunchGrace(session)) return;
       const idleMs = Date.now() - (session.lastActivityAt || session.launchedAt || 0);
       const isExemptTask = session.headless === true && isExemptActiveChatOrTaskSession(session);
-      const effectiveIdleTtlMs = isExemptTask ? HEADLESS_ACTIVE_TASK_IDLE_TTL_MS : HEADLESS_AGENT_IDLE_TTL_MS;
+      const sessCallerId = resolveSessionCallerId(session);
+      const sessPrio = classifyHeadlessLaunchPriority({
+        profile: session.profile || profile,
+        callerId: sessCallerId,
+        supportChatProtected: Boolean(session.supportChatProtected),
+      });
+      const effectiveIdleTtlMs = isExemptTask
+        ? HEADLESS_ACTIVE_TASK_IDLE_TTL_MS
+        : resolveIdleTtlForTier(sessPrio.tier, HEADLESS_AGENT_IDLE_TTL_MS);
       if (
         session.headless === true &&
         idleMs > effectiveIdleTtlMs &&
@@ -2278,7 +2282,12 @@ class SessionManager {
         await this.#dropAgentSession(id);
       }
 
-      await this.#waitHeadlessLaunchSlot();
+      await this.#waitHeadlessLaunchSlot({
+        profile,
+        callerId: resolveSessionCallerId(profile),
+        supportChatProtected: Boolean(profile?.supportChatProtected),
+        priority: profile?.priority,
+      });
       await this.#enforceRunningCap({ ...profile, headless: true });
 
       const primaryUserDataDir = profileDataDir(this.#userDataRoot, id);
@@ -2522,7 +2531,12 @@ class SessionManager {
     }
 
     if (!callerWantsHeaded) {
-      await this.#waitHeadlessLaunchSlot();
+      await this.#waitHeadlessLaunchSlot({
+        profile,
+        callerId: resolveSessionCallerId(profile),
+        supportChatProtected: Boolean(profile?.supportChatProtected),
+        priority: profile?.priority,
+      });
     }
     await this.#enforceRunningCap(profile);
 
@@ -3108,12 +3122,16 @@ class SessionManager {
     } catch {
       /* ignore */
     }
-    // 1. Per-Agent / Per-Daemon Concurrency Ceiling (default: max 8 profiles per Agent/Daemon caller)
-    const MAX_PER_CALLER = Math.max(
-      1,
-      Math.min(20, Number(process.env.STEALTH_MAX_HEADLESS_PER_CALLER) || 8),
-    );
+    // 1. Per-Agent / Per-Daemon Concurrency Ceiling (Tier 0/1: 8; Tier 2 background bulk sweeps: 4)
     const callerId = resolveSessionCallerId(keepProfile);
+    const keepCodeStr = extractProfileCode(keepProfile.name, keepId);
+    const keepPrio = classifyHeadlessLaunchPriority({
+      profile: keepProfile,
+      callerId,
+      supportChatProtected: Boolean(keepProfile?.supportChatProtected),
+      priorityLocked: priorityLockedCodes.has(keepCodeStr) || priorityLockedIds.has(keepId),
+    });
+    const MAX_PER_CALLER = resolvePerCallerCapForTier(keepPrio.tier, { maxStandard: 8, maxBackground: 4 });
     const sameCallerUnlocked = [];
     const sameCallerLocked = [];
     for (const [id, session] of this.#agentSessions.entries()) {
@@ -3169,7 +3187,8 @@ class SessionManager {
       }
     }
 
-    // 2. Global Headless Concurrency Ceiling across all callers
+    // 2. Priority-aware Global Headless Concurrency Ceiling across all callers
+    //    (evicts idle Tier 2 background bulk sessions before touching Tier 1 normal or Tier 0 critical sessions)
     const headlessSessions = [];
     const lockedHeadlessSessions = [];
     for (const [id, session] of this.#agentSessions.entries()) {
@@ -3179,7 +3198,12 @@ class SessionManager {
       if (priorityLockedCodes.has(codeStr) || priorityLockedIds.has(id)) continue;
       const codeNum = Number(codeStr);
       if (Number.isInteger(codeNum) && codeNum >= 9000 && codeNum <= 9999) continue;
-      const item = { id, lastActive: Number(session.lastActivityAt || session.launchedAt || 0), agentOnly: true };
+      const sessTier = classifyHeadlessLaunchPriority({
+        profile: session.profile || { name: codeStr, id },
+        callerId: resolveSessionCallerId(session),
+        supportChatProtected: Boolean(session.supportChatProtected),
+      }).tier;
+      const item = { id, tier: sessTier, lastActive: Number(session.lastActivityAt || session.launchedAt || 0), agentOnly: true };
       if (lockedCodes.has(codeStr) || isExemptActiveChatOrTaskSession(session)) lockedHeadlessSessions.push(item);
       else headlessSessions.push(item);
     }
@@ -3199,12 +3223,36 @@ class SessionManager {
         session.headless = false;
         continue;
       }
-      const item = { id, lastActive: Number(session.lastActivityAt || session.launchedAt || 0), agentOnly: false };
+      const sessTier = classifyHeadlessLaunchPriority({
+        profile: session.profile || { name: codeStr, id },
+        callerId: resolveSessionCallerId(session),
+        supportChatProtected: Boolean(session.supportChatProtected),
+      }).tier;
+      const item = { id, tier: sessTier, lastActive: Number(session.lastActivityAt || session.launchedAt || 0), agentOnly: false };
       if (lockedCodes.has(codeStr) || isExemptActiveChatOrTaskSession(session)) lockedHeadlessSessions.push(item);
       else headlessSessions.push(item);
     }
-    headlessSessions.sort((a, b) => a.lastActive - b.lastActive);
-    lockedHeadlessSessions.sort((a, b) => a.lastActive - b.lastActive);
+    // Highest tier number (Tier 2 background) first, then oldest lastActive
+    const sortByPriorityEvict = (a, b) => (b.tier !== a.tier ? b.tier - a.tier : a.lastActive - b.lastActive);
+    headlessSessions.sort(sortByPriorityEvict);
+    lockedHeadlessSessions.sort(sortByPriorityEvict);
+
+    const SOFT_HEADLESS_WATERMARK = Math.max(16, Math.round(MAX_CONCURRENT_HEADLESS * 0.65));
+    const totalRunningHeadless = headlessSessions.length + lockedHeadlessSessions.length;
+    if (totalRunningHeadless >= SOFT_HEADLESS_WATERMARK) {
+      const idleBgCandidates = headlessSessions.filter(
+        (x) => x.tier >= PRIORITY_TIERS.BACKGROUND && now - x.lastActive >= 45_000,
+      );
+      const trimCount = Math.min(idleBgCandidates.length, totalRunningHeadless - SOFT_HEADLESS_WATERMARK + 1);
+      for (const item of idleBgCandidates.slice(0, trimCount)) {
+        await this.close(item.id, { agentOnly: item.agentOnly, ignoreIfUserInteractive: true, force: true }).catch(
+          () => undefined,
+        );
+        const idx = headlessSessions.indexOf(item);
+        if (idx >= 0) headlessSessions.splice(idx, 1);
+      }
+    }
+
     const allEvictCandidates = [...headlessSessions, ...lockedHeadlessSessions];
     if (allEvictCandidates.length < MAX_CONCURRENT_HEADLESS) return;
     const toEvict = allEvictCandidates.slice(0, allEvictCandidates.length - MAX_CONCURRENT_HEADLESS + 1);

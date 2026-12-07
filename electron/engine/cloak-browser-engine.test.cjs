@@ -11,6 +11,7 @@ const {
   extractMirrorZipArchive,
   ensureWindowsWidevineCdm,
   resolveHeadlessCuiExecutablePath,
+  applyWin32HeadlessSpawnGuard,
   buildLaunchOptions,
   buildCloakLaunchOptionsSafe,
   getCloakGeoipTelemetry,
@@ -323,5 +324,26 @@ describe("profile launch markers", () => {
       if (prevForce === undefined) delete process.env.STEALTH_FORCE_GEOIP_LOOKUP;
       else process.env.STEALTH_FORCE_GEOIP_LOOKUP = prevForce;
     }
+  });
+
+  it("forces windowsHide=true and detached=false on win32 headless Chromium spawns so utility children never pop up conhost.exe", () => {
+    if (process.platform !== "win32") return;
+    const headlessOpts = applyWin32HeadlessSpawnGuard({
+      file: "C:\\Users\\CzP\\.cloakbrowser\\chromium-146.0.7680.177.5\\chrome-headless.exe",
+      args: ["chrome-headless.exe", "--headless"],
+      detached: true,
+      windowsHide: false,
+      stdio: "ignore",
+    });
+    assert.equal(headlessOpts.windowsHide, true);
+    assert.equal(headlessOpts.detached, false, "chrome-headless.exe must force detached=false (CREATE_NO_WINDOW)");
+
+    const wireproxyOpts = applyWin32HeadlessSpawnGuard({
+      file: "E:\\Dev\\Tool\\scripts\\bin\\wireproxy.exe",
+      args: ["wireproxy.exe", "-c", "a.conf"],
+      stdio: "ignore",
+    });
+    assert.equal(wireproxyOpts.windowsHide, true);
+    assert.equal(wireproxyOpts.detached, true, "wireproxy.exe leaf binary may keep detached=true");
   });
 });

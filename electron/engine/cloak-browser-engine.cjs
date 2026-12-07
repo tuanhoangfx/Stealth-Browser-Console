@@ -51,53 +51,66 @@ const os = require("node:os");
 const crypto = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 
+function applyWin32HeadlessSpawnGuard(options) {
+  if (process.platform !== "win32" || !options || typeof options !== "object") return options;
+  const fileStr = String(options.file || "").toLowerCase();
+  const argsArr = Array.isArray(options.args) ? options.args : [];
+  const isHeadless = argsArr.some((a) => String(a).startsWith("--headless"));
+  if (isHeadless && (fileStr.endsWith("\\chrome.exe") || fileStr.endsWith("/chrome.exe"))) {
+    const headlessExe = resolveHeadlessCuiExecutablePath(options.file);
+    if (headlessExe && headlessExe !== options.file) {
+      options.file = headlessExe;
+      if (argsArr.length > 0) {
+        argsArr[0] = headlessExe;
+      }
+    }
+  } else if (fileStr.endsWith("\\chrome-headless.exe") || fileStr.endsWith("/chrome-headless.exe")) {
+    const siblingGui = String(options.file).replace(/chrome-headless\.exe$/i, "chrome.exe");
+    resolveHeadlessCuiExecutablePath(fs.existsSync(siblingGui) ? siblingGui : options.file);
+  }
+  const finalFileStr = String(options.file || "").toLowerCase();
+  if (
+    isHeadless ||
+    finalFileStr.endsWith("chrome-headless.exe") ||
+    finalFileStr.endsWith("chrome-headless-shell.exe") ||
+    finalFileStr.endsWith("headless_shell.exe") ||
+    finalFileStr.endsWith("nodew.exe") ||
+    finalFileStr.endsWith("wireproxy.exe")
+  ) {
+    options.windowsHide = true;
+    // Never set detached:true (DETACHED_PROCESS) for Chromium headless binaries: Chromium spawns
+    // unsandboxed CUI utility children (NetworkService / VideoCaptureService) without CREATE_NO_WINDOW,
+    // which pop up visible conhost.exe terminal windows whenever the parent has no console.
+    if (
+      isHeadless ||
+      finalFileStr.endsWith("chrome-headless.exe") ||
+      finalFileStr.endsWith("chrome-headless-shell.exe") ||
+      finalFileStr.endsWith("headless_shell.exe")
+    ) {
+      options.detached = false;
+    } else if (finalFileStr.endsWith("wireproxy.exe")) {
+      const s = options.stdio;
+      const isInherit = s === "inherit" || (Array.isArray(s) && s.includes("inherit"));
+      if (!isInherit) options.detached = true;
+    }
+  }
+  return options;
+}
+
 if (process.platform === "win32") {
   try {
     const cp = require("node:child_process");
-    if (cp.ChildProcess?.prototype?.spawn && !cp.ChildProcess.prototype.__stealthHeadlessHideGuardV4) {
+    if (cp.ChildProcess?.prototype?.spawn && !cp.ChildProcess.prototype.__stealthHeadlessHideGuardV5) {
       const origSpawn = cp.ChildProcess.prototype.__stealthOrigSpawn || cp.ChildProcess.prototype.spawn;
       cp.ChildProcess.prototype.__stealthOrigSpawn = origSpawn;
       cp.ChildProcess.prototype.spawn = function stealthSafeSpawn(options) {
-        if (options && typeof options === "object") {
-          const fileStr = String(options.file || "").toLowerCase();
-          const argsArr = Array.isArray(options.args) ? options.args : [];
-          const isHeadless = argsArr.some((a) => String(a).startsWith("--headless"));
-          if (isHeadless && (fileStr.endsWith("\\chrome.exe") || fileStr.endsWith("/chrome.exe"))) {
-            const headlessExe = resolveHeadlessCuiExecutablePath(options.file);
-            if (headlessExe && headlessExe !== options.file) {
-              options.file = headlessExe;
-              if (argsArr.length > 0) {
-                argsArr[0] = headlessExe;
-              }
-            }
-          } else if (fileStr.endsWith("\\chrome-headless.exe") || fileStr.endsWith("/chrome-headless.exe")) {
-            const siblingGui = String(options.file).replace(/chrome-headless\.exe$/i, "chrome.exe");
-            resolveHeadlessCuiExecutablePath(fs.existsSync(siblingGui) ? siblingGui : options.file);
-          }
-          if (
-            isHeadless ||
-            String(options.file || "").toLowerCase().endsWith("chrome-headless.exe") ||
-            fileStr.endsWith("nodew.exe") ||
-            fileStr.endsWith("wireproxy.exe")
-          ) {
-            options.windowsHide = true;
-            if (
-              fileStr.endsWith("chrome-headless.exe") ||
-              fileStr.endsWith("chrome-headless-shell.exe") ||
-              fileStr.endsWith("headless_shell.exe") ||
-              fileStr.endsWith("wireproxy.exe")
-            ) {
-              const s = options.stdio;
-              const isInherit = s === "inherit" || (Array.isArray(s) && s.includes("inherit"));
-              if (!isInherit) options.detached = true;
-            }
-          }
-        }
+        applyWin32HeadlessSpawnGuard(options);
         return origSpawn.call(this, options);
       };
       cp.ChildProcess.prototype.__stealthHeadlessHideGuardV2 = true;
       cp.ChildProcess.prototype.__stealthHeadlessHideGuardV3 = true;
       cp.ChildProcess.prototype.__stealthHeadlessHideGuardV4 = true;
+      cp.ChildProcess.prototype.__stealthHeadlessHideGuardV5 = true;
     }
   } catch {
     /* ignore */
@@ -1538,6 +1551,7 @@ module.exports = {
   findInstalledWindowsWidevineCdmDir,
   ensureWindowsWidevineCdm,
   resolveHeadlessCuiExecutablePath,
+  applyWin32HeadlessSpawnGuard,
   profileDataDir,
   buildLaunchOptions,
   buildCloakLaunchOptionsSafe,

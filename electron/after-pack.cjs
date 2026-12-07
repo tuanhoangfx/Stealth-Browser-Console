@@ -40,6 +40,24 @@ exports.default = async function afterPack(context) {
     }
   }
   const projectDir = context.packager.projectDir;
+  const sharedScriptsLib = path.resolve(projectDir, "..", "scripts", "lib");
+  const destScriptsLib = path.join(resDir, "scripts", "lib");
+  if (fs.existsSync(sharedScriptsLib)) {
+    fs.mkdirSync(destScriptsLib, { recursive: true });
+    for (const helperFile of [
+      "preload-windows-hide.cjs",
+      "win-shell-env.cjs",
+      "win-hidden-detach-runner.cjs",
+      "read-env-file.cjs",
+      "ensure-hidden-console.mjs",
+    ]) {
+      const srcHelper = path.join(sharedScriptsLib, helperFile);
+      if (fs.existsSync(srcHelper)) {
+        fs.copyFileSync(srcHelper, path.join(destScriptsLib, helperFile));
+      }
+    }
+    console.log("[afterPack] bundled shared zero-popup helpers → resources/scripts/lib");
+  }
   const srcRoot = path.join(projectDir, "electron", "packaged-node_modules", "node_modules");
   const destRoot = path.join(context.appOutDir, "resources", "app.asar.unpacked", "node_modules");
 

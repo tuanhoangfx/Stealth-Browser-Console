@@ -1,6 +1,36 @@
 {
-  "generatedAt": "2026-12-07T10:06:58.675Z",
+  "generatedAt": "2026-12-07T16:46:29.677Z",
   "entries": [
+    {
+      "version": "9.2.626",
+      "date": "2026-12-07",
+      "at": "2026-12-07T22:09:00+07:00",
+      "title": "Sync Zero-Kill hot-patch & eliminate background WMI/console spawn leaks",
+      "bullets": [
+        "Unify preload-windows-hide V2 across ensure-packaged-module-paths, stealth-background-supervisors, android-bridge-loader, agent-worker-memory-guard, read-env-file, and ensure-hidden-console; eliminate explorer/WMI PowerShell spawn storms and detach WMI SW_HIDE consoles immediately."
+      ],
+      "kind": "improve",
+      "userTitle": "Sync Zero-Kill hot-patch & eliminate background WMI console spawn leaks",
+      "userSummary": "",
+      "userHighlights": [
+        "Unify preload-windows-hide V2 across ensure-packaged-module-paths, stealth-background-supervisors…"
+      ]
+    },
+    {
+      "version": "9.2.625",
+      "date": "2026-12-07",
+      "at": "2026-12-07T21:52:00+07:00",
+      "title": "Fix headless Chromium detached=true conhost popup spam",
+      "bullets": [
+        "Force detached=false and windowsHide=true (CREATE_NO_WINDOW) for chrome-headless/chrome-headless-shell/headless_shell across preload-windows-hide, cloak-browser-engine, win-hidden-detach-runner, and win-shell-env; wrap async spawn/execFile/exec/fork before Node normalizeSpawnArguments."
+      ],
+      "kind": "fix",
+      "userTitle": "Fix headless Chromium detached=true conhost popup spam",
+      "userSummary": "",
+      "userHighlights": [
+        "Force detached=false and windows Hide=true for chrome-headless chrome-headless-shell headless she…"
+      ]
+    },
     {
       "version": "9.2.624",
       "date": "2026-12-07",
@@ -149,36 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Cache per-PID Chrome command lines and coalesce force Fresh scans in profile-browser-orphan, adop…"
-      ]
-    },
-    {
-      "version": "9.2.614",
-      "date": "2026-12-05",
-      "at": "2026-12-05T04:35:00+07:00",
-      "title": "Enforce default google.com startupUrl against agent/daemon overwrites",
-      "bullets": [
-        "Block automated HTTP PATCH / agent requests from overwriting profile startupUrl away from https://www.google.com/ (auto-healing polluted URLs and rejecting 8xxx customer profile mutations), align E0001 smoke seeds, and restore all non-8xxx profiles to google.com"
-      ],
-      "kind": "improve",
-      "userTitle": "Enforce default google.com startup Url against agent daemon overwrites",
-      "userSummary": "",
-      "userHighlights": [
-        "Block automated HTTP PATCH agent requests from overwriting profile startup Url away from https: w…"
-      ]
-    },
-    {
-      "version": "9.2.612",
-      "date": "2026-12-05",
-      "at": "2026-12-05T02:29:00+07:00",
-      "title": "Harden Prod exe stability, debounce renderer unresponsive reload & preserve Monitor 1 windows",
-      "bullets": [
-        "Debounce transient renderer unresponsive events (60s with responsive cancel) in electron/main.cjs so brief UI pauses never wipe and reload the desktop console, isolate :6004 worker .pid ownership from duplicate spawns, stop background bulk-worker spawn storms, break away from Windows Job Objects on KeepAlive relaunches, and keep Monitor 1 Taskbar PWA & customer windows on their current display."
-      ],
-      "kind": "improve",
-      "userTitle": "Harden Prod exe stability, debounce renderer unresponsive reload & pr…",
-      "userSummary": "",
-      "userHighlights": [
-        "Debounce transient renderer unresponsive events in so brief UI pauses never wipe and reload the d…"
       ]
     }
   ]

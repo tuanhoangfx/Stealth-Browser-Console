@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-07 - Sync Zero-Kill hot-patch & eliminate background WMI/console spawn leaks
+
+- Version: `9.2.626`
+- Timestamp: 2026-12-07 22:09 (UTC+7)
+- Type: Patch
+- Status: Committed
+
+### Changes
+
+- Unify preload-windows-hide V2 across ensure-packaged-module-paths, stealth-background-supervisors, android-bridge-loader, agent-worker-memory-guard, read-env-file, and ensure-hidden-console; eliminate explorer/WMI PowerShell spawn storms and detach WMI SW_HIDE consoles immediately.
+
+### Verification
+
+- cloak-browser-engine.test.cjs + verify-zero-popup-runtime + desktop-exe-ssot hot-patch PASS
+
+---
+## 2026-12-07 - Fix headless Chromium detached=true conhost popup spam
+
+- Version: `9.2.625`
+- Timestamp: 2026-12-07 21:52 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Force detached=false and windowsHide=true (CREATE_NO_WINDOW) for chrome-headless/chrome-headless-shell/headless_shell across preload-windows-hide, cloak-browser-engine, win-hidden-detach-runner, and win-shell-env; wrap async spawn/execFile/exec/fork before Node normalizeSpawnArguments.
+
+### Verification
+
+- cloak-browser-engine.test.cjs 12/12 + verify-zero-popup-spawn-ssot + verify-zero-popup-runtime + verify-windows-hidden-spawn PASS
+
+---
 ## 2026-12-07 - Isolate deferred-queue-drainer unit test from host daemon PID
 
 - Version: `9.2.624`

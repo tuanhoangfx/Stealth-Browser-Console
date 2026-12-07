@@ -72,12 +72,19 @@ function ensureP0002BulkWorkersRunningOffMain() {
     }
     try {
       const { spawn } = require("node:child_process");
+      const preloadPath = "E:\\Dev\\Tool\\scripts\\lib\\preload-windows-hide.cjs";
       return (cmd, args, cwd, logFile) => {
         const out = fs.openSync(logFile, "a");
         try {
-          const child = spawn(cmd, args, {
+          const fullArgs =
+            process.platform === "win32" &&
+            /(?:^|[\\/])node\.exe$/i.test(String(cmd || "")) &&
+            fs.existsSync(preloadPath)
+              ? ["--require", preloadPath, ...args]
+              : args;
+          const child = spawn(cmd, fullArgs, {
             cwd,
-            detached: true,
+            detached: process.platform !== "win32",
             windowsHide: true,
             stdio: ["ignore", out, out],
           });

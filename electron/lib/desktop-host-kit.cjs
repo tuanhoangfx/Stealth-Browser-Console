@@ -14,12 +14,155 @@
  * 5. Preload `HubDesktopUpdateBridge` factory (`createPreloadUpdateBridge`).
  */
 
-const { spawn, spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const https = require("node:https");
+const Module = require("node:module");
 const path = require("node:path");
+
+function resolveDesktopPreloadWindowsHidePath(opts = {}) {
+  if (process.platform !== "win32") return "";
+  const resourcesDir =
+    opts.resourcesDir || (typeof process.resourcesPath === "string" ? process.resourcesPath : "");
+  const productRoot = opts.productRoot || "";
+  const envHint = String(process.env.HUB_PRELOAD_WINDOWS_HIDE || "").trim();
+  const candidates = [
+    envHint,
+    resourcesDir ? path.join(resourcesDir, "scripts", "lib", "preload-windows-hide.cjs") : "",
+    resourcesDir ? path.join(resourcesDir, "hot-patch", "scripts", "lib", "preload-windows-hide.cjs") : "",
+    productRoot ? path.resolve(productRoot, "..", "scripts", "lib", "preload-windows-hide.cjs") : "",
+    path.resolve(__dirname, "..", "..", "scripts", "lib", "preload-windows-hide.cjs"),
+    path.resolve(__dirname, "..", "..", "..", "scripts", "lib", "preload-windows-hide.cjs"),
+    path.resolve(__dirname, "..", "..", "Tool", "scripts", "lib", "preload-windows-hide.cjs"),
+    "E:\\Dev\\Tool\\scripts\\lib\\preload-windows-hide.cjs",
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch {
+      /* ignore */
+    }
+  }
+  return "";
+}
+
+function ensureDesktopWindowsHideGuard(opts = {}) {
+  if (process.platform !== "win32" || process.env.FORCE_VISIBLE_CONSOLE === "1") {
+    return { installed: false, source: "skipped" };
+  }
+  const cp = require("node:child_process");
+  const preloadPath = resolveDesktopPreloadWindowsHidePath(opts);
+  if (preloadPath && !cp.__windowsHideGuardV2Installed) {
+    try {
+      require(preloadPath);
+      if (cp.__windowsHideGuardV2Installed) {
+        return { installed: true, source: preloadPath };
+      }
+    } catch {
+      /* fall through to self-contained V2 fallback */
+    }
+  }
+  if (!cp.__windowsHideGuardV2Installed) {
+    try {
+      const hasInherit = (o) =>
+        o && (o.stdio === "inherit" || (Array.isArray(o.stdio) && o.stdio.includes("inherit")));
+      if (cp.ChildProcess?.prototype?.spawn) {
+        const origProtoSpawn = cp.ChildProcess.prototype.spawn;
+        cp.ChildProcess.prototype.spawn = function safeDesktopProtoSpawn(options) {
+          if (options && typeof options === "object") {
+            if (options.windowsHide === undefined) options.windowsHide = true;
+            const f = String(options.file || "");
+            const isChromiumHeadless =
+              /(?:^|[\\/])(?:chrome-headless\.exe|chrome-headless-shell\.exe|headless_shell\.exe)$/i.test(f) ||
+              (/[\\/]chrome\.exe$/i.test(f) &&
+                Array.isArray(options.args) &&
+                options.args.some((a) => typeof a === "string" && /^--headless(?:=|$)/i.test(a)));
+            if (isChromiumHeadless && !hasInherit(options)) {
+              options.windowsHide = true;
+              options.detached = false;
+            }
+          }
+          return origProtoSpawn.call(this, options);
+        };
+      }
+      const injectAsyncHide = (args) => {
+        if (args.length === 1) return [args[0], { windowsHide: true }];
+        if (args.length === 2) {
+          if (Array.isArray(args[1])) return [args[0], args[1], { windowsHide: true }];
+          if (typeof args[1] === "function") return [args[0], { windowsHide: true }, args[1]];
+          if (args[1] && typeof args[1] === "object") {
+            return [args[0], { ...args[1], windowsHide: args[1].windowsHide === undefined ? true : args[1].windowsHide }];
+          }
+          return [args[0], args[1], { windowsHide: true }];
+        }
+        if (args.length >= 3) {
+          const out = [...args];
+          if (Array.isArray(out[1])) {
+            if (typeof out[2] === "function") out.splice(2, 0, { windowsHide: true });
+            else if (out[2] && typeof out[2] === "object") {
+              out[2] = { ...out[2], windowsHide: out[2].windowsHide === undefined ? true : out[2].windowsHide };
+            } else if (out[2] === undefined) out[2] = { windowsHide: true };
+          } else if (out[1] && typeof out[1] === "object") {
+            out[1] = { ...out[1], windowsHide: out[1].windowsHide === undefined ? true : out[1].windowsHide };
+          } else if (out[1] === undefined) out[1] = { windowsHide: true };
+          return out;
+        }
+        return args;
+      };
+      for (const fnName of ["spawn", "execFile", "exec", "fork"]) {
+        if (typeof cp[fnName] === "function") {
+          const origFn = cp[fnName];
+          cp[fnName] = function safeDesktopAsyncSpawn(...callArgs) {
+            return origFn.apply(this, injectAsyncHide(callArgs));
+          };
+        }
+      }
+      const withSyncHide = (origFn) =>
+        function safeDesktopSyncSpawn(file, args, options) {
+          if (Array.isArray(args)) {
+            const nextOpts =
+              options && typeof options === "object"
+                ? { ...options, windowsHide: options.windowsHide === undefined ? true : options.windowsHide }
+                : { windowsHide: true };
+            return origFn.call(this, file, args, nextOpts);
+          }
+          if (args && typeof args === "object") {
+            return origFn.call(this, file, {
+              ...args,
+              windowsHide: args.windowsHide === undefined ? true : args.windowsHide,
+            });
+          }
+          return origFn.call(this, file, { windowsHide: true });
+        };
+      if (typeof cp.spawnSync === "function") cp.spawnSync = withSyncHide(cp.spawnSync);
+      if (typeof cp.execFileSync === "function") cp.execFileSync = withSyncHide(cp.execFileSync);
+      if (typeof cp.execSync === "function") {
+        const origExecSync = cp.execSync;
+        cp.execSync = function safeDesktopExecSync(command, options) {
+          const nextOpts =
+            options && typeof options === "object"
+              ? { ...options, windowsHide: options.windowsHide === undefined ? true : options.windowsHide }
+              : { windowsHide: true };
+          return origExecSync.call(this, command, nextOpts);
+        };
+      }
+      cp.__windowsHideGuardInstalled = true;
+      cp.__windowsHideGuardV2Installed = true;
+      if (typeof Module.syncBuiltinESMExports === "function") {
+        Module.syncBuiltinESMExports();
+      }
+      return { installed: true, source: "inline-v2-fallback" };
+    } catch {
+      return { installed: false, source: "error" };
+    }
+  }
+  return { installed: true, source: preloadPath || "already-installed" };
+}
+
+ensureDesktopWindowsHideGuard();
+
+const { spawn, spawnSync } = require("node:child_process");
 
 function compareSemver(a, b) {
   const pa = String(a || "")
@@ -966,11 +1109,17 @@ function buildPackagedHostNodeEnv(baseEnv = process.env, opts = {}) {
     }
     env.NODE_PATH = merged.join(path.delimiter);
   }
+  if (process.platform === "win32" && env.FORCE_VISIBLE_CONSOLE !== "1") {
+    const preloadPath = resolveDesktopPreloadWindowsHidePath({ resourcesDir, productRoot });
+    if (preloadPath) {
+      env.HUB_PRELOAD_WINDOWS_HIDE = preloadPath;
+    }
+  }
   return env;
 }
 
 /**
- * Spawns a hidden detached Node helper on `will-quit` when `<resourcesDir>/app.asar.staged` exists.
+ * Spawns a hidden Node helper on `will-quit` when `<resourcesDir>/app.asar.staged` exists.
  * Waits for Electron exit/unlock, verifies ASAR header magic & `.sha256.json`, backs up `app.asar.prev`,
  * swaps `app.asar.staged` -> `app.asar`, and cleans up staged metadata.
  */
@@ -984,8 +1133,13 @@ function scheduleStagedAsarSwapOnQuit(opts = {}) {
   const backupAsar = path.join(resourcesDir, "app.asar.prev");
   try {
     if (!fs.existsSync(stagedAsar) || !fs.existsSync(targetAsar)) return false;
-    const nodewCandidate = opts.nodeExe || "E:\\Dev\\.tools\\nodew.exe";
-    const exe = fs.existsSync(nodewCandidate) ? nodewCandidate : process.execPath;
+    const nodeCuiCandidate = opts.nodeExe || "E:\\Dev\\.tools\\node-v22\\node.exe";
+    const nodewFallback = "E:\\Dev\\.tools\\nodew.exe";
+    const exe = fs.existsSync(nodeCuiCandidate)
+      ? nodeCuiCandidate
+      : fs.existsSync(nodewFallback)
+        ? nodewFallback
+        : process.execPath;
     const inline = `
       setTimeout(() => {
         const fs = require("fs");
@@ -1050,9 +1204,10 @@ function scheduleStagedAsarSwapOnQuit(opts = {}) {
       }, 700);
     `;
     const exeDir = path.dirname(exe);
+    const isCuiNode = /(?:^|[\\/])node\.exe$/i.test(String(exe));
     const child = spawn(exe, ["-e", inline], {
       cwd: fs.existsSync(exeDir) ? exeDir : undefined,
-      detached: true,
+      detached: process.platform !== "win32" || !isCuiNode,
       stdio: "ignore",
       windowsHide: true,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
@@ -1788,6 +1943,8 @@ function applyDesktopLoginItemSafely(app, opts = {}) {
 }
 
 module.exports = {
+  resolveDesktopPreloadWindowsHidePath,
+  ensureDesktopWindowsHideGuard,
   compareSemver,
   parseLatestYml,
   hasPackagedAppUpdateYml,

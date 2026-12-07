@@ -67,16 +67,40 @@ try {
   /* ignore */
 }
 
-// Enforce windowsHide: true across child_process and ensure chrome-headless-shell.exe / chrome-headless.exe use IMAGE_SUBSYSTEM_WINDOWS_CUI (3)
+// Enforce windowsHide: true across child_process (via SSOT preload-windows-hide.cjs first)
+// and ensure chrome-headless-shell.exe / chrome-headless.exe use IMAGE_SUBSYSTEM_WINDOWS_CUI (3).
 if (process.platform === "win32" && process.env.FORCE_VISIBLE_CONSOLE !== "1") {
   try {
+    const preloadCandidates = [
+      typeof process.resourcesPath === "string" && process.resourcesPath
+        ? path.join(process.resourcesPath, "scripts", "lib", "preload-windows-hide.cjs")
+        : "",
+      path.resolve(__dirname, "..", "..", "..", "scripts", "lib", "preload-windows-hide.cjs"),
+      "E:\\Dev\\Tool\\scripts\\lib\\preload-windows-hide.cjs",
+    ].filter(Boolean);
+    for (const candidate of preloadCandidates) {
+      if (fs.existsSync(candidate)) {
+        require(candidate);
+        break;
+      }
+    }
     const cp = require("node:child_process");
-    if (!cp.__windowsHideGuardInstalled) {
+    if (!cp.__windowsHideGuardV2Installed && !cp.__windowsHideGuardInstalled) {
       if (cp.ChildProcess && cp.ChildProcess.prototype && typeof cp.ChildProcess.prototype.spawn === "function") {
         const origProtoSpawn = cp.ChildProcess.prototype.spawn;
         cp.ChildProcess.prototype.spawn = function safeProtoSpawn(options) {
           if (options && typeof options === "object") {
-            options.windowsHide = true;
+            if (options.windowsHide === undefined) options.windowsHide = true;
+            const f = String(options.file || "");
+            const isChromiumHeadless =
+              /(?:^|[\\/])(?:chrome-headless\.exe|chrome-headless-shell\.exe|headless_shell\.exe)$/i.test(f) ||
+              (/[\\/]chrome\.exe$/i.test(f) &&
+                Array.isArray(options.args) &&
+                options.args.some((a) => typeof a === "string" && /^--headless(?:=|$)/i.test(a)));
+            if (isChromiumHeadless) {
+              options.windowsHide = true;
+              options.detached = false;
+            }
           }
           return origProtoSpawn.call(this, options);
         };
@@ -85,11 +109,16 @@ if (process.platform === "win32" && process.env.FORCE_VISIBLE_CONSOLE !== "1") {
         function safeSyncSpawn(file, args, options) {
           if (Array.isArray(args)) {
             const nextOpts =
-              options && typeof options === "object" ? { ...options, windowsHide: true } : { windowsHide: true };
+              options && typeof options === "object"
+                ? { ...options, windowsHide: options.windowsHide === undefined ? true : options.windowsHide }
+                : { windowsHide: true };
             return origFn.call(this, file, args, nextOpts);
           }
           if (args && typeof args === "object") {
-            return origFn.call(this, file, { ...args, windowsHide: true });
+            return origFn.call(this, file, {
+              ...args,
+              windowsHide: args.windowsHide === undefined ? true : args.windowsHide,
+            });
           }
           return origFn.call(this, file, { windowsHide: true });
         };
@@ -99,7 +128,9 @@ if (process.platform === "win32" && process.env.FORCE_VISIBLE_CONSOLE !== "1") {
         const origExecSync = cp.execSync;
         cp.execSync = function safeExecSync(command, options) {
           const nextOpts =
-            options && typeof options === "object" ? { ...options, windowsHide: true } : { windowsHide: true };
+            options && typeof options === "object"
+              ? { ...options, windowsHide: options.windowsHide === undefined ? true : options.windowsHide }
+              : { windowsHide: true };
           return origExecSync.call(this, command, nextOpts);
         };
       }

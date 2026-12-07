@@ -509,16 +509,41 @@ function ensureP0002BulkWorkersRunning() {
         }
       }
       if (!alive) {
-        const { spawn } = require("node:child_process");
-        const child = spawn(workerExe, [d.scriptPath], {
-          cwd: p0002Root,
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
-        });
-        child.on("error", () => {});
-        child.unref();
-        restarted.push({ name: d.name, pid: child.pid });
+        let spawnedPid = 0;
+        const wsShell = "E:\\Dev\\Tool\\scripts\\lib\\win-shell-env.cjs";
+        if (process.platform === "win32" && fs.existsSync(wsShell)) {
+          try {
+            const { startHiddenDetachedProcess } = require(wsShell);
+            if (typeof startHiddenDetachedProcess === "function") {
+              spawnedPid =
+                startHiddenDetachedProcess({
+                  command: workerExe,
+                  args: [d.scriptPath],
+                  cwd: p0002Root,
+                }) || 0;
+            }
+          } catch {
+            spawnedPid = 0;
+          }
+        }
+        if (!spawnedPid) {
+          const { spawn } = require("node:child_process");
+          const preloadPath = "E:\\Dev\\Tool\\scripts\\lib\\preload-windows-hide.cjs";
+          const spawnArgs =
+            process.platform === "win32" && fs.existsSync(preloadPath)
+              ? ["--require", preloadPath, d.scriptPath]
+              : [d.scriptPath];
+          const child = spawn(workerExe, spawnArgs, {
+            cwd: p0002Root,
+            detached: process.platform !== "win32",
+            stdio: "ignore",
+            windowsHide: true,
+          });
+          child.on("error", () => {});
+          child.unref();
+          spawnedPid = child.pid || 0;
+        }
+        if (spawnedPid) restarted.push({ name: d.name, pid: spawnedPid });
       }
     } catch {
       /* ignore */
@@ -728,7 +753,14 @@ async function runWorkerGuardSweep({
   }
   const protectedCodes = readProtectedCrossProcessAgentCodes(now);
 
-  // 1. Reap idle headless sessions (> maxIdleMs), strictly skipping active/priority locked or Support-Chat profiles
+  const {
+    PRIORITY_TIERS,
+    classifyHeadlessLaunchPriority,
+    resolvePerCallerCapForTier,
+    resolveIdleTtlForTier,
+  } = require("./headless-launch-scheduler.cjs");
+
+  // 1. Reap idle headless sessions (> tier-aware maxIdleMs), strictly skipping active/priority locked or Support-Chat profiles
   let normalizeCaller = (v) => String(v || "").trim() || "agent:inline";
   try {
     const { normalizeAgentCallerId } = require("./agent-smoke-context.cjs");
@@ -778,6 +810,12 @@ async function runWorkerGuardSweep({
     const code = extractSessionProfileCode(s);
     const normCallerId = normalizeCaller(s.callerId);
     const supportChatProtected = Boolean(s.supportChatProtected);
+    const prioInfo = classifyHeadlessLaunchPriority({
+      profile: s,
+      callerId: normCallerId,
+      supportChatProtected,
+      priorityLocked: Boolean(protectedCodes.has(id) || (code && protectedCodes.has(code))),
+    });
     const inlinePidMatch = normCallerId.match(/^agent:inline-(\d+)$/);
     const inlineCallerDead = Boolean(inlinePidMatch && !isPidAliveWin(Number(inlinePidMatch[1])));
     const isLocked = inlineCallerDead
@@ -797,7 +835,7 @@ async function runWorkerGuardSweep({
       ? Math.max(maxIdleMs, SUPPORT_CHAT_EXTENDED_IDLE_MS)
       : inlineCallerDead
         ? 10_000
-        : maxIdleMs;
+        : resolveIdleTtlForTier(prioInfo.tier, maxIdleMs);
     if (!isLocked && idleMs > effectiveMaxIdleMs) {
       if (
         isCustomer8xxxProfileCode(code) ||
@@ -809,6 +847,8 @@ async function runWorkerGuardSweep({
           profileId: id,
           code,
           callerId: normCallerId,
+          priorityTier: prioInfo.tier,
+          priorityName: prioInfo.tierName,
           supportChatProtected,
           lastActive,
           idleMs,
@@ -824,6 +864,7 @@ async function runWorkerGuardSweep({
           profileId: id,
           code,
           callerId: normCallerId,
+          priorityTier: prioInfo.tier,
           reason: inlineCallerDead ? "dead_inline_caller" : "idle_timeout",
           idleMs,
         });
@@ -836,6 +877,8 @@ async function runWorkerGuardSweep({
         profileId: id,
         code,
         callerId: normCallerId,
+        priorityTier: prioInfo.tier,
+        priorityName: prioInfo.tierName,
         supportChatProtected,
         lastActive,
         idleMs,
@@ -844,11 +887,7 @@ async function runWorkerGuardSweep({
     }
   }
 
-  // 1b. Enforce MAX_PER_CALLER = 8 per canonical callerId (never evicting supportChatProtected, locked, or reserved user profiles)
-  const MAX_PER_CALLER = Math.max(
-    1,
-    Math.min(20, Number(process.env.STEALTH_MAX_HEADLESS_PER_CALLER || 8) || 8),
-  );
+  // 1b. Enforce tier-aware per-caller concurrency cap (Tier 0/1 = 8, Tier 2 background bulk = 4)
   const byCallerMap = new Map();
   for (const item of stillActive) {
     const cid = item.callerId || "agent:inline";
@@ -857,7 +896,12 @@ async function runWorkerGuardSweep({
   }
   const callerEvictedIds = new Set();
   for (const [cid, list] of byCallerMap.entries()) {
-    if (list.length <= MAX_PER_CALLER) continue;
+    const callerTier = list.reduce(
+      (minTier, it) => Math.min(minTier, typeof it.priorityTier === "number" ? it.priorityTier : PRIORITY_TIERS.NORMAL),
+      PRIORITY_TIERS.BACKGROUND,
+    );
+    const maxForCaller = resolvePerCallerCapForTier(callerTier, { maxStandard: 8, maxBackground: 4 });
+    if (list.length <= maxForCaller) continue;
     const evictable = list.filter(
       (x) =>
         !x.supportChatProtected &&
@@ -866,7 +910,7 @@ async function runWorkerGuardSweep({
     );
     if (evictable.length === 0) continue;
     evictable.sort((a, b) => a.lastActive - b.lastActive);
-    const excessCount = Math.min(evictable.length, list.length - MAX_PER_CALLER);
+    const excessCount = Math.min(evictable.length, list.length - maxForCaller);
     const toEvict = evictable.slice(0, excessCount);
     for (const victim of toEvict) {
       try {
@@ -878,8 +922,9 @@ async function runWorkerGuardSweep({
           profileId: victim.profileId,
           code: victim.code,
           callerId: cid,
+          priorityTier: victim.priorityTier,
           reason: "caller_cap_exceeded",
-          maxPerCaller: MAX_PER_CALLER,
+          maxPerCaller: maxForCaller,
         });
       } catch {
         /* ignore */
@@ -894,9 +939,53 @@ async function runWorkerGuardSweep({
     }
   }
 
-  // 2. Enforce RAM ceiling across remaining headless sessions (evict unlocked sessions first)
+  // 1c. Soft-watermark trim: above 26 active headless sessions, proactively trim idle Tier 2 background sessions (>=45s idle)
+  const softWatermark = Math.max(16, Number(process.env.STEALTH_SOFT_HEADLESS_WATERMARK || 26) || 26);
+  if (stillActive.length > softWatermark) {
+    const bgIdleEvictable = stillActive
+      .filter(
+        (x) =>
+          (x.priorityTier ?? PRIORITY_TIERS.NORMAL) >= PRIORITY_TIERS.BACKGROUND &&
+          Number(x.idleMs || 0) >= 45_000 &&
+          !x.supportChatProtected &&
+          !x.isLocked &&
+          !isProtectedUserOrHeadedSession(sessionManager, x, x.profileId, x.code),
+      )
+      .sort((a, b) => a.lastActive - b.lastActive);
+    const trimCount = Math.min(bgIdleEvictable.length, stillActive.length - softWatermark);
+    const trimmedIds = new Set();
+    for (const victim of bgIdleEvictable.slice(0, trimCount)) {
+      try {
+        await closeHeadlessSession(victim.profileId, victim.code, false);
+        sessionActivityMap.delete(victim.profileId);
+        trimmedIds.add(victim.profileId);
+        guardState.totalIdleEvicted += 1;
+        evicted.push({
+          profileId: victim.profileId,
+          code: victim.code,
+          callerId: victim.callerId,
+          priorityTier: victim.priorityTier,
+          reason: "background_soft_watermark",
+        });
+      } catch {
+        /* ignore */
+      }
+    }
+    if (trimmedIds.size > 0) {
+      for (let i = stillActive.length - 1; i >= 0; i -= 1) {
+        if (trimmedIds.has(stillActive[i].profileId)) {
+          stillActive.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  // 2. Enforce RAM ceiling across remaining headless sessions (evict unlocked Tier 2 background -> Tier 1 -> Tier 0)
   stillActive.sort((a, b) => {
     if (Boolean(a.isLocked) !== Boolean(b.isLocked)) return a.isLocked ? 1 : -1;
+    const ta = typeof a.priorityTier === "number" ? a.priorityTier : PRIORITY_TIERS.NORMAL;
+    const tb = typeof b.priorityTier === "number" ? b.priorityTier : PRIORITY_TIERS.NORMAL;
+    if (ta !== tb) return tb - ta;
     return a.lastActive - b.lastActive;
   });
   let totalRamMb = measureHeadlessChromeRamMb(stillActive);
@@ -929,10 +1018,14 @@ async function runWorkerGuardSweep({
   guardState.lastSweepAt = new Date(now).toISOString();
   guardState.lastTotalHeadlessRamMb = totalRamMb;
   guardState.lastRunningHeadlessCount = stillActive.length;
+  guardState.launchScheduler =
+    typeof sessionManager?.getLaunchSchedulerStats === "function" ? sessionManager.getLaunchSchedulerStats() : null;
   guardState.activeHeadlessSessions = stillActive.map((s) => ({
     id: s.profileId,
     code: s.code || extractSessionProfileCode(s) || s.name || s.profileId,
     callerId: String(s.callerId || "default-agent"),
+    priorityTier: typeof s.priorityTier === "number" ? s.priorityTier : 1,
+    priorityName: s.priorityName || "normal",
     idleMs: Number(s.idleMs || 0),
     ramMb: Number(s.ramMb || 0),
     rootPid: s.rootPid || null,
@@ -1080,7 +1173,13 @@ function getWorkerGuardState(sessionManager) {
       };
     });
   }
-  return { ...guardState };
+  return {
+    ...guardState,
+    launchScheduler:
+      typeof sessionManager?.getLaunchSchedulerStats === "function"
+        ? sessionManager.getLaunchSchedulerStats()
+        : guardState.launchScheduler || null,
+  };
 }
 
 /**

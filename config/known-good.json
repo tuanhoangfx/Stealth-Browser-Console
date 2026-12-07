@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "label": "v9.2.613-stable",
-  "version": "9.2.613",
+  "label": "v9.2.624-stable",
+  "version": "9.2.624",
   "gitCommit": null,
-  "gitTag": "v9.2.613-stable",
+  "gitTag": "v9.2.624-stable",
   "packagedFrom": "996c19456e356f6ecd4cd4025688bcbfcdef5f9b",
   "notes": "v9.1.1: Release Major bump 8.1.4â†’9.1.1. Fast prepackaged rebuild seeded build/icons into app.asar.",
   "backup": {
     "dir": "D:/DevStore/known-good/P0003",
-    "installer": "Stealth-Browser-Console-Setup-9.2.613.exe",
+    "installer": "Stealth-Browser-Console-Setup-9.2.624.exe",
     "winUnpacked": "win-unpacked",
-    "sha512": "j0YingjIbKLsF+Klky9uwQWW/w3rGIFpVvwIxgy9ScS/5wEtNiHuOS8IxWhzM1z1yYZ5e+LuChQ7F0U7KmEkPA==",
-    "capturedAt": "2026-12-04T21:32:42.004Z"
+    "sha512": "Gkk8PaT5LtvGP8MehzSChtK+0xDkjl7GFzwZNJuutaYrZ6+UC1G310gA3NcTZTRVacWBQvqNCTOQWxIGuusZQw==",
+    "capturedAt": "2026-12-07T10:06:11.901Z"
   },
   "restore": {
     "purgeSurfshark": "node scripts/purge-surfshark-runtime.mjs",
