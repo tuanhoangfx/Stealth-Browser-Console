@@ -83,6 +83,17 @@ function buildHealthPayload({
       };
     }
   }
+  let runtimeTelemetry = null;
+  try {
+    const { getCloakGeoipTelemetry } = require("./engine/cloak-browser-engine.cjs");
+    const { getNativeScanTelemetry } = require("./lib/profile-browser-orphan.cjs");
+    runtimeTelemetry = {
+      geoip: typeof getCloakGeoipTelemetry === "function" ? getCloakGeoipTelemetry() : null,
+      nativeScan: typeof getNativeScanTelemetry === "function" ? getNativeScanTelemetry() : null,
+    };
+  } catch {
+    /* non-fatal */
+  }
   return {
     ok: true,
     product: "P0003",
@@ -93,6 +104,7 @@ function buildHealthPayload({
     authTelemetry: _cachedStealthBridge?.readHubAuthTelemetry ? _cachedStealthBridge.readHubAuthTelemetry() : null,
     features: ["cdp", "jobs", "plugins", "live-events"],
     packagedRuntime,
+    ...(runtimeTelemetry ? { runtimeTelemetry } : {}),
   };
 }
 
@@ -317,7 +329,7 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
       urlPath = "/";
     }
 
-    // GET /api/health — luôn mở (probe + báo có cần auth không).
+    // GET /api/health — delegate to hot-reloadable system.health route when available so hot-patches update /api/health zero-restart.
     if (req.method === "GET" && urlPath === "/api/health") {
       void getStealthBridge();
       let cursorPt = null;
@@ -329,17 +341,28 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
       } catch {
         /* standalone node worker has no electron screen */
       }
-      return sendJson(
-        res,
-        200,
-        {
-          ...buildHealthPayload({
-            apiPort: API_PORT,
-            authRequired: Boolean(getConfiguredToken()),
-          }),
-          ...(cursorPt ? { cursorPt } : {}),
-        },
-      );
+      const basePayload = {
+        ...buildHealthPayload({
+          apiPort: API_PORT,
+          authRequired: Boolean(getConfiguredToken()),
+        }),
+        ...(cursorPt ? { cursorPt } : {}),
+      };
+      const healthRoute = routes.find((r) => r.method === "GET" && r.pattern.test("/api/health"));
+      if (healthRoute && typeof healthRoute.handler === "function") {
+        return healthRoute.handler({
+          req,
+          res,
+          urlPath,
+          params: ["/api/health"],
+          query,
+          body: basePayload,
+          send,
+          util,
+          services,
+        });
+      }
+      return sendJson(res, 200, basePayload);
     }
 
     if (urlPath === "/api/hub-auth/telemetry" && (req.method === "GET" || req.method === "POST")) {

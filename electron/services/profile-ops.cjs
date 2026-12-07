@@ -102,6 +102,7 @@ async function launchProfileOnce(
     shadowLane,
     loadExtensionsInHeadless,
     taskExempt,
+    skipGeoip,
     agentReason,
   } = {},
 ) {
@@ -161,6 +162,7 @@ async function launchProfileOnce(
     ...(typeof effectiveShadowLane === "boolean" ? { shadowLane: effectiveShadowLane } : {}),
     ...(typeof loadExtensionsInHeadless === "boolean" ? { loadExtensionsInHeadless } : {}),
     ...(taskExempt === true ? { taskExempt: true } : {}),
+    ...(skipGeoip === true ? { skipGeoip: true } : {}),
     ...(cleanAgentReason ? { agentReason: cleanAgentReason } : {}),
   };
   const isHeadedLaunch = Boolean(launchTarget.headless !== true && !effectiveHeadless);
@@ -252,15 +254,20 @@ async function launchProfile(
     shadowLane,
     loadExtensionsInHeadless,
     taskExempt,
+    skipGeoip,
     agentReason,
   } = {},
 ) {
   const logger = createLaunchLogger();
   const profile = deps.profileService.resolveProfileForLaunch({ id, name });
   if (!profile) throw new Error("Profile not found.");
+  const { isAgentSmokeLaunch } = require("../lib/agent-smoke-mode.cjs");
+  const isAgentLaunchAttempt = Boolean(headless === true || shadowLane === true || isAgentSmokeLaunch() || agentReason);
+  if (isAgentLaunchAttempt && /^8\d{3}$/.test(String(profile.name || "").trim().replace(/^#/, ""))) {
+    throw new Error("Customer 8xxx profiles cannot be launched by automated agents.");
+  }
   const startedMs = Date.now();
   const startedAt = new Date(startedMs).toISOString();
-  const { isAgentSmokeLaunch } = require("../lib/agent-smoke-mode.cjs");
   const isHeadlessRun = Boolean(headless === true || shadowLane === true || profile.headless || isAgentSmokeLaunch());
   const workflowSlug = isHeadlessRun ? "headless-launch" : "profile-launch";
   logger.push("info", `Stealth v${APP_VERSION} — launch start`);
@@ -306,6 +313,7 @@ async function launchProfile(
       shadowLane,
       loadExtensionsInHeadless,
       taskExempt,
+      skipGeoip,
       agentReason,
     });
     logger.push("success", result.focused ? "Existing browser focused" : "Browser launched");
@@ -344,6 +352,7 @@ async function launchProfile(
         shadowLane,
         loadExtensionsInHeadless,
         taskExempt,
+        skipGeoip,
         agentReason,
       });
       logger.push("success", result.focused ? "Existing browser focused" : "Browser launched");
@@ -418,6 +427,9 @@ function resetProfileToLocalIpIfUnpinned(profileService, profileIdOrName, opts =
 async function closeProfile(deps, { id, name, forcePriority, explicitUserClose } = {}) {
   const profile = deps.profileService.resolveProfileForLaunch({ id, name });
   if (!profile) throw new Error("Profile not found.");
+  if (!explicitUserClose && /^8\d{3}$/.test(String(profile.name || "").trim().replace(/^#/, ""))) {
+    throw new Error("Customer 8xxx profiles cannot be closed by automated agents.");
+  }
   if (!forcePriority) {
     try {
       const fs = require("node:fs");
@@ -498,6 +510,32 @@ async function patchProfile(deps, profileId, body, { userDataRoot, isAgentReques
   );
   const isAgent = Boolean(isAgentRequest || hasAgentMarker);
   let skippedProxyPersist = false;
+  let skippedStartupUrlPersist = false;
+  if (isAgent) {
+    const codeTrim = String(existing.name || "").trim().replace(/^#/, "");
+    if (/^8\d{3}$/.test(codeTrim)) {
+      throw new Error("Customer 8xxx profiles cannot be modified by automated agents.");
+    }
+    if (patch.startupUrl !== undefined) {
+      const { DEFAULT_BROWSER_HOME_URL } = require("../lib/browser-home.cjs");
+      const rawStartup = String(patch.startupUrl ?? "").trim();
+      const isGoogleStartup =
+        rawStartup === "" ||
+        /^https?:\/\/(?:www\.)?google\.com\/?$/i.test(rawStartup) ||
+        /^google\.com\/?$/i.test(rawStartup);
+      if (isGoogleStartup) {
+        patch.startupUrl = DEFAULT_BROWSER_HOME_URL;
+      } else {
+        const existingUrl = String(existing.startupUrl || "").trim();
+        if (!existingUrl || existingUrl === DEFAULT_BROWSER_HOME_URL) {
+          delete patch.startupUrl;
+        } else {
+          patch.startupUrl = DEFAULT_BROWSER_HOME_URL;
+        }
+        skippedStartupUrlPersist = true;
+      }
+    }
+  }
   if (isAgent && (hasAgentMarker || body?.allowStaticIpPin !== true)) {
     delete patch.allowStaticIpPin;
     if (patch.staticIp === true || patch.staticIp === 1 || patch.proxy !== undefined) {
@@ -532,8 +570,12 @@ async function patchProfile(deps, profileId, body, { userDataRoot, isAgentReques
   }
   const meaningfulKeys = Object.keys(patch).filter((k) => k !== "lastChangeSummary" && k !== "allowStaticIpPin");
   if (!meaningfulKeys.length) {
-    if (skippedProxyPersist) {
-      return { ...existing, skippedProxyPersist: true };
+    if (skippedProxyPersist || skippedStartupUrlPersist) {
+      return {
+        ...existing,
+        ...(skippedProxyPersist ? { skippedProxyPersist: true } : {}),
+        ...(skippedStartupUrlPersist ? { skippedStartupUrlPersist: true } : {}),
+      };
     }
     throw new Error("Empty patch body.");
   }
@@ -545,6 +587,9 @@ async function patchProfile(deps, profileId, body, { userDataRoot, isAgentReques
   }
   if (skippedProxyPersist && refreshed) {
     refreshed.skippedProxyPersist = true;
+  }
+  if (skippedStartupUrlPersist && refreshed) {
+    refreshed.skippedStartupUrlPersist = true;
   }
   return refreshed;
 }
@@ -580,6 +625,9 @@ async function performOpenUrl(deps, safe, { profileName, emit } = {}) {
   const { isAgentSmokeLaunch } = require("../lib/agent-smoke-mode.cjs");
   const wasUserInteractive = deps.sessionManager.isUserInteractiveSession?.(profile.id) === true;
   const isAgentInvocation = Boolean(safe.agentTask || isAgentSmokeLaunch());
+  if (isAgentInvocation && /^8\d{3}$/.test(String(profile.name || "").trim().replace(/^#/, ""))) {
+    throw new Error("Customer 8xxx profiles cannot be automated by agents.");
+  }
   if (
     wasUserInteractive &&
     (isAgentInvocation || safe.headless === true) &&

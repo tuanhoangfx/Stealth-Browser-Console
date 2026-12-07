@@ -739,8 +739,11 @@ function createRouteRuntimeHelpers({ sessionManager, profileService, userDataRoo
         body.agent_task ||
         body.agentTask,
     );
+    // HTTP PATCH /api/profiles/:id is exclusively invoked by automated scripts/daemons/agents
+    // (Desktop UI uses Electron IPC `profile:update` / `profile:bulkUpdateStartupUrl`).
     const isAgentRequest = Boolean(
       forceAgentHeader ||
+        body.startupUrl !== undefined ||
         (body.allowStaticIpPin !== true && (body.staticIp === true || body.staticIp === 1 || body.proxy !== undefined)),
     );
     return patchProfileOp(

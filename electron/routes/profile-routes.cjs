@@ -12,6 +12,7 @@ const { isAgentSmokeLaunch } = require("../lib/agent-smoke-mode.cjs");
 const {
   refreshWorkerSessionsSnapshot,
   getCachedWorkerSessions,
+  hasFreshWorkerSessionsSnapshot,
   mergeLocalAndWorkerSessions,
 } = require("../lib/worker-sessions-bridge.cjs");
 const {
@@ -73,6 +74,9 @@ function buildProfileRoutes(deps) {
   };
 
   const mergeTaskbarHeadedRows = (rows = []) => {
+    if (process.env.STEALTH_AGENT_WORKER === "1") {
+      return Array.isArray(rows) ? rows : [];
+    }
     const out = Array.isArray(rows) ? [...rows] : [];
     const seenIds = new Set(out.map((r) => String(r?.id || r?.profileId || "")).filter(Boolean));
     try {
@@ -247,7 +251,12 @@ function buildProfileRoutes(deps) {
           q.get("includeUserHeadedPort") === "1" ||
           process.env.STEALTH_ALLOW_AGENT_ON_USER_HEADED === "1";
         const localOnly = q.get("localOnly") === "1";
-        const workerSessions = localOnly ? [] : await refreshWorkerSessionsSnapshot();
+        const forceReconcile = q.get("reconcile") === "1";
+        const workerSessions = localOnly
+          ? []
+          : !forceReconcile && hasFreshWorkerSessionsSnapshot()
+            ? getCachedWorkerSessions({ triggerRefresh: true })
+            : await refreshWorkerSessionsSnapshot();
         // Build O(1) lookup map once per request instead of O(N) legacySm.listRunning() per profile!
         const localRunningRows = (typeof sessionManager.listRunning === "function" ? sessionManager.listRunning() : []) || [];
         const runningRows = mergeTaskbarHeadedRows(mergeLocalAndWorkerSessions(localRunningRows, workerSessions));
@@ -392,34 +401,46 @@ function buildProfileRoutes(deps) {
         // Paginated path: kích hoạt khi có ?limit / ?offset / ?search / ?group / ?status.
         const paged = q.has("limit") || q.has("offset") || q.has("search") || q.has("group") || q.has("status");
         if (paged) {
-          const page = profileService.listProfilesPage({
-            limit: q.get("limit") ?? 100,
-            offset: q.get("offset") ?? 0,
-            search: q.get("search") ?? undefined,
-            groupId: q.get("group") ?? undefined,
-            status: q.get("status") ?? undefined,
-            sort: q.get("sort") ?? "updated_at",
-            dir: q.get("dir") ?? "desc",
-          });
-          if (page.profiles.length <= 200) {
-            const nowWarm = Date.now();
-            if (!globalThis.__STEALTH_LAST_BADGE_WARM_AT__ || nowWarm - globalThis.__STEALTH_LAST_BADGE_WARM_AT__ > 15_000) {
-              globalThis.__STEALTH_LAST_BADGE_WARM_AT__ = nowWarm;
-              try {
-                const { warmBadgeIcosForProfiles } = require("../lib/profile-taskbar-native.cjs");
-                warmBadgeIcosForProfiles(page.profiles, { limit: 12 });
-              } catch {
-                /* ignore */
+          const safeLimit = Math.max(1, Math.min(500, Number(q.get("limit") ?? 100) || 100));
+          const safeOffset = Math.max(0, Number(q.get("offset") ?? 0) || 0);
+          const dirParam = q.get("dir") ?? "desc";
+          const buildPagedPayload = () => {
+            const page = profileService.listProfilesPage({
+              limit: safeLimit,
+              offset: safeOffset,
+              search: q.get("search") ?? undefined,
+              groupId: q.get("group") ?? undefined,
+              status: q.get("status") ?? undefined,
+              sort: q.get("sort") ?? "updated_at",
+              dir: dirParam,
+            });
+            const isAgentSmokeHeader = String(ctx.req?.headers?.["x-stealth-agent-smoke"] || "").trim() === "1";
+            if (page.profiles.length <= 200 && process.env.STEALTH_AGENT_WORKER !== "1" && !isAgentSmokeHeader) {
+              const nowWarm = Date.now();
+              if (!globalThis.__STEALTH_LAST_BADGE_WARM_AT__ || nowWarm - globalThis.__STEALTH_LAST_BADGE_WARM_AT__ > 15_000) {
+                globalThis.__STEALTH_LAST_BADGE_WARM_AT__ = nowWarm;
+                setImmediate(() => {
+                  try {
+                    const { warmBadgeIcosForProfiles } = require("../lib/profile-taskbar-native.cjs");
+                    warmBadgeIcosForProfiles(page.profiles, { limit: 12 });
+                  } catch {
+                    /* ignore */
+                  }
+                });
               }
             }
+            return {
+              ok: true,
+              profiles: page.profiles.map(enrich),
+              total: page.total,
+              limit: page.limit,
+              offset: page.offset,
+            };
+          };
+          if (!hasFilter && safeOffset === 0 && !forceReconcile) {
+            return sendCachedFullCatalog(`page:${safeLimit}:${dirParam}`, buildPagedPayload);
           }
-          return send.json(ctx.res, 200, {
-            ok: true,
-            profiles: page.profiles.map(enrich),
-            total: page.total,
-            limit: page.limit,
-            offset: page.offset,
-          });
+          return send.json(ctx.res, 200, buildPagedPayload());
         }
 
         // Backward-compat: không param → trả toàn bộ (P0025 dựa vào điều này).
@@ -474,6 +495,11 @@ function buildProfileRoutes(deps) {
             ctx.body?.taskExempt === "true" ||
             ctx.query?.get?.("taskExempt") === "1",
         );
+        const reqSkipGeoip = Boolean(
+          ctx.body?.skipGeoip === true ||
+            ctx.body?.geoip === false ||
+            ctx.query?.get?.("skipGeoip") === "1",
+        );
         const reqAgentReason = String(ctx.body?.agentReason || ctx.query?.get?.("agentReason") || "").trim();
         try {
           const reqCallerId = parseAgentCallerId(ctx.req, ctx.body) || getAgentCallerId() || "";
@@ -494,6 +520,7 @@ function buildProfileRoutes(deps) {
                   skipStartupUrl: reqSkipStartupUrl,
                   loadExtensionsInHeadless: Boolean(ctx.body?.loadExtensionsInHeadless),
                   taskExempt: reqTaskExempt,
+                  skipGeoip: reqSkipGeoip,
                   agentReason: reqAgentReason,
                 },
               ),
@@ -593,13 +620,18 @@ function buildProfileRoutes(deps) {
       async handler(ctx) {
         const headlessOnly = ctx.body?.headlessOnly === false && !isAgentSmokeLaunch() ? false : true;
         const priorityLockedCodes = readActivePriorityLockedCodes();
-        const sessions = sessionManager.listRunning().filter((row) => {
+        const allRunning = sessionManager.listRunning();
+        let skippedProtectedOr8xxx = false;
+        const sessions = allRunning.filter((row) => {
           if (headlessOnly && !row.headless) return false;
           const code = String(row.name || "").trim().padStart(4, "0");
-          if (priorityLockedCodes.has(code)) return false;
+          if (/^8\d{3}$/.test(code) || priorityLockedCodes.has(code)) {
+            skippedProtectedOr8xxx = true;
+            return false;
+          }
           return true;
         });
-        if (priorityLockedCodes.size > 0) {
+        if (skippedProtectedOr8xxx || priorityLockedCodes.size > 0) {
           for (const row of sessions) {
             await sessionManager.close(row.id).catch(() => null);
           }

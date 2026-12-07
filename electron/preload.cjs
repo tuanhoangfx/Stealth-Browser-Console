@@ -40,6 +40,8 @@ contextBridge.exposeInMainWorld("stealthApi", {
   restoreProfileCookiesBackup: (payload) => invoke("profile:cookieGuardRestore", payload),
   reconcileProfileP0020Status: (payload) => invoke("profile:cookieGuardReconcileP0020", payload),
   reconcileProfilesP0020Bulk: (payload) => invoke("profile:cookieGuardReconcileP0020Bulk", payload),
+  fetchProfileServiceTabs: (payload) => invoke("profile:serviceTabs", payload),
+  openProfileServiceTab: (payload) => invoke("profile:openServiceTab", payload),
   profileStorageStats: (payload) => invoke("profiles:storageStats", payload),
   profileBackupMeta: (payload) => invoke("profiles:backupMeta", payload),
   onProfilesBackupProgress: (handler) => {

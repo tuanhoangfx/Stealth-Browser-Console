@@ -237,8 +237,25 @@ function isPidAliveFast(pid) {
 }
 
 const NATIVE_SCAN_CACHE_TTL_MS = 4000;
+const NATIVE_FORCE_FRESH_COALESCE_MS = 800;
 let _nativeChromeScanCache = { at: 0, rows: null };
+let _chromeCmdByPidKey = new Map();
 const _healedSidecarByPid = new Map();
+const _nativeScanTelemetry = {
+  totalScans: 0,
+  cacheHits: 0,
+  coalescedForceFreshHits: 0,
+  pidCmdCacheHits: 0,
+  lastScanMs: 0,
+  lastRowCount: 0,
+};
+
+function getNativeScanTelemetry() {
+  return {
+    ..._nativeScanTelemetry,
+    pidCmdCacheSize: _chromeCmdByPidKey.size,
+  };
+}
 
 function healSidecarPidsFromScanRows(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return;
@@ -284,7 +301,15 @@ function healSidecarPidsFromScanRows(rows) {
 
 function scanChromeProcessesNative({ forceFresh = false } = {}) {
   const now = Date.now();
-  if (!forceFresh && _nativeChromeScanCache.rows && now - _nativeChromeScanCache.at < NATIVE_SCAN_CACHE_TTL_MS) {
+  const minTtlMs =
+    forceFresh && !process.env.NODE_TEST_CONTEXT
+      ? NATIVE_FORCE_FRESH_COALESCE_MS
+      : forceFresh
+        ? 0
+        : NATIVE_SCAN_CACHE_TTL_MS;
+  if (_nativeChromeScanCache.rows && now - _nativeChromeScanCache.at < minTtlMs) {
+    _nativeScanTelemetry.cacheHits += 1;
+    if (forceFresh) _nativeScanTelemetry.coalescedForceFreshHits += 1;
     return _nativeChromeScanCache.rows;
   }
   const api = getOrphanNativeApi();
@@ -292,9 +317,11 @@ function scanChromeProcessesNative({ forceFresh = false } = {}) {
   const snap = api.CreateToolhelp32Snapshot(0x00000002, 0);
   if (!snap) return null;
   const rows = [];
+  const nextCmdByPidKey = new Map();
   const pe = { dwSize: api.peSize };
   const buf = Buffer.alloc(16384);
   const retLen = [0];
+  let localCmdCacheHits = 0;
   try {
     if (api.Process32FirstW(snap, pe)) {
       do {
@@ -304,6 +331,14 @@ function scanChromeProcessesNative({ forceFresh = false } = {}) {
         if (CHROME_NAMES.has(name)) {
           const pid = Number(pe.th32ProcessID);
           const ppid = Number(pe.th32ParentProcessID);
+          const pidKey = `${pid}:${ppid}`;
+          const cachedCmd = _chromeCmdByPidKey.get(pidKey);
+          if (cachedCmd) {
+            localCmdCacheHits += 1;
+            nextCmdByPidKey.set(pidKey, cachedCmd);
+            rows.push({ pid, ppid, cmd: cachedCmd.cmd, cmdLower: cachedCmd.cmdLower });
+            continue;
+          }
           let cmd = "";
           let cmdLower = "";
           const h = api.OpenProcess(0x1000, false, pid);
@@ -322,11 +357,20 @@ function scanChromeProcessesNative({ forceFresh = false } = {}) {
               api.CloseHandle(h);
             }
           }
-          if (cmdLower) rows.push({ pid, ppid, cmd, cmdLower });
+          if (cmdLower) {
+            nextCmdByPidKey.set(pidKey, { cmd, cmdLower });
+            rows.push({ pid, ppid, cmd, cmdLower });
+          }
         }
       } while (api.Process32NextW(snap, pe));
     }
-    _nativeChromeScanCache = { at: Date.now(), rows };
+    _chromeCmdByPidKey = nextCmdByPidKey;
+    const finishedAt = Date.now();
+    _nativeChromeScanCache = { at: finishedAt, rows };
+    _nativeScanTelemetry.totalScans += 1;
+    _nativeScanTelemetry.pidCmdCacheHits += localCmdCacheHits;
+    _nativeScanTelemetry.lastScanMs = Math.max(0, finishedAt - now);
+    _nativeScanTelemetry.lastRowCount = rows.length;
     healSidecarPidsFromScanRows(rows);
     return rows;
   } finally {
@@ -1614,7 +1658,7 @@ async function focusProfileBrowserWindow(userDataDir, options = {}) {
     }
   }
 
-  const script = buildFocusProfileWindowPs(userDataDir, targetWorkArea);
+  const script = buildFocusProfileWindowPs(userDataDir, fallbackWorkArea);
 
   try {
     const stdout = await runPowerShellCommandAsync(script);
@@ -2032,6 +2076,7 @@ module.exports = {
   appendChromeKillAudit,
   getProcessExitCodeNative,
   scanChromeProcessesNative,
+  getNativeScanTelemetry,
   reapOrphanAdbScrcpyProcessesNative,
   reapDuplicateTaskbarPwaProcessesNative,
   reapUntrackedHeadlessBrowsersNative,

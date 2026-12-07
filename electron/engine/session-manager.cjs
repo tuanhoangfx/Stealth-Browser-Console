@@ -641,6 +641,16 @@ class SessionManager {
   #pruneDeadSidecarSessionIfAny(id, session) {
     if (!session?.alive || this.#inLaunchGrace(session)) return false;
     if (session.context && isContextAlive(session.context)) return false;
+    const nowMs = Date.now();
+    if (!process.env.NODE_TEST_CONTEXT) {
+      if (session._lastSidecarPruneCheckAt && nowMs - session._lastSidecarPruneCheckAt < 3_000) {
+        return false;
+      }
+      session._lastSidecarPruneCheckAt = nowMs;
+      if (Number(session.browserPid) > 0 && isPidProcessAlive(Number(session.browserPid))) {
+        return false;
+      }
+    }
     if (!isSidecarPidDefinitelyDead(session.userDataDir)) return false;
     if (session.headless !== true && findLiveHeadedBrowserPidNative(session.userDataDir, { forceFresh: true }) > 0) {
       return false;
@@ -705,18 +715,28 @@ class SessionManager {
     if (!this.#userDataRoot) return false;
     try {
       const primaryUserDataDir = profileDataDir(this.#userDataRoot, id);
+      const sidecar = readSidecarPid(primaryUserDataDir);
+      // Fast path: if a live headless Chrome already holds primaryUserDataDir, no headed user window owns it.
+      if (sidecar && sidecar.headless === true && Number(sidecar.pid) > 0 && isPidProcessAlive(Number(sidecar.pid))) {
+        return false;
+      }
       const hasLock = profileDirHasLock(primaryUserDataDir);
-      let sidecar = readSidecarPid(primaryUserDataDir);
       const sidecarHeadedAlive = Boolean(
         sidecar && sidecar.headless === false && Number(sidecar.pid) > 0 && isPidProcessAlive(Number(sidecar.pid)),
       );
       const nativeHeadedPid = sidecarHeadedAlive
         ? Number(sidecar.pid)
-        : Number(findLiveHeadedBrowserPidNative(primaryUserDataDir, { forceFresh: hasLock }) || 0);
+        : hasLock || sidecar
+          ? Number(findLiveHeadedBrowserPidNative(primaryUserDataDir) || 0)
+          : 0;
       if (nativeHeadedPid > 0 || (hasLock && sidecar && sidecar.headless === false && nativeHeadedPid > 0)) {
-        sidecar = readSidecarPid(primaryUserDataDir) || sidecar;
+        // Worker daemon (:6004) must only protect against user-headed sessions, never adopt them into #sessions.
+        if (process.env.STEALTH_AGENT_WORKER === "1") {
+          return true;
+        }
+        const resolvedSidecar = readSidecarPid(primaryUserDataDir) || sidecar;
         const profile = profileService.getProfile(id);
-        const livePort = Number(sidecar?.debugPort || readDevToolsActivePort(primaryUserDataDir) || 0);
+        const livePort = Number(resolvedSidecar?.debugPort || readDevToolsActivePort(primaryUserDataDir) || 0);
         const prevSess = this.#sessions.get(id);
         if (prevSess) clearSessionTimers(prevSess);
         this.#sessions.set(id, {
@@ -724,7 +744,7 @@ class SessionManager {
           userDataDir: primaryUserDataDir,
           alive: true,
           debugPort: livePort,
-          browserPid: nativeHeadedPid || Number(sidecar?.pid) || 0,
+          browserPid: nativeHeadedPid || Number(resolvedSidecar?.pid) || 0,
           profile,
           profileCode: profile ? extractProfileCode(profile.name, profile.id) : "",
           focusOnly: true,
@@ -1216,7 +1236,8 @@ class SessionManager {
           clearInterval(watchdog);
           return;
         }
-        if (findLiveHeadedBrowserPidNative(userDataDir, { forceFresh: true }) > 0) return;
+        if (Number(session.browserPid) > 0 && isPidProcessAlive(Number(session.browserPid))) return;
+        if (findLiveHeadedBrowserPidNative(userDataDir) > 0) return;
         const alive = await hasProfileBrowserProcess(userDataDir);
         if (alive) return;
         await new Promise((resolve) => setTimeout(resolve, 250));
@@ -1488,9 +1509,20 @@ class SessionManager {
 
     // (0b) Adopt external live headed Chrome windows (e.g. Windows Taskbar PWAs `--app-id=...`)
     // so P0003 UI/API shows `running` accurately and prevents agents from colliding with them.
+    // On `:6004` (`STEALTH_AGENT_WORKER === "1"`), purge any focusOnly headed sessions and never adopt them.
+    if (process.env.STEALTH_AGENT_WORKER === "1") {
+      for (const [id, session] of this.#sessions.entries()) {
+        if (session && session.focusOnly && session.headless !== true) {
+          clearSessionTimers(session);
+          session.alive = false;
+          this.#sessions.delete(id);
+        }
+      }
+    }
     let cachedLiveHeadedIds = this._cachedLiveHeadedIds instanceof Set ? this._cachedLiveHeadedIds : new Set();
     if (
       !this._untrackedSweepSuperseded &&
+      process.env.STEALTH_AGENT_WORKER !== "1" &&
       process.env.STEALTH_DEV_ISOLATED !== "1" &&
       !process.env.NODE_TEST_CONTEXT &&
       (!this._lastTaskbarHeadedAdoptAt || nowMs - this._lastTaskbarHeadedAdoptAt >= 15_000)
@@ -1649,36 +1681,38 @@ class SessionManager {
       }
     }
     const openingStaleMs = 5_000;
-    for (const row of activeRows) {
-      const rowId = String(row.id || "");
-      if (workerAliveIds.has(rowId)) continue;
-      if (splitWorkerEnabled && !workerSnapshotFresh) continue;
-      if (row.status === "opening") {
-        if (this.isRunning(row.id)) continue;
-        if (isSharedDevSecondary) continue;
-        const updatedAt = row.updatedAt ? Date.parse(row.updatedAt) : 0;
-        if (updatedAt && Date.now() - updatedAt < openingStaleMs) continue;
-        const next = profileService.setProfileStatus(row.id, "closed", { reason: "opening-stale" });
-        this.#emitSessionChange(row.id, next, "opening-stale");
-        changed = true;
-        continue;
-      }
-      if (!this.isRunning(row.id) && !this.isUserInteractiveSession(row.id)) {
-        if (isSharedDevSecondary) continue;
-        if (cachedLiveHeadedIds.has(rowId)) continue;
-        if (this.#userDataRoot && findLiveHeadedBrowserPidNative(profileDataDir(this.#userDataRoot, row.id)) > 0) {
+    if (process.env.STEALTH_AGENT_WORKER !== "1") {
+      for (const row of activeRows) {
+        const rowId = String(row.id || "");
+        if (workerAliveIds.has(rowId)) continue;
+        if (splitWorkerEnabled && !workerSnapshotFresh) continue;
+        if (row.status === "opening") {
+          if (this.isRunning(row.id)) continue;
+          if (isSharedDevSecondary) continue;
+          const updatedAt = row.updatedAt ? Date.parse(row.updatedAt) : 0;
+          if (updatedAt && Date.now() - updatedAt < openingStaleMs) continue;
+          const next = profileService.setProfileStatus(row.id, "closed", { reason: "opening-stale" });
+          this.#emitSessionChange(row.id, next, "opening-stale");
+          changed = true;
           continue;
         }
-        if (splitWorkerEnabled) {
-          const updatedAt = row.updatedAt ? Date.parse(row.updatedAt) : 0;
-          if (updatedAt && Date.now() - updatedAt < 10_000) continue;
+        if (!this.isRunning(row.id) && !this.isUserInteractiveSession(row.id)) {
+          if (isSharedDevSecondary) continue;
+          if (cachedLiveHeadedIds.has(rowId)) continue;
+          if (this.#userDataRoot && findLiveHeadedBrowserPidNative(profileDataDir(this.#userDataRoot, row.id)) > 0) {
+            continue;
+          }
+          if (splitWorkerEnabled) {
+            const updatedAt = row.updatedAt ? Date.parse(row.updatedAt) : 0;
+            if (updatedAt && Date.now() - updatedAt < 10_000) continue;
+          }
+          const next = profileService.setProfileStatus(row.id, "closed", {
+            reason: "reconcile",
+            headless: Boolean(row?.headless),
+          });
+          this.#emitSessionChange(row.id, next, "closed");
+          changed = true;
         }
-        const next = profileService.setProfileStatus(row.id, "closed", {
-          reason: "reconcile",
-          headless: Boolean(row?.headless),
-        });
-        this.#emitSessionChange(row.id, next, "closed");
-        changed = true;
       }
     }
     return changed;
@@ -3240,9 +3274,16 @@ class SessionManager {
   }
 
   listRunning() {
+    const isAgentWorker = process.env.STEALTH_AGENT_WORKER === "1";
     const rows = [];
     for (const [id, session] of this.#sessions.entries()) {
       if (!session.alive) continue;
+      if (isAgentWorker && session.focusOnly && session.headless !== true) {
+        clearSessionTimers(session);
+        session.alive = false;
+        this.#sessions.delete(id);
+        continue;
+      }
       if (this.#pruneDeadSidecarSessionIfAny(id, session)) continue;
       const name = session.profile?.name || session.profileCode || id;
       const supportChatProtected = Boolean(session.headless && isSupportChatProtectedSession(session));

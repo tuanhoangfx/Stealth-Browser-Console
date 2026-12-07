@@ -81,6 +81,16 @@ if (process.platform === "win32") {
             fileStr.endsWith("wireproxy.exe")
           ) {
             options.windowsHide = true;
+            if (
+              fileStr.endsWith("chrome-headless.exe") ||
+              fileStr.endsWith("chrome-headless-shell.exe") ||
+              fileStr.endsWith("headless_shell.exe") ||
+              fileStr.endsWith("wireproxy.exe")
+            ) {
+              const s = options.stdio;
+              const isInherit = s === "inherit" || (Array.isArray(s) && s.includes("inherit"));
+              if (!isInherit) options.detached = true;
+            }
           }
         }
         return origSpawn.call(this, options);
@@ -674,6 +684,10 @@ function buildLaunchOptions(profile, userDataDir, userDataRoot = "") {
   if (profile.timezone && hasProxyOrStaticPin) options.timezone = String(profile.timezone);
   if (profile.locale && hasProxyOrStaticPin) options.locale = String(profile.locale);
   if (profile.userAgent) options.userAgent = String(profile.userAgent);
+  if (profile.skipGeoip === true || profile.geoip === false) {
+    options.geoip = false;
+    options.skipGeoip = true;
+  }
 
   const windowMode = resolveWindowMode(profile);
   const vw = Number(profile.viewportW) || 0;
@@ -999,6 +1013,39 @@ function positionHeadedWindowsAsync(options) {
 
 const _proxyGeoipCache = new Map();
 const PROXY_GEOIP_CACHE_TTL_MS = 60_000;
+const DEFAULT_GEOIP_RESOLUTION_TIMEOUT_MS = 3500;
+const _geoipTelemetry = {
+  lookups: 0,
+  cacheHits: 0,
+  negativeCacheHits: 0,
+  explicitTzSkips: 0,
+  clientSlowProxySkips: 0,
+  timeouts: 0,
+  errors: 0,
+  totalLookupMs: 0,
+  lastSlowProxy: "",
+  lastTimeoutAt: 0,
+};
+
+function getCloakGeoipTelemetry() {
+  return {
+    ..._geoipTelemetry,
+    cacheSize: _proxyGeoipCache.size,
+  };
+}
+
+function resetCloakGeoipTelemetry() {
+  _geoipTelemetry.lookups = 0;
+  _geoipTelemetry.cacheHits = 0;
+  _geoipTelemetry.negativeCacheHits = 0;
+  _geoipTelemetry.explicitTzSkips = 0;
+  _geoipTelemetry.clientSlowProxySkips = 0;
+  _geoipTelemetry.timeouts = 0;
+  _geoipTelemetry.errors = 0;
+  _geoipTelemetry.totalLookupMs = 0;
+  _geoipTelemetry.lastSlowProxy = "";
+  _geoipTelemetry.lastTimeoutAt = 0;
+}
 
 function extractArgValue(args, key) {
   const prefix = `${key}=`;
@@ -1010,10 +1057,19 @@ function extractArgValue(args, key) {
 }
 
 async function buildCloakLaunchOptionsSafe(cbBuildLaunchOptions, params) {
+  if (params?.skipGeoip === true) {
+    _geoipTelemetry.clientSlowProxySkips += 1;
+    return await cbBuildLaunchOptions({ ...params, geoip: false });
+  }
   const proxyKey = typeof params?.proxy === "string" ? params.proxy.trim() : "";
   if (params?.geoip && proxyKey && !params?.forceGeoipRefresh) {
     const cached = _proxyGeoipCache.get(proxyKey);
     if (cached && Date.now() - cached.at < PROXY_GEOIP_CACHE_TTL_MS) {
+      if (cached.failed) {
+        _geoipTelemetry.negativeCacheHits += 1;
+        return await cbBuildLaunchOptions({ ...params, geoip: false });
+      }
+      _geoipTelemetry.cacheHits += 1;
       const extraArgs = [...(params.args || [])];
       if (cached.webrtcIp && !extraArgs.some((a) => String(a).startsWith("--fingerprint-webrtc-ip="))) {
         extraArgs.push(`--fingerprint-webrtc-ip=${cached.webrtcIp}`);
@@ -1027,8 +1083,44 @@ async function buildCloakLaunchOptionsSafe(cbBuildLaunchOptions, params) {
       });
     }
   }
+  if (
+    params?.geoip &&
+    params?.timezone &&
+    params?.locale &&
+    process.env.STEALTH_FORCE_GEOIP_LOOKUP !== "1" &&
+    !params?.forceGeoipRefresh
+  ) {
+    _geoipTelemetry.explicitTzSkips += 1;
+    return await cbBuildLaunchOptions({ ...params, geoip: false });
+  }
+  const timeoutMs = Math.max(500, Number(process.env.STEALTH_GEOIP_TIMEOUT_MS) || DEFAULT_GEOIP_RESOLUTION_TIMEOUT_MS);
+  const lookupStartMs = Date.now();
+  if (params?.geoip && proxyKey) {
+    _geoipTelemetry.lookups += 1;
+  }
   try {
-    const res = await cbBuildLaunchOptions(params);
+    let geoipTimer = null;
+    const launchPromise = cbBuildLaunchOptions(params);
+    if (launchPromise && typeof launchPromise.catch === "function") {
+      launchPromise.catch(() => undefined);
+    }
+    const res = await (params?.geoip
+      ? Promise.race([
+          launchPromise,
+          new Promise((_, reject) => {
+            geoipTimer = setTimeout(
+              () => reject(new Error(`GeoIP resolution timed out after ${timeoutMs}ms`)),
+              timeoutMs,
+            );
+            if (typeof geoipTimer?.unref === "function") geoipTimer.unref();
+          }),
+        ]).finally(() => {
+          if (geoipTimer) clearTimeout(geoipTimer);
+        })
+      : launchPromise);
+    if (params?.geoip && proxyKey) {
+      _geoipTelemetry.totalLookupMs += Math.max(0, Date.now() - lookupStartMs);
+    }
     if (params?.geoip && proxyKey && Array.isArray(res?.args)) {
       const timezone = params.timezone || extractArgValue(res.args, "--fingerprint-timezone");
       const locale = params.locale || extractArgValue(res.args, "--fingerprint-locale");
@@ -1041,7 +1133,21 @@ async function buildCloakLaunchOptionsSafe(cbBuildLaunchOptions, params) {
     return res;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (params?.geoip && /geoip|egress ip/i.test(msg)) {
+    if (params?.geoip && proxyKey) {
+      _geoipTelemetry.totalLookupMs += Math.max(0, Date.now() - lookupStartMs);
+    }
+    if (params?.geoip && /geoip|egress ip|timed out/i.test(msg)) {
+      if (/timed out/i.test(msg)) {
+        _geoipTelemetry.timeouts += 1;
+        _geoipTelemetry.lastTimeoutAt = Date.now();
+      } else {
+        _geoipTelemetry.errors += 1;
+      }
+      if (proxyKey) {
+        _geoipTelemetry.lastSlowProxy = proxyKey.replace(/\/\/[^@]+@/, "//***@").slice(0, 120);
+        if (_proxyGeoipCache.size > 512) _proxyGeoipCache.clear();
+        _proxyGeoipCache.set(proxyKey, { failed: true, error: msg.slice(0, 160), at: Date.now() });
+      }
       console.warn(`[cloakbrowser] GeoIP skipped on launch (${msg}); launching without GeoIP override`);
       return await cbBuildLaunchOptions({ ...params, geoip: false });
     }
@@ -1434,6 +1540,10 @@ module.exports = {
   resolveHeadlessCuiExecutablePath,
   profileDataDir,
   buildLaunchOptions,
+  buildCloakLaunchOptionsSafe,
+  getCloakGeoipTelemetry,
+  resetCloakGeoipTelemetry,
+  _proxyGeoipCache,
   buildStealthChromeArgs,
   buildProfileMarkerArgs,
   buildIgnoreDefaultArgs,

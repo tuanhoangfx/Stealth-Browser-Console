@@ -585,6 +585,26 @@ async function findGmailAccountsByBrowser(browserCode) {
 }
 
 /**
+ * Lists all non-deleted P0020 `twofa_accounts` rows assigned to `browserCode` (excluding customer 8xxx).
+ * Used by Profile Detail Modal `Open Service Tab` chips.
+ */
+async function listAllVaultAccountsForBrowser(browserCode) {
+  const variants = browserCodeVariants(browserCode);
+  if (!variants.length) return [];
+  if (variants.some((v) => /^8\d{3}$/.test(String(v).trim()))) return [];
+  const { userId } = await resolveScopedVaultUserId();
+  const client = getClient();
+  const { data, error } = await client
+    .from("twofa_accounts")
+    .select("id, account, browser, service, status, stealth_snapshot")
+    .eq("user_id", userId)
+    .in("browser", variants)
+    .is("deleted_at", null);
+  if (error) throw error;
+  return data || [];
+}
+
+/**
  * Patch stealth_snapshot for a vault row (service role).
  * @returns {Promise<{ ok: boolean, reason?: string }>}
  */
@@ -742,6 +762,7 @@ module.exports = {
   logVaultBridgeStartup,
   findGmailAccountsByEmail,
   findGmailAccountsByBrowser,
+  listAllVaultAccountsForBrowser,
   patchStealthSnapshotByAccountId,
   patchMailAccountOutcome,
 };

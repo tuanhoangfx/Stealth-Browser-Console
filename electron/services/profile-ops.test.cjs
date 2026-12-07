@@ -148,6 +148,61 @@ async function runAsyncTests() {
   assert.equal(updateCalls.length, 1);
   console.log("ok patchProfile blocks agent proxy persistence and allows Local IP reset");
 
+  // Agent PATCH must block non-Google startupUrl (e.g. instagram.com) while allowing UI IPC updates and healing polluted URLs
+  dbRows.set("prof-0408", {
+    id: "prof-0408",
+    name: "0408",
+    status: "closed",
+    proxy: "",
+    staticIp: false,
+    startupUrl: "https://www.google.com/",
+    note: "",
+  });
+  const igOnlyPatch = await patchProfile(
+    { profileService: fakeProfileService },
+    "prof-0408",
+    { startupUrl: "https://www.instagram.com/" },
+    { isAgentRequest: true },
+  );
+  assert.equal(igOnlyPatch.skippedStartupUrlPersist, true);
+  assert.equal(dbRows.get("prof-0408").startupUrl, "https://www.google.com/");
+
+  dbRows.set("prof-0409", {
+    id: "prof-0409",
+    name: "0409",
+    status: "closed",
+    proxy: "",
+    staticIp: false,
+    startupUrl: "https://www.instagram.com/",
+    note: "",
+  });
+  const igHealPatch = await patchProfile(
+    { profileService: fakeProfileService },
+    "prof-0409",
+    { startupUrl: "https://www.instagram.com/", note: "[Instagram] healed" },
+    { isAgentRequest: true },
+  );
+  assert.equal(igHealPatch.skippedStartupUrlPersist, true);
+  assert.equal(dbRows.get("prof-0409").startupUrl, "https://www.google.com/");
+  assert.equal(dbRows.get("prof-0409").note, "[Instagram] healed");
+
+  // User Desktop IPC (isAgentRequest: false) retains full startupUrl control
+  const userUiPatch = await patchProfile(
+    { profileService: fakeProfileService },
+    "prof-0408",
+    { startupUrl: "https://www.google.com/" },
+    { isAgentRequest: false },
+  );
+  assert.equal(userUiPatch.startupUrl, "https://www.google.com/");
+
+  // Customer 8xxx profile rejects agent PATCH
+  dbRows.set("prof-8001", { id: "prof-8001", name: "8001", status: "closed", startupUrl: "https://www.google.com/" });
+  await assert.rejects(
+    () => patchProfile({ profileService: fakeProfileService }, "prof-8001", { note: "bad" }, { isAgentRequest: true }),
+    /8xxx/i,
+  );
+  console.log("ok patchProfile enforces google.com startupUrl and 8xxx protection on agent requests");
+
   if (process.exitCode) process.exit(process.exitCode);
 }
 

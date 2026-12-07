@@ -379,7 +379,7 @@ function hasLiveHeadedUserWindow(sessionManager, s, id) {
       const { findLiveHeadedBrowserPidNative } = require("./profile-browser-orphan.cjs");
       if (
         typeof findLiveHeadedBrowserPidNative === "function" &&
-        findLiveHeadedBrowserPidNative(udd, { forceFresh: true }) > 0
+        findLiveHeadedBrowserPidNative(udd) > 0
       ) {
         return true;
       }

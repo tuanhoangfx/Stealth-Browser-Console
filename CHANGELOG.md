@@ -1,5 +1,165 @@
 # Changelog
 
+## 2026-12-07 - Allow czpgo worker mirror in packaged CSP and fix focusProfileBrowserWindow
+
+- Version: `9.2.623`
+- Timestamp: 2026-12-07 16:42 (UTC+7)
+- Type: Patch
+- Status: Committed
+
+### Changes
+
+- Added https://*.czpgo.workers.dev to packaged-csp.cjs connect-src for Hub auth failover and fixed fallbackWorkArea ref in profile-browser-orphan.cjs
+
+### Verification
+
+- packaged-csp.test.cjs (1/1), gate --code P0003 --stage post (all green), typecheck, lint, deadcode
+
+---
+## 2026-12-07 - Mobile detail modal SSOT standardization & PNG brand icon conversion
+
+- Version: `9.2.622`
+- Timestamp: 2026-12-07 13:46 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Synced hub-mobile.css compact/split/scroll modal SSOT, cleaned per-tool modal overrides and custom overlays, and ensured all 803 mirrored brand-icons are genuine PNG bytes.
+
+### Verification
+
+- hub-mobile-ssot-gate (16/16), verify-hub-brand-registry-sync (803 PNGs byte-locked), verify-hub-perf-contract (40/40 across all 8 products), tsc --noEmit, P0022 lint/test + Stealth mobile smoke ok=true, live smoke-hub-mobile-ui P0004+P0022 ok=true
+
+---
+## 2026-12-05 - Eliminate conhost.exe on headless browser and wireproxy spawns
+
+- Version: `9.2.621`
+- Timestamp: 2026-12-05 15:29 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Set detached:true alongside windowsHide:true for leaf CUI binaries (chrome-headless.exe, chrome-headless-shell.exe, headless_shell.exe, wireproxy.exe) in cloak-browser-engine.cjs so Windows allocates 0 conhost.exe.
+
+### Verification
+
+- node --test cloak-browser-engine.test.cjs (11/11), agent-worker-memory-guard.test.cjs (3/3), launch-purity-gate.test.cjs (5/5)
+
+---
+## 2026-12-05 - Disambiguate vault card lookups by row id and BIN6-last4
+
+- Version: `9.2.620`
+- Timestamp: 2026-12-05 15:00 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Eliminated bare last4 collision bleed across duplicate last4 card rows (2114 MB Bank vs SCB, 0516 MSB vs Cake) in syncP0020CardsToLocalCache, resolveBillingCardFromVault, resolveCandidateBillingCardsFromVault, and recordCardStripeOutcome
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/billing-autofill-bridge.test.cjs (5/5 pass) + live syncP0020CardsToLocalCache
+
+---
+## 2026-12-05 - Classify OpenAI checkout promo_removed and mark synced ChatGPT Plus ready/Pro
+
+- Version: `9.2.619`
+- Timestamp: 2026-12-05 13:41 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Updated classifyOpenAiCheckoutConfirmPayload to flag promo_removed=true as ok:false/promoRemoved:true and updated syncChatGptPlusPlanByVerifiedEmail to stamp ownership=ready and plan_tier=Pro
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/billing-autofill-bridge.test.cjs
+
+---
+## 2026-12-05 - Dynamic hot-reloadable /api/health, System Runtime Telemetry card, and cross-process slow-proxy skipGeoip
+
+- Version: `9.2.618`
+- Timestamp: 2026-12-05 13:26 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Delegated /api/health through hot-reloadable system-and-runtime-routes with zero-restart HTTP server patch; aggregated worker :6004 telemetry and mounted SystemRuntimeTelemetryCard in System Extensions/Backup rails; added cross-process slow-proxy persistence in stealth-browser-client threading skipGeoip into cloak-browser-engine.
+
+### Verification
+
+- 53/53 unit tests + profile-ops.test.cjs + vite build + live :6003/:6004 /api/health runtimeTelemetry & worker6004 check
+
+---
+## 2026-12-05 - Add GeoIP & native Win32 scan telemetry, SWR /api/profiles cache, and zero-PowerShell keepalive idle probe
+
+- Version: `9.2.617`
+- Timestamp: 2026-12-05 13:08 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Exposed live GeoIP lookup/cache/timeout telemetry and native Win32 Chrome scan telemetry on /api/health; added SWR worker-session merge and 5s Buffer cache for first-page /api/profiles queries; switched keepalive idle probe to O(running) /api/profiles?running=1.
+
+### Verification
+
+- 53/53 unit tests pass + live :6003/:6004 /api/health runtimeTelemetry & <5ms warm /api/profiles benchmark
+
+---
+## 2026-12-05 - Open Service Tab shortcuts, 8xxx HTTP boundary guard, and Reset startupUrl parity
+
+- Version: `9.2.616`
+- Timestamp: 2026-12-05 05:15 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added 1-click Open Tab service shortcuts in ProfileDetailModal (ProfileSessionFields) backed by P0020 vault + profile notes + cookie auth flags without altering startupUrl (google.com); enforced centralized HTTP 403 customer_8xxx_forbidden guard across all profile/automation HTTP endpoints on :6003/:6004; included startupUrl=https://www.google.com/ and extensionOverrides reset in Reset to Defaults across SQLite, UI, and web mock.
+
+### Verification
+
+- unit tests + vite build + live 6003/6004 hot-reload + headless 9912 UI smoke
+
+---
+## 2026-12-05 - Fix Prod EXE 120s restart loop, 3s event-loop reconcile freeze, and hot-reload DB singleton split
+
+- Version: `9.2.615`
+- Timestamp: 2026-12-05 04:52 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Cache per-PID Chrome command lines and coalesce forceFresh scans in profile-browser-orphan, adopt live app.asar db/init singleton across hot-patch reloads, skip headed taskbar merge on :6004 worker, and harden keepalive/waitForStealthReady
+
+### Verification
+
+- 17/17 unit tests pass + live :6003/:6004 /api/health, /api/profiles, and /api/sessions/running HTTP 200 in <50ms over >330s uptime
+
+---
+## 2026-12-05 - Enforce default google.com startupUrl against agent/daemon overwrites
+
+- Version: `9.2.614`
+- Timestamp: 2026-12-05 04:35 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Block automated HTTP PATCH / agent requests from overwriting profile startupUrl away from https://www.google.com/ (auto-healing polluted URLs and rejecting 8xxx customer profile mutations), align E0001 smoke seeds, and restore all non-8xxx profiles to google.com
+
+### Verification
+
+- node Tool/P0003-Stealth-Browser-Console/electron/services/profile-ops.test.cjs
+
+---
 ## 2026-12-05 - Harden Prod exe stability, debounce renderer unresponsive reload & preserve Moni (ship)
 
 - Version: `9.2.613`

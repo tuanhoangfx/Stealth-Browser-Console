@@ -51,9 +51,9 @@
   --version-table-min-w: 738px;
   --version-title-max-w: 144px;
   --version-note-max-w: 180px;
-  --app-tab-header-py: 0.75rem;
+  --app-tab-header-py: 0.5625rem;
   --app-tab-header-px: 1.5rem;
-  --app-tab-header-min-h: 2.75rem;
+  --app-tab-header-min-h: 2.5rem;
   --app-tab-header-gap-below: 0.75rem;
   /* Hub scrollbar — global + hub-split-scroll / filter dropdown panes */
   --hub-split-scroll-size: 10px;

@@ -49,7 +49,7 @@ async function main() {
     const profile = profileService.createProfile({
       name: String(9100 + (Date.now() % 899)).padStart(4, "0"),
       fingerprintSeed: 99001 + Math.floor(Math.random() * 1000),
-      startupUrl: "https://example.com/",
+      startupUrl: "https://www.google.com/",
     });
 
     assert(profile?.id, "profile created");

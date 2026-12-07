@@ -11,6 +11,64 @@ const { normalizeAgentCallerId } = require("../lib/agent-smoke-context.cjs");
 let _chromeWinListCache = { atMs: 0, rows: [] };
 const CHROME_WIN_LIST_CACHE_TTL_MS = 3_000;
 
+function collectLocalRuntimeTelemetry() {
+  let geoip = null;
+  let nativeScan = null;
+  try {
+    const { getCloakGeoipTelemetry } = require("../engine/cloak-browser-engine.cjs");
+    if (typeof getCloakGeoipTelemetry === "function") geoip = getCloakGeoipTelemetry();
+  } catch {
+    /* ignore */
+  }
+  try {
+    const { getNativeScanTelemetry } = require("../lib/profile-browser-orphan.cjs");
+    if (typeof getNativeScanTelemetry === "function") nativeScan = getNativeScanTelemetry();
+  } catch {
+    /* ignore */
+  }
+  return { geoip, nativeScan };
+}
+
+function fetchWorkerRuntimeTelemetryHttp(workerPort = Number(process.env.STEALTH_AGENT_WORKER_PORT || 6004)) {
+  return new Promise((resolve) => {
+    try {
+      const http = require("node:http");
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: workerPort,
+          path: "/api/system/runtime-telemetry?includeWorker=0",
+          method: "GET",
+          timeout: 600,
+        },
+        (res) => {
+          let raw = "";
+          res.on("data", (chunk) => {
+            raw += chunk;
+          });
+          res.on("end", () => {
+            if (res.statusCode !== 200) return resolve(null);
+            try {
+              const parsed = JSON.parse(raw);
+              resolve(parsed && parsed.ok ? parsed : null);
+            } catch {
+              resolve(null);
+            }
+          });
+        },
+      );
+      req.on("timeout", () => {
+        req.destroy();
+        resolve(null);
+      });
+      req.on("error", () => resolve(null));
+      req.end();
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 function buildSystemAndRuntimeRoutes(deps) {
   const {
     sessionManager,
@@ -91,14 +149,27 @@ function buildSystemAndRuntimeRoutes(deps) {
           res.androidBridgeWorkerInvalidated = true;
         }
         res.asarWriteLocked = true;
-        if (typeof ctx.services?.rebuildRoutes === "function") {
-          res.routesCount = ctx.services.rebuildRoutes();
-        }
         try {
           // Sync updated stateless methods onto live profileService singleton without dropping DB connection
           for (const key of Object.keys(require.cache || {})) {
-            if (path.basename(key) === "profile-service.cjs") {
+            const bn = path.basename(key);
+            if (bn === "profile-service.cjs") {
               delete require.cache[key];
+            } else if (bn === "init.cjs") {
+              try {
+                if (require.cache[key]?.exports?.isDatabaseReady?.() === false) {
+                  delete require.cache[key];
+                }
+              } catch {
+                /* keep initialized init.cjs singleton intact */
+              }
+            }
+          }
+          const freshInit = require("../db/init.cjs");
+          if (typeof freshInit.isDatabaseReady === "function" && !freshInit.isDatabaseReady()) {
+            const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
+            if (root && typeof freshInit.openDatabase === "function") {
+              await freshInit.openDatabase(root);
             }
           }
           const freshProfileService = require("../db/profile-service.cjs");
@@ -108,6 +179,52 @@ function buildSystemAndRuntimeRoutes(deps) {
             }
           }
           res.profileServiceMethodsSynced = true;
+        } catch {
+          /* ignore */
+        }
+        if (typeof ctx.services?.rebuildRoutes === "function") {
+          res.routesCount = ctx.services.rebuildRoutes();
+        }
+        try {
+          const httpServer = ctx.req?.socket?.server || ctx.res?.socket?.server;
+          if (httpServer && typeof httpServer.listeners === "function") {
+            httpServer.__stealthDynamicRuntimeTelemetry = collectLocalRuntimeTelemetry;
+            if (!httpServer.__stealthHealthSendPatched) {
+              httpServer.__stealthHealthSendPatched = true;
+              const origListeners = httpServer.listeners("request");
+              if (origListeners.length === 1 && typeof origListeners[0] === "function") {
+                const origFn = origListeners[0];
+                httpServer.removeListener("request", origFn);
+                httpServer.on("request", (req, serverRes) => {
+                  if (req.method === "GET" && String(req.url || "").split("?")[0] === "/api/health") {
+                    const origEnd = serverRes.end;
+                    serverRes.end = function patchedHealthEnd(chunk, encoding, cb) {
+                      try {
+                        const rawStr = Buffer.isBuffer(chunk)
+                          ? chunk.toString("utf8")
+                          : typeof chunk === "string"
+                            ? chunk
+                            : "";
+                        if (rawStr.startsWith("{") && !rawStr.includes('"runtimeTelemetry"')) {
+                          const parsed = JSON.parse(rawStr);
+                          const rtFn = httpServer.__stealthDynamicRuntimeTelemetry;
+                          if (typeof rtFn === "function") {
+                            parsed.runtimeTelemetry = rtFn();
+                            chunk = JSON.stringify(parsed);
+                          }
+                        }
+                      } catch {
+                        /* fall through */
+                      }
+                      return origEnd.call(this, chunk, encoding, cb);
+                    };
+                  }
+                  return origFn(req, serverRes);
+                });
+              }
+            }
+            res.healthRouteDynamicPatched = true;
+          }
         } catch {
           /* ignore */
         }
@@ -132,45 +249,11 @@ function buildSystemAndRuntimeRoutes(deps) {
             startAgentWorkerMemoryGuard({ sessionManager });
             res.workerGuardRestarted = true;
           }
-          const {
-            findLiveHeadedBrowserPidNative,
-            listLiveHeadedProfileDirsNative,
-          } = require("../lib/profile-browser-orphan.cjs");
-          const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
-          if (typeof findLiveHeadedBrowserPidNative === "function" && sessionManager) {
-            const origIsUserInteractive =
-              sessionManager._origIsUserInteractiveSession ||
-              sessionManager.isUserInteractiveSession.bind(sessionManager);
-            sessionManager._origIsUserInteractiveSession = origIsUserInteractive;
-            sessionManager.isUserInteractiveSession = (profileId) => {
-              if (origIsUserInteractive(profileId)) return true;
-              try {
-                const profile = profileService.getProfile(String(profileId || ""));
-                const code = String(profile?.name || "").trim().slice(0, 4);
-                const dir =
-                  profile?.user_data_dir ||
-                  path.join("D:\\StealthBrowser\\profiles", String(profileId || ""));
-                if (findLiveHeadedBrowserPidNative(dir) > 0) {
-                  const codeNum = Number(code);
-                  if (
-                    ["0001", "0021", "0059", "0069", "0120", "4220"].includes(code) ||
-                    (Number.isInteger(codeNum) && codeNum >= 8000 && codeNum <= 8999)
-                  ) {
-                    return true;
-                  }
-                  return true;
-                }
-              } catch {
-                /* ignore */
-              }
-              return false;
-            };
-            if (typeof sessionManager.reconcileActiveStatuses === "function") {
-              // SessionManager.reconcileActiveStatuses already adopts taskbar headed browsers natively every 15s;
-              // avoid wrapping it with a duplicate synchronous listLiveHeadedProfileDirsNative scan on every call.
-              if (sessionManager._origReconcileActiveStatuses) {
-                sessionManager.reconcileActiveStatuses = sessionManager._origReconcileActiveStatuses;
-              }
+          if (sessionManager && typeof sessionManager.reconcileActiveStatuses === "function") {
+            // SessionManager.reconcileActiveStatuses + installUnifiedSessionManagerRuntime already handle
+            // headed user detection natively; avoid wrapping isUserInteractiveSession with an extra DB/PEB lookup.
+            if (sessionManager._origReconcileActiveStatuses) {
+              sessionManager.reconcileActiveStatuses = sessionManager._origReconcileActiveStatuses;
             }
             res.sessionManagerHeadedCheckPatched = true;
           }
@@ -197,7 +280,10 @@ function buildSystemAndRuntimeRoutes(deps) {
                 ck.endsWith("cookie-bridge-store.cjs") ||
                 ck.endsWith("cookie-bridge-status.cjs") ||
                 ck.endsWith("extensions-status.cjs") ||
-                ck.endsWith("extension-sw-health.cjs")
+                ck.endsWith("extension-sw-health.cjs") ||
+                ck.endsWith("profile-service-tabs.cjs") ||
+                ck.endsWith("customer-8xxx-http-guard.cjs") ||
+                ck.endsWith("twofa-vault-bridge.cjs")
               ) {
                 delete require.cache[ck];
               }
@@ -331,9 +417,58 @@ function buildSystemAndRuntimeRoutes(deps) {
               const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot || screenshotsRoot();
               return { ok: true, status: getExtensionsStatus(root) };
             });
+            ipcMain.removeHandler("profile:serviceTabs");
+            ipcMain.handle("profile:serviceTabs", async (_event, payload = {}) => {
+              try {
+                const { getProfileCookieGuardStatus } = require("../lib/profile-cookie-guard.cjs");
+                const { listProfileBoundServiceTabs } = require("../lib/profile-service-tabs.cjs");
+                const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
+                const { extractProfileCode } = require("../lib/profile-code.cjs");
+                const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot || screenshotsRoot();
+                const profile = profileService.resolveProfileForLaunch({
+                  id: payload.id || payload.profileId || "",
+                  name: payload.name || payload.profileName || "",
+                });
+                if (!profile) return { ok: false, error: "Profile not found.", services: [] };
+                const userDataDir = path.join(resolveProfilesRoot(root), String(profile.id));
+                const profileCode = extractProfileCode(profile.name, profile.id);
+                let cookieAuthFlags = null;
+                try {
+                  cookieAuthFlags = getProfileCookieGuardStatus(userDataDir, { profileCode })?.current || null;
+                } catch {
+                  cookieAuthFlags = null;
+                }
+                return await listProfileBoundServiceTabs({
+                  browserCode: profileCode,
+                  profileNote: profile.note || "",
+                  cookieAuthFlags,
+                  bypassCache: Boolean(payload.bypassCache),
+                });
+              } catch (error) {
+                return { ok: false, error: error instanceof Error ? error.message : String(error), services: [] };
+              }
+            });
+            ipcMain.removeHandler("profile:openServiceTab");
+            ipcMain.handle("profile:openServiceTab", async (_event, payload = {}) => {
+              try {
+                const { openProfileServiceTab } = require("../lib/profile-service-tabs.cjs");
+                return await openProfileServiceTab(
+                  { sessionManager, profileService, userDataRoot },
+                  {
+                    id: payload.id ? String(payload.id) : "",
+                    name: payload.name ? String(payload.name) : "",
+                    targetUrl: payload.targetUrl ? String(payload.targetUrl) : "",
+                    serviceLabel: payload.serviceLabel ? String(payload.serviceLabel) : "",
+                  },
+                );
+              } catch (error) {
+                return { ok: false, error: error instanceof Error ? error.message : String(error) };
+              }
+            });
             res.ipcLaunchHandlerRebound = true;
             res.ipcBackupHandlersRebound = true;
             res.ipcExtensionHandlersRebound = true;
+            res.ipcServiceTabsHandlersRebound = true;
           }
         } catch {
           /* ignore */
@@ -1031,6 +1166,47 @@ function buildSystemAndRuntimeRoutes(deps) {
           const message = error instanceof Error ? error.message : String(error);
           return send.json(ctx.res, 500, { ok: false, error: message });
         }
+      },
+    },
+    {
+      id: "system.health",
+      method: "GET",
+      pattern: /^\/api\/health$/,
+      handler(ctx) {
+        const basePayload =
+          ctx.body && typeof ctx.body === "object" && ctx.body.ok === true
+            ? ctx.body
+            : {
+                ok: true,
+                product: "P0003",
+                apiPort: Number(process.env.STEALTH_API_PORT || 6003),
+                pid: process.pid,
+                uptimeSec: Math.round(process.uptime()),
+              };
+        return send.json(ctx.res, 200, {
+          ...basePayload,
+          runtimeTelemetry: collectLocalRuntimeTelemetry(),
+        });
+      },
+    },
+    {
+      id: "system.runtimeTelemetry",
+      method: "GET",
+      pattern: /^\/api\/system\/runtime-telemetry$/,
+      async handler(ctx) {
+        const apiPort = Number(process.env.STEALTH_API_PORT || 6003);
+        const { geoip, nativeScan } = collectLocalRuntimeTelemetry();
+        const wantWorker = apiPort === 6003 && ctx.query?.get?.("includeWorker") !== "0";
+        const worker6004 = wantWorker ? await fetchWorkerRuntimeTelemetryHttp() : null;
+        return send.json(ctx.res, 200, {
+          ok: true,
+          apiPort,
+          pid: process.pid,
+          uptimeSec: Math.round(process.uptime()),
+          geoip,
+          nativeScan,
+          ...(worker6004 ? { worker6004 } : {}),
+        });
       },
     },
   ];

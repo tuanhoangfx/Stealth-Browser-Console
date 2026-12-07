@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, CloudUpload, FolderPlus, RotateCcw, Shield, ShieldCheck } from "lucide-react";
+import { Activity, CloudUpload, ExternalLink, FolderPlus, RotateCcw, Shield, ShieldCheck } from "lucide-react";
 import {
   HubAdmGridSlotPad,
   HubDirectoryEmptyCell,
@@ -12,6 +12,8 @@ import {
   checkProfileProxy,
   fetchExtensionToggles,
   fetchProfileCookieGuardStatus,
+  fetchProfileServiceTabs,
+  openProfileServiceTab,
   reconcileProfileP0020Status,
   restoreProfileCookiesBackup,
   snapshotProfileCookiesBackup,
@@ -39,6 +41,7 @@ import type {
   ProfileCookieGuardStatus,
   ProfileExtensionOverrides,
   ProfileRow,
+  ProfileServiceTabItem,
   StealthGroup,
 } from "../../types";
 import {
@@ -579,10 +582,13 @@ export function ProfileSessionFields({
   const { pushToast } = useAppToast();
   const [cookieGuard, setCookieGuard] = useState<ProfileCookieGuardStatus | null>(null);
   const [cookieGuardBusy, setCookieGuardBusy] = useState<"restore" | "restore-prev" | "snapshot" | "reconcile" | null>(null);
+  const [serviceTabs, setServiceTabs] = useState<ProfileServiceTabItem[] | null>(null);
+  const [openingServiceKey, setOpeningServiceKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (!profileId && !name) {
       setCookieGuard(null);
+      setServiceTabs(null);
       return;
     }
     let cancelled = false;
@@ -592,6 +598,13 @@ export function ProfileSessionFields({
       })
       .catch(() => {
         if (!cancelled) setCookieGuard(null);
+      });
+    void fetchProfileServiceTabs(profileId || name, name)
+      .then((items) => {
+        if (!cancelled) setServiceTabs(items);
+      })
+      .catch(() => {
+        if (!cancelled) setServiceTabs([]);
       });
     return () => {
       cancelled = true;
@@ -651,6 +664,9 @@ export function ProfileSessionFields({
     try {
       const res = await reconcileProfileP0020Status(profileId || name, name);
       if (res.status) setCookieGuard(res.status);
+      void fetchProfileServiceTabs(profileId || name, name, true)
+        .then((items) => setServiceTabs(items))
+        .catch(() => undefined);
       const loggedInList = (res.loggedInServices || []).join(", ");
       const summary = loggedInList
         ? `Logged in: ${loggedInList} (${res.patchedCount ?? 0} updated in P0020)`
@@ -660,6 +676,29 @@ export function ProfileSessionFields({
       pushToast(err instanceof Error ? err.message : "Failed to reconcile status with P0020", "error");
     } finally {
       setCookieGuardBusy(null);
+    }
+  };
+
+  const handleOpenServiceTab = async (item: ProfileServiceTabItem) => {
+    if ((!profileId && !name) || openingServiceKey) return;
+    setOpeningServiceKey(item.key);
+    try {
+      const res = await openProfileServiceTab({
+        id: profileId || name,
+        name: name || profileRow?.name,
+        targetUrl: item.targetUrl,
+        serviceLabel: item.label,
+      });
+      pushToast(
+        res.mode === "launched_window"
+          ? `Launched ${name || profileRow?.name || "profile"} & opened ${item.label}`
+          : `Opened ${item.label} tab (${name || profileRow?.name || "profile"})`,
+        "success",
+      );
+    } catch (err: unknown) {
+      pushToast(err instanceof Error ? err.message : `Failed to open ${item.label}`, "error");
+    } finally {
+      setOpeningServiceKey(null);
     }
   };
 
@@ -862,6 +901,61 @@ export function ProfileSessionFields({
               <span>{cookieGuardBusy === "reconcile" ? "…" : "Sync"}</span>
             </button>
           </div>
+        </ProfileDetailReadonlyField>
+      </div>
+
+      <div className={PROFILE_DETAIL_FORM_ROW_DETAIL_LINE}>
+        <ProfileDetailReadonlyField
+          fieldKey="serviceTabs"
+          valueLayout="inline"
+          className="stealth-adm-service-tabs-field"
+        >
+          {serviceTabs === null ? (
+            <span className="hub-adm-detail-value-text text-[var(--muted)]">Loading…</span>
+          ) : serviceTabs.length > 0 ? (
+            <div className="stealth-adm-service-tabs-group" data-testid="profile-service-tabs-group">
+              {serviceTabs.map((item) => {
+                const isBusy = openingServiceKey === item.key;
+                const acctHint = item.accounts.length > 1
+                  ? `${item.account} (+${item.accounts.length - 1})`
+                  : item.account;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    disabled={openingServiceKey !== null}
+                    onClick={() => void handleOpenServiceTab(item)}
+                    className="stealth-adm-action-pill disabled:opacity-50"
+                    data-testid={`profile-service-tab-${item.key}`}
+                    title={[
+                      `Open ${item.label} in User Window (${item.targetUrl})`,
+                      acctHint ? `Account: ${acctHint}` : "",
+                      item.loggedIn ? "Session: Logged in" : "Session: Bound in P0020 / Note",
+                      "Startup URL remains google.com",
+                    ]
+                      .filter(Boolean)
+                      .join("\n")}
+                  >
+                    <span
+                      className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+                        item.loggedIn ? "bg-emerald-400" : "bg-slate-400"
+                      }`}
+                      aria-hidden
+                    />
+                    <span>{isBusy ? `${item.label}…` : item.label}</span>
+                    <ExternalLink size={10} className={isBusy ? "animate-pulse text-amber-300" : "text-sky-300"} />
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span
+              className="hub-adm-detail-value-text text-[var(--muted)]"
+              title="No P0020 vault service or authenticated session detected on this slot yet. Startup URL stays google.com."
+            >
+              No bound service
+            </span>
+          )}
         </ProfileDetailReadonlyField>
       </div>
     </>

@@ -187,6 +187,31 @@ async function main() {
       else process.env.STEALTH_AGENT_SMOKE = prevSmokeEnv;
     }
 
+    // Reset to defaults must also restore startup_url to https://www.google.com/ and skip 8xxx on mass reset
+    const customUrlProf = profileService.createProfile({
+      name: "0188",
+      proxy: "http://1.2.3.4:8080",
+      staticIp: true,
+      startupUrl: "https://www.instagram.com/",
+      extensionOverrides: { surfshark: true },
+    });
+    const resetRes = profileService.bulkUpdateProfiles([customUrlProf.id], { resetToDefaults: true });
+    if (resetRes.count !== 1) throw new Error(`expected reset count=1, got ${resetRes.count}`);
+    const afterReset = profileService.getProfile(customUrlProf.id);
+    if (
+      afterReset?.startupUrl !== "https://www.google.com/" ||
+      afterReset?.proxy !== "" ||
+      afterReset?.staticIp !== false ||
+      Object.keys(afterReset?.extensionOverrides || {}).length !== 0
+    ) {
+      throw new Error(`expected resetToDefaults to restore google.com & clear overrides, got ${JSON.stringify(afterReset)}`);
+    }
+    profileService.updateProfile(p8000.id, { startupUrl: "https://custom.customer.example/" });
+    profileService.bulkUpdateProfiles([], { resetToDefaults: true });
+    if (profileService.getProfile(p8000.id)?.startupUrl !== "https://custom.customer.example/") {
+      throw new Error("mass resetToDefaults with empty ids must not touch customer 8xxx profiles");
+    }
+
     console.log("profile-service.test: ok");
   } finally {
     closeDatabase();

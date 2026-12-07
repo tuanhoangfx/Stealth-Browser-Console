@@ -963,24 +963,50 @@ async function openDatabase(rawUserDataPath) {
   return instance;
 }
 
+function adoptReadySiblingInitIfNeeded() {
+  if (dbInstance) return true;
+  if (process.env.NODE_TEST_CONTEXT) return false;
+  try {
+    for (const [k, mod] of Object.entries(require.cache || {})) {
+      if (!mod || mod === module || !/[\\/]init\.cjs$/i.test(k)) continue;
+      const exp = mod.exports;
+      if (exp && typeof exp.isDatabaseReady === "function" && exp.isDatabaseReady()) {
+        dbInstance = exp.getDb();
+        if (typeof exp.getNativeDb === "function") nativeDb = exp.getNativeDb();
+        if (typeof exp.getDbFilePath === "function") dbFilePath = exp.getDbFilePath();
+        if (typeof exp.getDbBackend === "function") dbBackend = exp.getDbBackend();
+        return Boolean(dbInstance);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
 function getDb() {
+  adoptReadySiblingInitIfNeeded();
   if (!dbInstance) throw new Error("Database not initialized.");
   return dbInstance;
 }
 
 function isDatabaseReady() {
+  adoptReadySiblingInitIfNeeded();
   return Boolean(dbInstance);
 }
 
 function getDbBackend() {
+  adoptReadySiblingInitIfNeeded();
   return dbBackend;
 }
 
 function getNativeDb() {
+  adoptReadySiblingInitIfNeeded();
   return nativeDb;
 }
 
 function flushDatabase() {
+  adoptReadySiblingInitIfNeeded();
   if (dbBackend === "better-sqlite3" && nativeDb) {
     nativeDb.pragma("wal_checkpoint(PASSIVE)");
     return;
@@ -990,6 +1016,7 @@ function flushDatabase() {
 
 /** Checkpoint WAL into main db file — call on quit and after critical writes (last_opened_at). */
 function checkpointDatabase({ truncate = false } = {}) {
+  adoptReadySiblingInitIfNeeded();
   if (dbBackend === "better-sqlite3" && nativeDb) {
     nativeDb.pragma(truncate ? "wal_checkpoint(TRUNCATE)" : "wal_checkpoint(PASSIVE)");
     return;
@@ -1051,6 +1078,7 @@ async function recoverCorruptDatabase(userDataPath) {
 }
 
 function getDbFilePath() {
+  adoptReadySiblingInitIfNeeded();
   return dbFilePath;
 }
 

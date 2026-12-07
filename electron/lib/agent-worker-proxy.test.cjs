@@ -211,3 +211,51 @@ test("ensureAgentWorkerDaemonRunning skips duplicate spawn when worker pid file 
     else process.env.P0003_INSTALL_LOCK_FILE = prevLock;
   }
 });
+
+test("tryKillConfirmedWedgedWorkerPid falls back to taskkill /F /PID when process.kill throws EPERM and unlinks pidFile", () => {
+  if (process.platform !== "win32") return;
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const prevLock = process.env.P0003_INSTALL_LOCK_FILE;
+  const testPort = 59996;
+  const pidFile = path.join(os.tmpdir(), `stealth-agent-worker-${testPort}.pid`);
+  process.env.P0003_INSTALL_LOCK_FILE = path.join(__dirname, "__nonexistent_install_lock__.json");
+  try {
+    fs.writeFileSync(pidFile, "99999123", "utf8");
+    const { tryKillConfirmedWedgedWorkerPid } = require("./agent-worker-proxy.cjs");
+
+    // Non-worker command line must be rejected safely
+    assert.equal(
+      tryKillConfirmedWedgedWorkerPid(testPort, {
+        pidOverride: 99999123,
+        readCmdLineFn: () => "notepad.exe",
+      }),
+      false,
+    );
+
+    let alive = true;
+    const calls = [];
+    const ok = tryKillConfirmedWedgedWorkerPid(testPort, {
+      pidOverride: 99999123,
+      readCmdLineFn: () => '"Stealth Browser Console.exe" E:\\Dev\\Tool\\P0003-Stealth-Browser-Console\\scripts\\stealth-agent-worker-daemon.cjs',
+      isAliveFn: () => alive,
+      killFn: () => {
+        const err = new Error("operation not permitted");
+        err.code = "EPERM";
+        throw err;
+      },
+      spawnSyncFn: (cmd, args) => {
+        calls.push([cmd, ...args]);
+        alive = false;
+        return { status: 0, stdout: "", stderr: "" };
+      },
+    });
+    assert.equal(ok, true);
+    assert.deepEqual(calls, [["taskkill", "/F", "/PID", "99999123"]]);
+    assert.equal(fs.existsSync(pidFile), false);
+  } finally {
+    try { fs.unlinkSync(pidFile); } catch {}
+    if (prevLock === undefined) delete process.env.P0003_INSTALL_LOCK_FILE;
+    else process.env.P0003_INSTALL_LOCK_FILE = prevLock;
+  }
+});

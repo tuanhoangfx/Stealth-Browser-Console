@@ -555,6 +555,24 @@
   height: var(--hub-adm-value-h, 26px);
 }
 
+.stealth-adm-service-tabs-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  min-height: var(--hub-adm-value-h, 26px);
+  padding: 0.1rem 0;
+}
+
+:is(.stealth-profile-detail-modal, .hub-add-modal)
+  .stealth-adm-service-tabs-field
+  > .hub-adm-inline-field__value {
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+
 .stealth-adm-action-pill {
   display: inline-flex;
   flex-shrink: 0;

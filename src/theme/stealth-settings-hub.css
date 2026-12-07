@@ -63,11 +63,8 @@
   gap: 0.4rem;
 }
 
-.hub-header-panel-modal .stealth-settings-form--3.hub-tool-detail-form-grid--3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
 @media (min-width: 640px) {
+  .hub-header-panel-modal .stealth-settings-form--3.hub-tool-detail-form-grid--3,
   .stealth-settings-form--3.hub-tool-detail-form-grid--3 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

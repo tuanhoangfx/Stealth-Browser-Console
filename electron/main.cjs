@@ -941,6 +941,59 @@ function bindIpc() {
     }
   });
 
+  ipcMain.handle("profile:serviceTabs", async (_event, payload = {}) => {
+    try {
+      const { getProfileCookieGuardStatus } = require("./lib/profile-cookie-guard.cjs");
+      const { listProfileBoundServiceTabs } = require("./lib/profile-service-tabs.cjs");
+      const { resolveProfilesRoot } = require("./lib/profiles-location.cjs");
+      const { extractProfileCode } = require("./lib/profile-code.cjs");
+      const profile = profileService.resolveProfileForLaunch({
+        id: payload.id || payload.profileId || "",
+        name: payload.name || payload.profileName || "",
+      });
+      if (!profile) return { ok: false, error: "Profile not found.", services: [] };
+      const userDataDir = path.join(resolveProfilesRoot(userDataRoot()), String(profile.id));
+      const profileCode = extractProfileCode(profile.name, profile.id);
+      let cookieAuthFlags = null;
+      try {
+        cookieAuthFlags = getProfileCookieGuardStatus(userDataDir, { profileCode })?.current || null;
+      } catch {
+        cookieAuthFlags = null;
+      }
+      return await listProfileBoundServiceTabs({
+        browserCode: profileCode,
+        profileNote: profile.note || "",
+        cookieAuthFlags,
+        bypassCache: Boolean(payload.bypassCache),
+      });
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error), services: [] };
+    }
+  });
+
+  ipcMain.handle("profile:openServiceTab", async (_event, payload = {}) => {
+    try {
+      const { openProfileServiceTab } = require("./lib/profile-service-tabs.cjs");
+      return await openProfileServiceTab(
+        {
+          sessionManager,
+          profileService,
+          userDataRoot,
+          verifyRuntime: verifyPackagedRuntime,
+          formatRuntimeError: formatPackagedRuntimeRepairMessage,
+        },
+        {
+          id: payload.id ? String(payload.id) : "",
+          name: payload.name ? String(payload.name) : "",
+          targetUrl: payload.targetUrl ? String(payload.targetUrl) : "",
+          serviceLabel: payload.serviceLabel ? String(payload.serviceLabel) : "",
+        },
+      );
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
   ipcMain.handle("runs:list", (_event, payload = {}) => {
     const limit = validateRunsLimit(payload.limit);
     return { ok: true, runs: profileService.listRuns(limit) };

@@ -2189,6 +2189,7 @@ function bulkUpdateProfiles(ids, patch = {}) {
   const list = Array.isArray(ids) ? ids.map(String).filter(Boolean) : [];
   const db = getDb();
   if (patch && patch.resetToDefaults === true) {
+    const { DEFAULT_BROWSER_HOME_URL } = require("../lib/browser-home.cjs");
     const now = new Date().toISOString();
     const sqlBase = `
       UPDATE profiles
@@ -2203,19 +2204,25 @@ function bulkUpdateProfiles(ids, patch = {}) {
              window_mode = 'host-maximized',
              color_scheme = NULL,
              user_agent = NULL,
+             startup_url = ?,
+             extension_overrides = NULL,
              note = NULLIF(TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(note, ''), '[pin-proxy]', ''), '[static-ip]', ''), '[vpn:US]', ''), 'Muse US Proxy', ''), 'Local IP', '')), ''),
              updated_at = ?
     `;
     if (!list.length) {
-      const res = db.prepare(sqlBase).run(now);
-      return { count: Number(res?.changes) || countProfiles(), profiles: [] };
+      const res = db
+        .prepare(
+          `${sqlBase} WHERE TRIM(name) NOT GLOB '8[0-9][0-9][0-9]' AND NOT (CAST(name AS INTEGER) BETWEEN 8000 AND 8999 AND LENGTH(TRIM(name)) = 4)`,
+        )
+        .run(DEFAULT_BROWSER_HOME_URL, now);
+      return { count: Number(res?.changes) || 0, profiles: [] };
     }
     const stmt = db.prepare(`${sqlBase} WHERE id = ?`);
     const updatedOnReset = [];
     const runResetTx = db.transaction(() => {
       for (const id of list) {
         const beforeRow = list.length <= 500 ? getProfile(id) : null;
-        stmt.run(now, id);
+        stmt.run(DEFAULT_BROWSER_HOME_URL, now, id);
         const afterRow = list.length <= 500 ? getProfile(id) : null;
         if (beforeRow && afterRow) {
           const resetSummary =

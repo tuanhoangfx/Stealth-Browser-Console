@@ -314,7 +314,7 @@ function buildCdpProxyAndJobRoutes(deps) {
     {
       id: "automation.open-url",
       method: "POST",
-      pattern: /^\/api\/automation\/(open-url|run)$/,
+      pattern: /^\/api\/(?:automation\/)?(open-url|run)$/,
       async handler(ctx) {
         const result = await performOpenUrl(ctx.body);
         return send.json(ctx.res, result.ok ? 200 : 500, result);
@@ -427,6 +427,7 @@ function buildCdpProxyAndJobRoutes(deps) {
           vaultAliveProxyCount: liveVaultAliveCount || catalog.vaultAliveProxyCount,
           vaultVpnAccountCount: catalog.vaultVpnAccountCount,
           verifiedVpnAccountCount: catalog.verifiedVpnAccountCount ?? 0,
+          vpnCapabilityBreakdown: catalog.vpnCapabilityBreakdown || null,
           serviceCredentials: catalog.serviceCredentials || [],
           wireguardKeyPoolSize: keys.length,
           runningProfiles,
@@ -453,9 +454,19 @@ function buildCdpProxyAndJobRoutes(deps) {
           ctx.body?.allowCatalogRouteFallback !== undefined
             ? Boolean(ctx.body.allowCatalogRouteFallback)
             : true;
+        const preferredProvider = String(ctx.body?.preferredProvider || ctx.body?.preferred_provider || "")
+          .trim()
+          .toLowerCase();
+        const excludeProviders = Array.isArray(ctx.body?.excludeProviders || ctx.body?.exclude_providers)
+          ? (ctx.body?.excludeProviders || ctx.body?.exclude_providers)
+              .map((p) => String(p || "").trim().toLowerCase())
+              .filter(Boolean)
+          : [];
         const acquired = await mod.acquireCountryProxy([country], {
           preferVaultProxy,
           allowCatalogRouteFallback,
+          ...(preferredProvider ? { preferredProvider } : {}),
+          ...(excludeProviders.length > 0 ? { excludeProviders } : {}),
         });
         return send.json(ctx.res, acquired.ok ? 200 : 404, acquired);
       },

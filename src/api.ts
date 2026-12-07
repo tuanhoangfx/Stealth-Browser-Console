@@ -26,6 +26,8 @@ import type {
   ProfileCookieGuardRestoreResult,
   ProfileP0020ReconcileResult,
   ProfileP0020BulkReconcileResult,
+  ProfileServiceTabItem,
+  ProfileOpenServiceTabResult,
   ProfileMobileVaultStatus,
   ProfileMobileVaultActionResult,
 } from "./types";
@@ -1027,6 +1029,71 @@ export async function reconcileProfilesP0020Bulk(
     }
   }
   throw new Error("Failed to bulk reconcile status with P0020 Data Box.");
+}
+
+export async function fetchProfileServiceTabs(
+  profileIdOrName: string,
+  profileName?: string,
+  bypassCache = false,
+): Promise<ProfileServiceTabItem[]> {
+  const id = String(profileIdOrName || "").trim();
+  const name = String(profileName || "").trim();
+  const bridge = typeof window !== "undefined" ? window.stealthApi : undefined;
+  if (typeof bridge?.fetchProfileServiceTabs === "function") {
+    try {
+      const data = await bridge.fetchProfileServiceTabs({ id, name, bypassCache });
+      if (data?.ok && Array.isArray(data.services)) return data.services;
+    } catch {
+      // fall through to loopback HTTP
+    }
+  }
+  const target = encodeURIComponent(id || name);
+  const qs = bypassCache ? "?refresh=1" : "";
+  for (const base of ["http://127.0.0.1:6003", "http://127.0.0.1:6004"]) {
+    try {
+      const res = await fetch(`${base}/api/profiles/${target}/service-tabs${qs}`);
+      if (!res.ok) continue;
+      const data = (await res.json()) as { ok?: boolean; services?: ProfileServiceTabItem[] };
+      if (data?.ok && Array.isArray(data.services)) return data.services;
+    } catch {
+      // try next port
+    }
+  }
+  return [];
+}
+
+export async function openProfileServiceTab(input: {
+  id: string;
+  name?: string;
+  targetUrl: string;
+  serviceLabel?: string;
+}): Promise<ProfileOpenServiceTabResult> {
+  const id = String(input.id || "").trim();
+  const name = String(input.name || "").trim();
+  const targetUrl = String(input.targetUrl || "").trim();
+  const serviceLabel = String(input.serviceLabel || "").trim();
+  const bridge = typeof window !== "undefined" ? window.stealthApi : undefined;
+  if (typeof bridge?.openProfileServiceTab === "function") {
+    const data = await bridge.openProfileServiceTab({ id, name, targetUrl, serviceLabel });
+    if (!data?.ok) {
+      throw new Error(data?.error || "Failed to open service tab.");
+    }
+    return data;
+  }
+  const target = encodeURIComponent(id || name);
+  const res = await fetch(`http://127.0.0.1:6003/api/profiles/${target}/open-service-tab`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Stealth-Console-UI": "1",
+    },
+    body: JSON.stringify({ name, targetUrl, serviceLabel }),
+  });
+  const data = (await res.json().catch(() => ({ ok: false }))) as ProfileOpenServiceTabResult;
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.error || "Failed to open service tab.");
+  }
+  return data;
 }
 
 function buildFallbackMobileVaultStatus(profileCodeRaw: string): ProfileMobileVaultStatus {

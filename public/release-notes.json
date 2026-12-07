@@ -1,19 +1,154 @@
 {
-  "generatedAt": "2026-12-04T21:33:35.683Z",
+  "generatedAt": "2026-12-07T09:42:42.840Z",
   "entries": [
     {
-      "version": "9.2.613",
-      "date": "2026-12-04",
-      "at": "2026-12-04T21:33:35.682Z",
-      "title": "chore: release v9.2.613",
+      "version": "9.2.623",
+      "date": "2026-12-07",
+      "at": "2026-12-07T16:42:00+07:00",
+      "title": "Allow czpgo worker mirror in packaged CSP and fix focusProfileBrowserWindow",
       "bullets": [
-        "Maintenance and polish since the last documented release."
+        "Added https://*.czpgo.workers.dev to packaged-csp.cjs connect-src for Hub auth failover and fixed fallbackWorkArea ref in profile-browser-orphan.cjs"
       ],
       "kind": "improve",
-      "userTitle": "Release v9.2.613",
+      "userTitle": "Allow czpgo worker mirror in packaged CSP and fix focus Profile Brows…",
       "userSummary": "",
       "userHighlights": [
-        "Maintenance and polish since the last documented release."
+        "Added https: *.czpgo.workers.dev to connect-src for Hub auth failover and fixed fallback Work Are…"
+      ]
+    },
+    {
+      "version": "9.2.622",
+      "date": "2026-12-07",
+      "at": "2026-12-07T13:46:00+07:00",
+      "title": "Mobile detail modal SSOT standardization & PNG brand icon conversion",
+      "bullets": [
+        "Synced hub-mobile.css compact/split/scroll modal SSOT, cleaned per-tool modal overrides and custom overlays, and ensured all 803 mirrored brand-icons are genuine PNG bytes."
+      ],
+      "kind": "improve",
+      "userTitle": "Mobile detail modal shared UI standardization & PNG brand icon conver…",
+      "userSummary": "",
+      "userHighlights": [
+        "Synced compact split scroll modal shared UI, cleaned per-tool modal overrides and custom overlays…"
+      ]
+    },
+    {
+      "version": "9.2.621",
+      "date": "2026-12-05",
+      "at": "2026-12-05T15:29:00+07:00",
+      "title": "Eliminate conhost.exe on headless browser and wireproxy spawns",
+      "bullets": [
+        "Set detached:true alongside windowsHide:true for leaf CUI binaries (chrome-headless.exe, chrome-headless-shell.exe, headless_shell.exe, wireproxy.exe) in cloak-browser-engine.cjs so Windows allocates 0 conhost.exe."
+      ],
+      "kind": "improve",
+      "userTitle": "Eliminate conhost.exe on headless browser and wireproxy spawns",
+      "userSummary": "",
+      "userHighlights": [
+        "Set detached:true alongside windows Hide:true for leaf CUI binaries in so Windows allocates 0 con…"
+      ]
+    },
+    {
+      "version": "9.2.620",
+      "date": "2026-12-05",
+      "at": "2026-12-05T15:00:00+07:00",
+      "title": "Disambiguate vault card lookups by row id and BIN6-last4",
+      "bullets": [
+        "Eliminated bare last4 collision bleed across duplicate last4 card rows (2114 MB Bank vs SCB, 0516 MSB vs Cake) in syncP0020CardsToLocalCache, resolveBillingCardFromVault, resolveCandidateBillingCardsFromVault, and recordCardStripeOutcome"
+      ],
+      "kind": "improve",
+      "userTitle": "Disambiguate vault card lookups by row id and BIN6-last4",
+      "userSummary": "",
+      "userHighlights": [
+        "Eliminated bare last4 collision bleed across duplicate last4 card rows in sync P0020 Cards To Loc…"
+      ]
+    },
+    {
+      "version": "9.2.619",
+      "date": "2026-12-05",
+      "at": "2026-12-05T13:41:00+07:00",
+      "title": "Classify OpenAI checkout promo_removed and mark synced ChatGPT Plus ready/Pro",
+      "bullets": [
+        "Updated classifyOpenAiCheckoutConfirmPayload to flag promo_removed=true as ok:false/promoRemoved:true and updated syncChatGptPlusPlanByVerifiedEmail to stamp ownership=ready and plan_tier=Pro"
+      ],
+      "kind": "improve",
+      "userTitle": "Classify Open AI checkout promo removed and mark synced Chat GPT Plus…",
+      "userSummary": "",
+      "userHighlights": [
+        "Updated classify Open Ai Checkout Confirm Payload to flag promo removed=true as ok:false promo Re…"
+      ]
+    },
+    {
+      "version": "9.2.618",
+      "date": "2026-12-05",
+      "at": "2026-12-05T13:26:00+07:00",
+      "title": "Dynamic hot-reloadable /api/health, System Runtime Telemetry card, and cross-process slow-proxy skipGeoip",
+      "bullets": [
+        "Delegated /api/health through hot-reloadable system-and-runtime-routes with zero-restart HTTP server patch; aggregated worker :6004 telemetry and mounted SystemRuntimeTelemetryCard in System Extensions/Backup rails; added cross-process slow-proxy persistence in stealth-browser-client threading skipGeoip into cloak-browser-engine."
+      ],
+      "kind": "improve",
+      "userTitle": "Dynamic hot-reloadable api health, System Runtime Telemetry card, and…",
+      "userSummary": "",
+      "userHighlights": [
+        "Delegated api health through hot-reloadable system-and-runtime-routes with zero-restart HTTP serv…"
+      ]
+    },
+    {
+      "version": "9.2.617",
+      "date": "2026-12-05",
+      "at": "2026-12-05T13:08:00+07:00",
+      "title": "Add GeoIP & native Win32 scan telemetry, SWR /api/profiles cache, and zero-PowerShell keepalive idle probe",
+      "bullets": [
+        "Exposed live GeoIP lookup/cache/timeout telemetry and native Win32 Chrome scan telemetry on /api/health; added SWR worker-session merge and 5s Buffer cache for first-page /api/profiles queries; switched keepalive idle probe to O(running) /api/profiles?running=1."
+      ],
+      "kind": "improve",
+      "userTitle": "Add Geo IP & native Win32 scan telemetry, SWR api profiles cache, and…",
+      "userSummary": "",
+      "userHighlights": [
+        "Exposed live Geo IP lookup cache timeout telemetry and native Win32 Chrome scan telemetry on api…"
+      ]
+    },
+    {
+      "version": "9.2.616",
+      "date": "2026-12-05",
+      "at": "2026-12-05T05:15:00+07:00",
+      "title": "Open Service Tab shortcuts, 8xxx HTTP boundary guard, and Reset startupUrl parity",
+      "bullets": [
+        "Added 1-click Open Tab service shortcuts in ProfileDetailModal (ProfileSessionFields) backed by P0020 vault + profile notes + cookie auth flags without altering startupUrl (google.com); enforced centralized HTTP 403 customer_8xxx_forbidden guard across all profile/automation HTTP endpoints on :6003/:6004; included startupUrl=https://www.google.com/ and extensionOverrides reset in Reset to Defaults across SQLite, UI, and web mock."
+      ],
+      "kind": "improve",
+      "userTitle": "Open Service Tab shortcuts, 8xxx HTTP boundary guard, and Reset start…",
+      "userSummary": "",
+      "userHighlights": [
+        "Added 1-click Open Tab service shortcuts in Profile Detail Modal backed by P0020 vault + profile…"
+      ]
+    },
+    {
+      "version": "9.2.615",
+      "date": "2026-12-05",
+      "at": "2026-12-05T04:52:00+07:00",
+      "title": "Fix Prod EXE 120s restart loop, 3s event-loop reconcile freeze, and hot-reload DB singleton split",
+      "bullets": [
+        "Cache per-PID Chrome command lines and coalesce forceFresh scans in profile-browser-orphan, adopt live app.asar db/init singleton across hot-patch reloads, skip headed taskbar merge on :6004 worker, and harden keepalive/waitForStealthReady"
+      ],
+      "kind": "fix",
+      "userTitle": "Fix Prod EXE 120s restart loop, 3s event-loop reconcile freeze, and h…",
+      "userSummary": "",
+      "userHighlights": [
+        "Cache per-PID Chrome command lines and coalesce force Fresh scans in profile-browser-orphan, adop…"
+      ]
+    },
+    {
+      "version": "9.2.614",
+      "date": "2026-12-05",
+      "at": "2026-12-05T04:35:00+07:00",
+      "title": "Enforce default google.com startupUrl against agent/daemon overwrites",
+      "bullets": [
+        "Block automated HTTP PATCH / agent requests from overwriting profile startupUrl away from https://www.google.com/ (auto-healing polluted URLs and rejecting 8xxx customer profile mutations), align E0001 smoke seeds, and restore all non-8xxx profiles to google.com"
+      ],
+      "kind": "improve",
+      "userTitle": "Enforce default google.com startup Url against agent daemon overwrites",
+      "userSummary": "",
+      "userHighlights": [
+        "Block automated HTTP PATCH agent requests from overwriting profile startup Url away from https: w…"
       ]
     },
     {
@@ -44,141 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Preserve DPAPI Local State coherence across native backup restore, break severe Row Drop snapshot…"
-      ]
-    },
-    {
-      "version": "9.2.610",
-      "date": "2026-12-02",
-      "at": "2026-12-02T16:09:00+07:00",
-      "title": "Polish Runtime health labels and harden Watchdog daemon/standby locks",
-      "bullets": [
-        "Shorten Console and Worker field labels in Runtime health to avoid truncation, harden telegram-ide-bridge lock against recycled OS PIDs with Watchdog auto-heal, and fix Standby Postgres stopping/EBUSY lock handling."
-      ],
-      "kind": "improve",
-      "userTitle": "Polish Runtime health labels and harden Watchdog daemon standby locks",
-      "userSummary": "",
-      "userHighlights": [
-        "Shorten Console and Worker field labels in Runtime health to avoid truncation, harden telegram-id…"
-      ]
-    },
-    {
-      "version": "9.2.609",
-      "date": "2026-12-01",
-      "at": "2026-12-01T19:06:00+07:00",
-      "title": "Guard post-onboard stealth_status & concurrent self-mismatch in P0020 sync",
-      "bullets": [
-        "Add 3m post-onboard logged_in grace guard in shouldPreserveChallengedState and pre-PATCH concurrent self-mismatch / fresh onboard check in syncProfilePlatformsToP0020IfChanged."
-      ],
-      "kind": "improve",
-      "userTitle": "Guard post-onboard stealth status & concurrent self-mismatch in P0020…",
-      "userSummary": "",
-      "userHighlights": [
-        "Add 3m post-onboard logged in grace guard in should Preserve Challenged State and pre-PATCH concu…"
-      ]
-    },
-    {
-      "version": "9.2.608",
-      "date": "2026-12-01",
-      "at": "2026-12-01T17:55:00+07:00",
-      "title": "Reduce headless launch pacer gap (1.5s) and wire stability alerts to Watchdog",
-      "bullets": [
-        "Lower HEADLESS_LAUNCH_MIN_GAP_MS default from 5000ms to 1500ms, skip redundant launch slot wait on already-attached sessions in session-manager.cjs, integrate stability-summary anomaly detection into dev-pc-health-watchdog.mjs, and visually verify Runtime health Settings panel in headless Stealth 9990."
-      ],
-      "kind": "improve",
-      "userTitle": "Reduce headless launch pacer gap and wire stability alerts to Watchdog",
-      "userSummary": "",
-      "userHighlights": [
-        "Lower HEADLESS LAUNCH MIN GAP MS default from 5000ms to 1500ms, skip redundant launch slot wait o…"
-      ]
-    },
-    {
-      "version": "9.2.607",
-      "date": "2026-12-01",
-      "at": "2026-12-01T17:17:00+07:00",
-      "title": "Fix packaged shipLogsDir mutex resolution, worker :6004 PID fallback, and loopback soak URL",
-      "bullets": [
-        "Resolve E:\\\\Dev\\\\Tool\\\\.ship\\\\logs on packaged :6003 stability-summary, fall back to :6004 stability-summary for worker PID/uptime, and use fast loopback target + close retry in verify-headless-humanize-soak.mjs."
-      ],
-      "kind": "fix",
-      "userTitle": "Fix packaged ship Logs Dir mutex resolution, worker :6004 PID fallbac…",
-      "userSummary": "",
-      "userHighlights": [
-        "Resolve E:\\\\Dev\\\\Tool\\\\.ship\\\\logs on packaged :6003 stability-summary, fall back to :6004 stabil…"
-      ]
-    },
-    {
-      "version": "9.2.606",
-      "date": "2026-12-01",
-      "at": "2026-12-01T17:06:00+07:00",
-      "title": "Add Runtime Health panel, run-log pruning/command trace, and headless humanize soak verification",
-      "bullets": [
-        "Trace spawned command/elapsedMs in win-hidden-detach-runner, prune stale run-*.log files in dev-pc-health-watchdog, expose /api/system/stability-summary & Runtime health UI section in Settings, and add 15-cycle headless humanize soak script (9990-9999)."
-      ],
-      "kind": "improve",
-      "userTitle": "Add Runtime Health panel, run-log pruning command trace, and headless…",
-      "userSummary": "",
-      "userHighlights": [
-        "Trace spawned command elapsed Ms in win-hidden-detach-runner, prune stale run-*.log files in dev-…"
-      ]
-    },
-    {
-      "version": "9.2.605",
-      "date": "2026-12-01",
-      "at": "2026-12-01T16:59:00+07:00",
-      "title": "Wire installHubChunkReloadGuard in SPA entrypoint",
-      "bullets": [
-        "Wire installHubChunkReloadGuard into client entry (and hubAppVersionPlugin on P0009) to satisfy verify-hub-perf-contract chunk-reload-guard-installed-in-entry."
-      ],
-      "kind": "improve",
-      "userTitle": "Wire install Hub Chunk Reload Guard in SPA entrypoint",
-      "userSummary": "",
-      "userHighlights": [
-        "Wire install Hub Chunk Reload Guard into client entry to satisfy verify-hub-perf-contract chunk-r…"
-      ]
-    },
-    {
-      "version": "9.2.604",
-      "date": "2026-12-01",
-      "at": "2026-12-01T16:51:00+07:00",
-      "title": "Fix Playwright disposable close races, exit listener leaks, and KeepAlive/Watchdog mutex",
-      "bullets": [
-        "Harden Playwright Connection.dispatch & applyHumanizeToContext against post-close wire races, install crash guard on :6004 worker, deduplicate exit listeners across hot-reload/locks/CDP sessions, align 2 stale P0003 tests, and add inter-process mutex + 25s state cache between Watchdog and KeepAlive."
-      ],
-      "kind": "fix",
-      "userTitle": "Fix Playwright disposable close races, exit listener leaks, and Keep…",
-      "userSummary": "",
-      "userHighlights": [
-        "Harden Playwright Connection.dispatch & apply Humanize To Context against post-close wire races,…"
-      ]
-    },
-    {
-      "version": "9.2.603",
-      "date": "2026-12-01",
-      "at": "2026-12-01T16:36:00+07:00",
-      "title": "Eliminate sync PowerShell/ADB event-loop freezes, enable Crashpad/exit guard, and harden 6004 offload",
-      "bullets": [
-        "Skip GetCursorPos on showWindow=0 in tryCreateProcessDirectKoffi; convert spawnHiddenWireproxy and ADB cellular commands to non-blocking async; enable Crashpad local dumps + unexpected-exit/child-process-gone logging in main.cjs; check live :6004 PID before duplicate spawn and offload explicit headless launches in agent-worker-proxy; switch daemon-control & deferred drainer to async spawn."
-      ],
-      "kind": "improve",
-      "userTitle": "Eliminate sync Power Shell ADB event-loop freezes, enable Crashpad ex…",
-      "userSummary": "",
-      "userHighlights": [
-        "Skip Get Cursor Pos on show Window=0 in try Create Process Direct Koffi"
-      ]
-    },
-    {
-      "version": "9.2.602",
-      "date": "2026-12-01",
-      "at": "2026-12-01T16:35:00+07:00",
-      "title": "Fix NSIS app.asar.unpacked upgrade deletion order",
-      "bullets": [
-        "Move RMDir /r app.asar.unpacked out of customInit into customRemoveFiles and stop INSTDIR processes unconditionally during upgrade"
-      ],
-      "kind": "fix",
-      "userTitle": "Fix NSIS app.asar.unpacked upgrade deletion order",
-      "userSummary": "",
-      "userHighlights": [
-        "Move RMDir r app.asar.unpacked out of custom Init into custom Remove Files and stop INSTDIR proce…"
       ]
     }
   ]

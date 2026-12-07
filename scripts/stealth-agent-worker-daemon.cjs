@@ -188,6 +188,31 @@ async function main() {
       console.log(`[StealthAgentWorker] Holder pid=${lock.holderPid} bound port ${WORKER_PORT} — exiting duplicate spawn.`);
       process.exit(0);
     }
+    // If holder PID stayed alive without binding WORKER_PORT and its lock file is older than 25s,
+    // reap the orphaned non-listening lock holder so :6004 recovers automatically.
+    try {
+      const lockDir = path.join(userDataRoot || os.tmpdir(), "data");
+      const lockPath = lock.lockPath || path.join(lockDir, `stealth-agent-worker-${WORKER_PORT}.lock`);
+      const lockAgeMs = fs.existsSync(lockPath) ? Date.now() - fs.statSync(lockPath).mtimeMs : 0;
+      if (lock.holderPid && lock.holderPid !== process.pid && lockAgeMs > 25_000) {
+        try {
+          process.kill(lock.holderPid);
+        } catch {
+          /* ignore */
+        }
+        try {
+          if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath);
+        } catch {
+          /* ignore */
+        }
+        fs.writeFileSync(lockPath, `${process.pid}\n`, "utf8");
+        lock.acquired = true;
+        lock.lockPath = lockPath;
+        lock.holderPid = process.pid;
+      }
+    } catch {
+      /* non-fatal */
+    }
   }
 
   // Seed isolated worker catalog (`stealth-browser-console-dev/data/stealth-console.db`)

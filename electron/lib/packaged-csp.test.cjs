@@ -10,6 +10,8 @@ test("packaged CSP allows Hub Supabase auth and local BrowserHub API", () => {
   assert.match(policy, /connect-src[^;]*http:\/\/127\.0\.0\.1:6005/);
   assert.match(policy, /connect-src[^;]*https:\/\/hub-api\.infi\.io\.vn/);
   assert.match(policy, /wss:\/\/hub-api\.infi\.io\.vn/);
+  assert.match(policy, /connect-src[^;]*https:\/\/\*\.infi28\.com/);
+  assert.match(policy, /connect-src[^;]*https:\/\/\*\.czpgo\.workers\.dev/);
   assert.match(policy, /connect-src[^;]*https:\/\/\*\.supabase\.co/);
   assert.match(policy, /wss:\/\/\*\.supabase\.co/);
 });

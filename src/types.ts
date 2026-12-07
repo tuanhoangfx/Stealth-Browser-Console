@@ -251,6 +251,27 @@ export type ProfileP0020BulkReconcileResult = {
   error?: string;
 };
 
+export type ProfileServiceTabItem = {
+  key: string;
+  label: string;
+  targetUrl: string;
+  account: string;
+  accounts: string[];
+  status: string;
+  loggedIn: boolean;
+  source: "vault" | "note" | "cookies";
+};
+
+export type ProfileOpenServiceTabResult = {
+  ok: boolean;
+  profileId?: string;
+  profileCode?: string;
+  targetUrl?: string;
+  mode?: "new_tab" | "launched_window";
+  opened?: boolean;
+  error?: string;
+};
+
 export type ProfileMobileVaultStatus = {
   ok: boolean;
   profileCode: string;
@@ -846,6 +867,17 @@ declare global {
       }) => Promise<ProfileCookieGuardRestoreResult>;
       reconcileProfileP0020Status?: (payload: { id?: string; name?: string }) => Promise<ProfileP0020ReconcileResult>;
       reconcileProfilesP0020Bulk?: (payload?: { ids?: string[] }) => Promise<ProfileP0020BulkReconcileResult>;
+      fetchProfileServiceTabs?: (payload: {
+        id?: string;
+        name?: string;
+        bypassCache?: boolean;
+      }) => Promise<{ ok: boolean; services?: ProfileServiceTabItem[]; skipped?: string; error?: string }>;
+      openProfileServiceTab?: (payload: {
+        id: string;
+        name?: string;
+        targetUrl: string;
+        serviceLabel?: string;
+      }) => Promise<ProfileOpenServiceTabResult>;
       profileStorageStats: (payload: {
         profileIds: string[];
         includeBytes?: boolean;

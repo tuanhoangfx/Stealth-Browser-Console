@@ -10,7 +10,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 
 const DEFAULT_WORKER_PORT = Number(process.env.STEALTH_AGENT_WORKER_PORT || 6004);
 const WORKER_HOST = "127.0.0.1";
@@ -205,44 +205,76 @@ function readProcessImageNameNative(nApi, pid) {
   return "";
 }
 
-function tryKillConfirmedWedgedWorkerPid(port = DEFAULT_WORKER_PORT) {
+function tryKillConfirmedWedgedWorkerPid(port = DEFAULT_WORKER_PORT, deps = {}) {
   if (process.platform !== "win32" || isP0003InstallLocked()) return false;
-  const pid = readWorkerPidFromPidFile(port);
+  const pid = Number(deps.pidOverride || readWorkerPidFromPidFile(port));
   if (!pid || pid === process.pid || pid === process.ppid) return false;
+  const checkAlive = typeof deps.isAliveFn === "function" ? deps.isAliveFn : isPidAlive;
+  const killFn = typeof deps.killFn === "function" ? deps.killFn : (p) => process.kill(p);
+  const runSpawnSync = typeof deps.spawnSyncFn === "function" ? deps.spawnSyncFn : spawnSync;
   try {
-    const orphan = require("./profile-browser-orphan.cjs");
-    if (typeof orphan.getProcessExitCodeNative === "function") {
-      orphan.getProcessExitCodeNative(process.pid);
-    }
-    const nApi = globalThis.__STEALTH_ORPHAN_NATIVE_API__;
-    if (!nApi) return false;
-    const h = nApi.OpenProcess(0x1000, false, pid);
-    let cmdLower = "";
-    if (h) {
-      try {
-        const buf = Buffer.alloc(16384);
-        const ret = [0];
-        if (nApi.NtQueryInformationProcess(h, 60, buf, buf.length, ret) === 0) {
-          const len = buf.readUInt16LE(0);
-          if (len > 0 && 16 + len <= buf.length) {
-            cmdLower = buf.subarray(16, 16 + len).toString("utf16le").toLowerCase();
-          }
-        }
-      } finally {
-        nApi.CloseHandle(h);
+    let cmdLower = typeof deps.cmdLowerOverride === "string" ? deps.cmdLowerOverride.toLowerCase() : "";
+    let nApi = null;
+    if (!cmdLower && typeof deps.readCmdLineFn !== "function") {
+      const orphan = require("./profile-browser-orphan.cjs");
+      if (typeof orphan.getProcessExitCodeNative === "function") {
+        orphan.getProcessExitCodeNative(process.pid);
       }
+      nApi = globalThis.__STEALTH_ORPHAN_NATIVE_API__;
+      if (!nApi) return false;
+      const h = nApi.OpenProcess(0x1000, false, pid);
+      if (h) {
+        try {
+          const buf = Buffer.alloc(16384);
+          const ret = [0];
+          if (nApi.NtQueryInformationProcess(h, 60, buf, buf.length, ret) === 0) {
+            const len = buf.readUInt16LE(0);
+            if (len > 0 && 16 + len <= buf.length) {
+              cmdLower = buf.subarray(16, 16 + len).toString("utf16le").toLowerCase();
+            }
+          }
+        } finally {
+          nApi.CloseHandle(h);
+        }
+      }
+    } else if (typeof deps.readCmdLineFn === "function") {
+      cmdLower = String(deps.readCmdLineFn(pid) || "").toLowerCase();
     }
     if (cmdLower) {
       if (!cmdLower.includes("stealth-agent-worker-daemon")) return false;
     } else {
       // If the worker runs elevated and PEB command line cannot be read from a non-elevated host,
       // still confirm its exe image name via Toolhelp32Snapshot + pidFile match before attempting termination.
-      const img = readProcessImageNameNative(nApi, pid);
+      const img =
+        typeof deps.readImageNameFn === "function"
+          ? String(deps.readImageNameFn(pid) || "").toLowerCase()
+          : readProcessImageNameNative(nApi, pid);
       if (img !== "stealth browser console.exe" && img !== "electron.exe" && img !== "node.exe" && img !== "nodew.exe") {
         return false;
       }
     }
-    process.kill(pid);
+    let killed = false;
+    try {
+      killFn(pid);
+      killed = !checkAlive(pid);
+    } catch {
+      killed = false;
+    }
+    if (!killed) {
+      try {
+        const tk = runSpawnSync("taskkill", ["/F", "/PID", String(pid)], {
+          encoding: "utf8",
+          timeout: 4000,
+          windowsHide: true,
+        });
+        if (tk?.status === 0 || !checkAlive(pid)) {
+          killed = true;
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!killed) return false;
     try {
       const os = require("node:os");
       const pidFile = path.join(os.tmpdir(), `stealth-agent-worker-${port}.pid`);
@@ -327,8 +359,25 @@ async function ensureAgentWorkerDaemonRunning(port = DEFAULT_WORKER_PORT, { maxW
 
     const exePath = resolveElectronBinaryForWorker();
     const os = require("node:os");
+    const winShellCandidate = path.resolve(__dirname, "..", "..", "..", "scripts", "lib", "win-shell-env.cjs");
+    const fallbackWinShell = "E:\\Dev\\Tool\\scripts\\lib\\win-shell-env.cjs";
+    const winShellPath = fs.existsSync(winShellCandidate)
+      ? winShellCandidate
+      : fs.existsSync(fallbackWinShell)
+        ? fallbackWinShell
+        : "";
+    let winShell = null;
+    try {
+      if (winShellPath) winShell = require(winShellPath);
+    } catch {
+      winShell = null;
+    }
+    const operatorBaseEnv =
+      winShell && typeof winShell.resolveRealOperatorHomeEnv === "function"
+        ? winShell.resolveRealOperatorHomeEnv(process.env)
+        : process.env;
     const childEnv = {
-      ...process.env,
+      ...operatorBaseEnv,
       ELECTRON_RUN_AS_NODE: "1",
       STEALTH_ENABLE_SPLIT_WORKER_6004: "1",
       STEALTH_API_PORT: String(port),
@@ -338,15 +387,7 @@ async function ensureAgentWorkerDaemonRunning(port = DEFAULT_WORKER_PORT, { maxW
       STEALTH_HEADLESS_SMOKE: "1",
     };
     try {
-      const winShellCandidate = path.resolve(__dirname, "..", "..", "..", "scripts", "lib", "win-shell-env.cjs");
-      const fallbackWinShell = "E:\\Dev\\Tool\\scripts\\lib\\win-shell-env.cjs";
-      const winShellPath = fs.existsSync(winShellCandidate)
-        ? winShellCandidate
-        : fs.existsSync(fallbackWinShell)
-          ? fallbackWinShell
-          : "";
-      if (winShellPath) {
-        const winShell = require(winShellPath);
+      if (winShell) {
         const launchOpts = {
           command: exePath,
           args: [scriptPath],
@@ -549,6 +590,7 @@ module.exports = {
   DEFAULT_WORKER_PORT,
   isP0003InstallLocked,
   probeWorkerHealth,
+  tryKillConfirmedWedgedWorkerPid,
   ensureAgentWorkerDaemonRunning,
   shouldOffloadAgentRequestToWorker,
   proxyRequestToWorker,

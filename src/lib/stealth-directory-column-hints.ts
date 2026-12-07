@@ -173,6 +173,7 @@ export type StealthFormFieldKey =
   | "sessionCookies"
   | "sessionBackup"
   | "sessionActions"
+  | "serviceTabs"
   | "mobileVault"
   | "devicePreset"
   | "advancedDevice"
@@ -204,6 +205,7 @@ const FORM_FIELD_LABELS: Record<StealthFormFieldKey, string> = {
   sessionCookies: "Cookies",
   sessionBackup: "Backup",
   sessionActions: "Actions",
+  serviceTabs: "Open Tab",
   mobileVault: "Mobile Vault",
   devicePreset: "Device preset",
   advancedDevice: "Advanced",
@@ -236,6 +238,7 @@ const FORM_FIELD_HINT_DESCRIPTIONS: Record<StealthFormFieldKey, string> = {
   sessionCookies: "Live SQLite Cookies on disk and detected authenticated sessions (Google, Outlook, Facebook, TikTok).",
   sessionBackup: "Last-Good SQLite backup (.last-good.bak), SPA LocalStorage backup, and Ecosystem Vault cookies.",
   sessionActions: "Restore session backup, save a fresh healthy snapshot, or sync login status with P0020 Data Box.",
+  serviceTabs: "Open a foreground browser tab for any P0020 service bound to this profile slot without changing Startup URL (google.com).",
   mobileVault: "Hardware identity (Android Root/LSPosed & iOS Crane), USB/Wi-Fi ADB tunnel, screen mirror, and mobile session snapshots.",
   devicePreset: "Apply a bundled device fingerprint (OS, viewport, locale).",
   advancedDevice: "Expand or collapse custom OS, timezone, locale, viewport, fingerprint seed, and User-Agent overrides.",

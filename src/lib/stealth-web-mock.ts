@@ -11,7 +11,7 @@ import type {
   StealthUpdateStatus,
 } from "../types";
 import { DEFAULT_DEVICE, deviceConfigFromProfile } from "./device-presets";
-import { normalizeStartupUrl, resolveStartupUrlSave } from "./startup-url";
+import { DEFAULT_BROWSER_HOME_URL, normalizeStartupUrl, resolveStartupUrlSave } from "./startup-url";
 import { matchesProfileDirectorySearch } from "../features/profiles/profile-directory-search";
 import {
   matchesProfileProxyFilterMode,
@@ -316,7 +316,18 @@ function buildProfileOverrides(): Partial<NonNullable<typeof window.stealthApi>>
       for (const id of ids) {
         const existing = findProfile(id);
         if (existing) {
-          const { extensionOverrideDelta, ...restPatch } = patch;
+          const { extensionOverrideDelta, resetToDefaults, ...restPatch } = patch;
+          if (resetToDefaults) {
+            Object.assign(existing, DEFAULT_DEVICE, {
+              proxy: "",
+              staticIp: false,
+              startupUrl: DEFAULT_BROWSER_HOME_URL,
+              extensionOverrides: {},
+              updatedAt: nowIso(),
+            });
+            count += 1;
+            continue;
+          }
           let nextOverrides = existing.extensionOverrides;
           if (extensionOverrideDelta) {
             nextOverrides = { ...(existing.extensionOverrides || {}) };
@@ -446,6 +457,55 @@ function buildProfileOverrides(): Partial<NonNullable<typeof window.stealthApi>>
       runs: runs.slice(0, Number(payload?.limit) || 100),
     }),
     listProfileEvents: async () => ({ ok: true, events: [] }),
+    fetchProfileServiceTabs: async (payload) => {
+      const idOrName = String(payload?.id || payload?.name || "").trim();
+      const target = encodeURIComponent(idOrName);
+      if (target) {
+        for (const base of ["http://127.0.0.1:6003", "http://127.0.0.1:6004"]) {
+          try {
+            const res = await fetch(`${base}/api/profiles/${target}/service-tabs`);
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.ok && Array.isArray(data.services)) return data;
+            }
+          } catch {
+            // fallback to mock chips below
+          }
+        }
+      }
+      return {
+        ok: true,
+        services: [
+          {
+            key: "gmail",
+            label: "Gmail",
+            targetUrl: "https://mail.google.com/",
+            account: "vault@gmail.com",
+            accounts: ["vault@gmail.com"],
+            status: "active",
+            loggedIn: true,
+            source: "vault" as const,
+          },
+          {
+            key: "instagram",
+            label: "Instagram",
+            targetUrl: "https://www.instagram.com/",
+            account: "infi.studio",
+            accounts: ["infi.studio"],
+            status: "active",
+            loggedIn: true,
+            source: "vault" as const,
+          },
+        ],
+      };
+    },
+    openProfileServiceTab: async (payload) => ({
+      ok: true,
+      profileId: String(payload?.id || ""),
+      targetUrl: normalizeStartupUrl(String(payload?.targetUrl || "")),
+      mode: "new_tab" as const,
+      opened: true,
+    }),
     fetchHostMetrics: async () => ({
       ok: true,
       cpuPercent: 24,

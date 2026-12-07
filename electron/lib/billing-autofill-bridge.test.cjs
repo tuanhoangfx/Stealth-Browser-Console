@@ -200,7 +200,17 @@ test("classifyOpenAiCheckoutConfirmPayload detects blocked, replaced session, an
 
   const si = classifyOpenAiCheckoutConfirmPayload(200, JSON.stringify({ type: "setup_intent", status: "success" }));
   assert.equal(si.setupIntent, true);
+  assert.equal(si.promoRemoved, false);
   assert.equal(si.ok, true);
+
+  const promo = classifyOpenAiCheckoutConfirmPayload(
+    200,
+    JSON.stringify({ status: "success", type: "payment_intent", promo_removed: true })
+  );
+  assert.equal(promo.promoRemoved, true);
+  assert.equal(promo.setupIntent, false);
+  assert.equal(promo.abortRetries, false);
+  assert.equal(promo.ok, false);
 });
 
 test("fetchChatGptEntitlementWithBearer parses Bearer entitlement without cookie fallback false positives", async () => {
@@ -252,4 +262,68 @@ test("fetchChatGptEntitlementWithBearer parses Bearer entitlement without cookie
   assert.equal(res.plan, "chatgptplusplan");
   assert.equal(res.active, true);
   assert.equal(res.cancelsAt, "2026-12-21T20:28:52+00:00");
+});
+
+test("resolveBillingCardFromVault prioritizes exact bin6-last4 and id over ambiguous bare last4", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const tmpVault = path.join(os.tmpdir(), `billing-dup-last4-${Date.now()}.json`);
+  const mbCard = {
+    id: "id-mb-2114",
+    alias: "mb-bank-2114",
+    last4: "2114",
+    number: "5304160300002114",
+    expiry: "05/30",
+    cvc: "111",
+    name: "HOANG ANH TUAN",
+    bankName: "MB Bank",
+    status: "active",
+    openai_trial_claimed_at: "2026-12-04T21:30:00.000Z",
+  };
+  const scbCard = {
+    id: "id-scb-2114",
+    alias: "scb-2114",
+    last4: "2114",
+    number: "4536180400002114",
+    expiry: "03/27",
+    cvc: "222",
+    name: "HOANG ANH TUAN",
+    bankName: "SCB",
+    status: "active",
+  };
+  fs.writeFileSync(
+    tmpVault,
+    JSON.stringify({
+      cards: {
+        "mb-bank-2114": mbCard,
+        "530416-2114": mbCard,
+        "scb-2114": scbCard,
+        "453618-2114": scbCard,
+      },
+    }),
+    "utf8",
+  );
+  process.env.STEALTH_BILLING_VAULT_PATH = tmpVault;
+  try {
+    const {
+      resolveBillingCardFromVault,
+      resolveCandidateBillingCardsFromVault,
+    } = require("./billing-autofill-bridge.cjs");
+    const byBin = resolveBillingCardFromVault({ cardAlias: "453618-2114" });
+    assert.equal(byBin.ok, true);
+    assert.equal(byBin.id, "id-scb-2114");
+    assert.equal(byBin.openai_trial_claimed_at, null);
+
+    const byId = resolveBillingCardFromVault({ cardAlias: "id-mb-2114" });
+    assert.equal(byId.ok, true);
+    assert.equal(byId.alias, "mb-bank-2114");
+
+    const pool = resolveCandidateBillingCardsFromVault({ excludeCards: ["mb-bank-2114"], includeDeclined: true });
+    const ids = pool.candidates.map((c) => c.id);
+    assert.deepEqual(ids, ["id-scb-2114"]);
+  } finally {
+    delete process.env.STEALTH_BILLING_VAULT_PATH;
+    try { fs.unlinkSync(tmpVault); } catch {}
+  }
 });

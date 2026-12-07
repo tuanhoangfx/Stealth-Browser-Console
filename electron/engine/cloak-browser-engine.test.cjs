@@ -12,6 +12,10 @@ const {
   ensureWindowsWidevineCdm,
   resolveHeadlessCuiExecutablePath,
   buildLaunchOptions,
+  buildCloakLaunchOptionsSafe,
+  getCloakGeoipTelemetry,
+  resetCloakGeoipTelemetry,
+  _proxyGeoipCache,
   buildIgnoreDefaultArgs,
   buildProfileMarkerArgs,
   buildStealthChromeArgs,
@@ -250,5 +254,74 @@ describe("profile launch markers", () => {
     const mockCtx = new EventEmitter();
     mockCtx.emit("close");
     assert.equal(await applyHumanizeToContext(mockCtx, { humanize: false }), false);
+  });
+
+  it("buildCloakLaunchOptionsSafe bounds hanging GeoIP lookups, negative-caches failed proxies, and skips when timezone+locale already resolved", async () => {
+    const prevTimeout = process.env.STEALTH_GEOIP_TIMEOUT_MS;
+    const prevForce = process.env.STEALTH_FORCE_GEOIP_LOOKUP;
+    const proxy = "http://dead-proxy.invalid:8080";
+    _proxyGeoipCache.delete(proxy);
+    resetCloakGeoipTelemetry();
+    process.env.STEALTH_GEOIP_TIMEOUT_MS = "500";
+    delete process.env.STEALTH_FORCE_GEOIP_LOOKUP;
+    try {
+      const seenGeoipFlags = [];
+      const mockCb = async (p) => {
+        seenGeoipFlags.push(Boolean(p.geoip));
+        if (p.geoip) {
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+        return { args: [] };
+      };
+
+      const t0 = Date.now();
+      await buildCloakLaunchOptionsSafe(mockCb, { proxy, geoip: true, args: [] });
+      const firstElapsedMs = Date.now() - t0;
+      assert.ok(firstElapsedMs < 1500, `Expected GeoIP timeout fallback <1500ms, got ${firstElapsedMs}ms`);
+      assert.deepEqual(seenGeoipFlags, [true, false]);
+      assert.equal(_proxyGeoipCache.get(proxy)?.failed, true);
+
+      // Second launch with the same proxy hits the negative cache immediately without geoip:true
+      const t1 = Date.now();
+      await buildCloakLaunchOptionsSafe(mockCb, { proxy, geoip: true, args: [] });
+      const secondElapsedMs = Date.now() - t1;
+      assert.ok(secondElapsedMs < 100, `Expected negative-cache hit <100ms, got ${secondElapsedMs}ms`);
+      assert.deepEqual(seenGeoipFlags, [true, false, false]);
+
+      // Explicit timezone + locale skips external GeoIP lookup completely
+      const freshProxy = "http://explicit-tz.invalid:8080";
+      _proxyGeoipCache.delete(freshProxy);
+      await buildCloakLaunchOptionsSafe(mockCb, {
+        proxy: freshProxy,
+        geoip: true,
+        timezone: "Asia/Ho_Chi_Minh",
+        locale: "vi-VN",
+        args: [],
+      });
+      assert.deepEqual(seenGeoipFlags, [true, false, false, false]);
+
+      // Client slow-proxy skipGeoip flag bypasses external GeoIP lookup and increments clientSlowProxySkips
+      await buildCloakLaunchOptionsSafe(mockCb, {
+        proxy: freshProxy,
+        geoip: true,
+        skipGeoip: true,
+        args: [],
+      });
+      assert.deepEqual(seenGeoipFlags, [true, false, false, false, false]);
+
+      const stats = getCloakGeoipTelemetry();
+      assert.equal(stats.lookups, 1);
+      assert.equal(stats.timeouts, 1);
+      assert.equal(stats.negativeCacheHits, 1);
+      assert.equal(stats.explicitTzSkips, 1);
+      assert.equal(stats.clientSlowProxySkips, 1);
+      assert.equal(stats.lastSlowProxy, proxy);
+    } finally {
+      _proxyGeoipCache.delete(proxy);
+      if (prevTimeout === undefined) delete process.env.STEALTH_GEOIP_TIMEOUT_MS;
+      else process.env.STEALTH_GEOIP_TIMEOUT_MS = prevTimeout;
+      if (prevForce === undefined) delete process.env.STEALTH_FORCE_GEOIP_LOOKUP;
+      else process.env.STEALTH_FORCE_GEOIP_LOOKUP = prevForce;
+    }
   });
 });

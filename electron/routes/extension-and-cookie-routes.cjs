@@ -120,6 +120,69 @@ function buildCookieGuardRoutes(deps) {
       },
     },
     {
+      id: "profiles.serviceTabs",
+      method: "GET",
+      pattern: /^\/api\/profiles\/([^/]+)\/service-tabs$/,
+      async handler(ctx) {
+        try {
+          const { getProfileCookieGuardStatus } = require("../lib/profile-cookie-guard.cjs");
+          const { listProfileBoundServiceTabs } = require("../lib/profile-service-tabs.cjs");
+          const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
+          const rawIdOrName = decodeURIComponent(ctx.params[1] || "");
+          const profile = profileService.resolveProfileForLaunch({ id: rawIdOrName, name: rawIdOrName });
+          if (!profile) return send.json(ctx.res, 404, { ok: false, error: "Profile not found.", services: [] });
+          const userDataDir = path.join(resolveProfilesRoot(screenshotsRoot()), String(profile.id));
+          const profileCode = extractProfileCode(profile.name, profile.id);
+          let cookieAuthFlags = null;
+          try {
+            cookieAuthFlags = getProfileCookieGuardStatus(userDataDir, { profileCode })?.current || null;
+          } catch {
+            cookieAuthFlags = null;
+          }
+          const result = await listProfileBoundServiceTabs({
+            browserCode: profileCode,
+            profileNote: profile.note || "",
+            cookieAuthFlags,
+            bypassCache: ctx.url?.searchParams?.get("refresh") === "1",
+          });
+          return send.json(ctx.res, 200, result);
+        } catch (err) {
+          return send.json(ctx.res, 500, { ok: false, error: err instanceof Error ? err.message : String(err), services: [] });
+        }
+      },
+    },
+    {
+      id: "profiles.openServiceTab",
+      method: "POST",
+      pattern: /^\/api\/profiles\/([^/]+)\/open-service-tab$/,
+      async handler(ctx) {
+        try {
+          const uiHeader = String(ctx.req?.headers?.["x-stealth-console-ui"] || "").trim();
+          const smokeHeader = String(ctx.req?.headers?.["x-stealth-agent-smoke"] || "").trim();
+          if (smokeHeader || uiHeader !== "1") {
+            return send.json(ctx.res, 403, {
+              ok: false,
+              error: "open-service-tab is restricted to manual Console UI interactions.",
+            });
+          }
+          const { openProfileServiceTab } = require("../lib/profile-service-tabs.cjs");
+          const rawIdOrName = decodeURIComponent(ctx.params[1] || "");
+          const result = await openProfileServiceTab(
+            { sessionManager, profileService, userDataRoot: screenshotsRoot },
+            {
+              id: rawIdOrName,
+              name: String(ctx.body?.name || rawIdOrName),
+              targetUrl: String(ctx.body?.targetUrl || ""),
+              serviceLabel: String(ctx.body?.serviceLabel || ""),
+            },
+          );
+          return send.json(ctx.res, 200, result);
+        } catch (err) {
+          return send.json(ctx.res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      },
+    },
+    {
       id: "profiles.cookieGuardSnapshot",
       method: "POST",
       pattern: /^\/api\/profiles\/([^/]+)\/cookie-guard\/snapshot$/,

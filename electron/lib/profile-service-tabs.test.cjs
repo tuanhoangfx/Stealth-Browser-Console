@@ -1,0 +1,114 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  listProfileBoundServiceTabs,
+  openProfileServiceTab,
+  parseServicesFromProfileNote,
+} = require("./profile-service-tabs.cjs");
+
+test("listProfileBoundServiceTabs merges vault, note, and cookie auth flags while skipping 8xxx", async () => {
+  const skipped = await listProfileBoundServiceTabs({ browserCode: "8012" });
+  assert.equal(skipped.skipped, "customer_8xxx");
+  assert.deepEqual(skipped.services, []);
+
+  const res = await listProfileBoundServiceTabs({
+    browserCode: "0348",
+    profileNote: "[IG+Threads Warmed] @suabeo99451 · Avatar=Yes",
+    cookieAuthFlags: { hasGoogleAuth: true, hasFacebookAuth: false },
+    queryVaultFn: async () => [
+      { id: "1", service: "Instagram", account: "suabeo99451", status: "active", stealth_snapshot: { status: "logged_in" } },
+      { id: "2", service: "Claude", account: "suabeo@infi28.com", status: "active", stealth_snapshot: { status: "unknown" } },
+    ],
+  });
+
+  assert.equal(res.ok, true);
+  assert.deepEqual(
+    res.services.map((s) => s.key),
+    ["gmail", "instagram", "threads", "claude"],
+  );
+  const ig = res.services.find((s) => s.key === "instagram");
+  assert.equal(ig.loggedIn, true);
+  assert.equal(ig.account, "suabeo99451");
+  assert.equal(ig.targetUrl, "https://www.instagram.com/");
+  const gmail = res.services.find((s) => s.key === "gmail");
+  assert.equal(gmail.loggedIn, true);
+});
+
+test("parseServicesFromProfileNote extracts bracketed service tags cleanly", () => {
+  const parsed = parseServicesFromProfileNote(
+    "[Facebook] 61597009807953 · Name: Mimi\n[Instagram] chau_dangan97588 · [vpn:US]",
+  );
+  assert.deepEqual(parsed, [
+    { service: "Facebook", account: "61597009807953" },
+    { service: "Instagram", account: "chau_dangan97588" },
+  ]);
+});
+
+test("openProfileServiceTab opens foreground tab without mutating profile startupUrl", async () => {
+  const profileRow = {
+    id: "prof-0348",
+    name: "0348",
+    startupUrl: "https://www.google.com/",
+    status: "running",
+  };
+  let gotoUrl = "";
+  let focusedId = "";
+  const events = [];
+  const fakePage = {
+    isClosed: () => false,
+    url: () => "https://www.google.com/",
+    bringToFront: async () => {},
+    goto: async (u) => {
+      gotoUrl = u;
+    },
+  };
+  let newPageCreated = false;
+  const fakeContext = {
+    pages: () => [fakePage],
+    newPage: async () => {
+      newPageCreated = true;
+      return {
+        isClosed: () => false,
+        url: () => "about:blank",
+        bringToFront: async () => {},
+        goto: async (u) => {
+          gotoUrl = u;
+        },
+      };
+    },
+  };
+  const out = await openProfileServiceTab(
+    {
+      profileService: {
+        resolveProfileForLaunch: () => profileRow,
+        getProfile: () => profileRow,
+        appendProfileEvent: (id, ev) => events.push({ id, ...ev }),
+      },
+      sessionManager: {
+        isRunning: () => true,
+        listRunning: () => [{ id: "prof-0348", headless: false }],
+        isUserInteractiveSession: () => true,
+        ensureConnectedContext: async () => fakeContext,
+        getContext: () => fakeContext,
+        focusProfile: async (id) => {
+          focusedId = id;
+        },
+      },
+    },
+    {
+      id: "prof-0348",
+      name: "0348",
+      targetUrl: "https://www.instagram.com/",
+      serviceLabel: "Instagram",
+    },
+  );
+  assert.equal(out.ok, true);
+  assert.equal(out.mode, "new_tab");
+  assert.equal(newPageCreated, true);
+  assert.equal(gotoUrl, "https://www.instagram.com/");
+  assert.equal(focusedId, "prof-0348");
+  assert.equal(profileRow.startupUrl, "https://www.google.com/");
+  assert.equal(events.length, 1);
+});

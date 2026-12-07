@@ -19,6 +19,8 @@
     { "method": "getProfileCookieGuardStatus", "channel": "profile:cookieGuardStatus", "kind": "invoke" },
     { "method": "snapshotProfileCookiesBackup", "channel": "profile:cookieGuardSnapshot", "kind": "invoke" },
     { "method": "restoreProfileCookiesBackup", "channel": "profile:cookieGuardRestore", "kind": "invoke" },
+    { "method": "fetchProfileServiceTabs", "channel": "profile:serviceTabs", "kind": "invoke" },
+    { "method": "openProfileServiceTab", "channel": "profile:openServiceTab", "kind": "invoke", "web": "reject" },
     { "method": "launchProfile", "channel": "profile:launch", "kind": "invoke", "web": "reject" },
     { "method": "closeProfile", "channel": "profile:close", "kind": "invoke", "web": "reject" },
     { "method": "closeAllProfiles", "channel": "profile:closeAll", "kind": "invoke", "web": "reject" },

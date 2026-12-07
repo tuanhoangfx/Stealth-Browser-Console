@@ -55,6 +55,7 @@ const KNOWN_OPENAI_TRIAL_CLAIMED_MAP = new Map([
   ["mb-bank-7320", { claimedAt: "2026-11-12T11:57:31.000Z", claimedBy: "p0020_audit_12_11" }],
   ["vib-3641", { claimedAt: "2026-11-21T10:47:59.000Z", claimedBy: "killonfriday@gmail.com" }],
   ["vietcombank-5733", { claimedAt: "2026-11-21T20:28:52.000Z", claimedBy: "iagomdseverino.22062011@edu.sme.prefeitura.sp.gov.br" }],
+  ["vietcombank-3955", { claimedAt: "2026-12-04T21:05:35.000Z", claimedBy: "c0571@infi28.com" }],
 ]);
 
 const KNOWN_STRIPE_DECLINE_CODE_MAP = new Map([
@@ -366,6 +367,8 @@ async function syncP0020CardsToLocalCache() {
       }
     }
     const cards = {};
+    const ambiguousLast4 = new Set();
+    const seenLast4Pan = new Map();
     const purgedExpiredIds = [];
     for (const row of rows) {
       const pan = String(row.account || "").replace(/\D/g, "");
@@ -385,13 +388,27 @@ async function syncP0020CardsToLocalCache() {
         continue;
       }
       const last4 = pan.slice(-4);
+      const bin6Last4Key = `${pan.slice(0, 6)}-${last4}`;
       const bankName = String(row.bank_name || "Card").trim();
       const holderName = String(row.bank_holder || "").trim();
       const bankStk = String(row.bank_stk || "").trim();
       const aliasKey = `${bankName.toLowerCase().replace(/\s+/g, "-")}-${last4}`;
-      const prevEntry = existingCards[aliasKey] || existingCards[last4] || {};
-      const knownTrial = KNOWN_OPENAI_TRIAL_CLAIMED_MAP.get(aliasKey) || null;
-      const knownDecline = KNOWN_STRIPE_DECLINE_CODE_MAP.get(aliasKey) || null;
+      const panMatchesPrev = (candidate) =>
+        candidate &&
+        typeof candidate === "object" &&
+        (!candidate.number || String(candidate.number).replace(/\D/g, "") === pan);
+      const prevEntry =
+        [existingCards[row.id], existingCards[bin6Last4Key], existingCards[aliasKey], existingCards[last4]].find(
+          panMatchesPrev,
+        ) || {};
+      const knownTrial =
+        KNOWN_OPENAI_TRIAL_CLAIMED_MAP.get(bin6Last4Key) ||
+        KNOWN_OPENAI_TRIAL_CLAIMED_MAP.get(aliasKey) ||
+        null;
+      const knownDecline =
+        KNOWN_STRIPE_DECLINE_CODE_MAP.get(bin6Last4Key) ||
+        KNOWN_STRIPE_DECLINE_CODE_MAP.get(aliasKey) ||
+        null;
       const noteStr = String(row.note || "");
       const platformStates = row?.stealth_snapshot?.platform_states || {};
       const cgNode = platformStates.chatgpt || {};
@@ -454,7 +471,15 @@ async function syncP0020CardsToLocalCache() {
         source: "p0020_card_tab",
       };
       cards[aliasKey] = entry;
-      if (!cards[last4] || cards[last4].last_stripe_decline_code || cards[last4].openai_trial_claimed_at) {
+      cards[bin6Last4Key] = entry;
+      const firstPanForLast4 = seenLast4Pan.get(last4);
+      if (!firstPanForLast4) {
+        seenLast4Pan.set(last4, pan);
+        cards[last4] = entry;
+      } else if (firstPanForLast4 !== pan) {
+        ambiguousLast4.add(last4);
+        delete cards[last4];
+      } else {
         cards[last4] = entry;
       }
       if (
@@ -571,15 +596,23 @@ function resolveBillingCardFromVault(opts = {}) {
   let rawEntry = cards[alias];
   if (!rawEntry) {
     const lowerAlias = alias.toLowerCase();
+    const cleanAliasDigits = alias.replace(/\D/g, "");
     const allEntries = Object.values(cards).filter((v) => v && typeof v === "object");
     if (alias !== "default") {
-      rawEntry = allEntries.find(
-        (c) =>
-          String(c.last4 || "") === alias ||
-          String(c.id || "") === alias ||
-          String(c.bankName || "").toLowerCase() === lowerAlias ||
-          String(c.name || "").toLowerCase() === lowerAlias,
-      );
+      rawEntry =
+        allEntries.find(
+          (c) =>
+            String(c.id || "") === alias ||
+            (cleanAliasDigits.length >= 13 && String(c.number || "").replace(/\D/g, "") === cleanAliasDigits) ||
+            `${String(c.number || "").replace(/\D/g, "").slice(0, 6)}-${String(c.last4 || "")}`.toLowerCase() === lowerAlias ||
+            String(c.alias || "").toLowerCase() === lowerAlias,
+        ) ||
+        allEntries.find(
+          (c) =>
+            String(c.last4 || "") === alias ||
+            String(c.bankName || "").toLowerCase() === lowerAlias ||
+            String(c.name || "").toLowerCase() === lowerAlias,
+        );
     }
     if (!rawEntry && biometric.fullNameUpperAscii) {
       rawEntry = allEntries.find(
@@ -731,9 +764,20 @@ function resolveCandidateBillingCardsFromVault(opts = {}) {
     ) {
       return true;
     }
+    const cid = String(resolved.id || "").toLowerCase();
+    const numDigits = String(resolved.card?.number || "").replace(/\D/g, "");
+    const binLast4 = numDigits ? `${numDigits.slice(0, 6)}-${String(resolved.last4 || "").toLowerCase()}` : "";
     const al = String(resolved.alias || "").toLowerCase();
     const l4 = String(resolved.last4 || "").toLowerCase();
-    if (excludeAliases.has(al) || excludeAliases.has(l4)) return true;
+    if (
+      (cid && excludeAliases.has(cid)) ||
+      (numDigits && excludeAliases.has(numDigits)) ||
+      (binLast4 && excludeAliases.has(binLast4)) ||
+      (al && excludeAliases.has(al)) ||
+      (l4 && excludeAliases.has(l4))
+    ) {
+      return true;
+    }
     return false;
   };
 
@@ -793,7 +837,8 @@ function resolveCandidateBillingCardsFromVault(opts = {}) {
     const num = String(raw.number || raw.pan || raw.cardNumber || "").replace(/\D/g, "");
     if (num.length < 13 || seenNumbers.has(num)) continue;
     const last4 = num.slice(-4);
-    const entryAlias = String(raw.alias || last4);
+    const bin6Last4 = `${num.slice(0, 6)}-${last4}`;
+    const entryAlias = String(raw.id || bin6Last4 || raw.alias || last4);
     const res = resolveBillingCardFromVault({ ...opts, cardAlias: entryAlias });
     if (!isCardDisqualified(res) && !seenNumbers.has(res.card.number)) {
       seenNumbers.add(res.card.number);
@@ -808,15 +853,19 @@ function resolveCandidateBillingCardsFromVault(opts = {}) {
  * Stamps `openai_trial_claimed_at` or `last_stripe_decline_code` directly in `p0020-cards-cache.json` (`ok 1`).
  */
 function recordCardStripeOutcome({
+  rowId = "",
+  cardNumber = "",
   alias = "",
   last4 = "",
   outcome = "",
   declineCode = "",
   claimedBy = "",
 } = {}) {
+  const cleanId = String(rowId || "").trim().toLowerCase();
+  const cleanPan = String(cardNumber || "").replace(/\D/g, "");
   const cleanAlias = String(alias || "").trim().toLowerCase();
-  const cleanLast4 = String(last4 || cleanAlias.slice(-4) || "").replace(/\D/g, "").slice(-4);
-  if (!cleanAlias && !cleanLast4) {
+  const cleanLast4 = String(last4 || (cleanPan ? cleanPan.slice(-4) : "") || cleanAlias.slice(-4) || "").replace(/\D/g, "").slice(-4);
+  if (!cleanId && !cleanPan && !cleanAlias && !cleanLast4) {
     return { ok: false, error: "missing_card_alias_or_last4" };
   }
   const nowIso = new Date().toISOString();
@@ -837,12 +886,17 @@ function recordCardStripeOutcome({
   let matchedCount = 0;
   for (const [k, entry] of Object.entries(parsed.cards || {})) {
     if (!entry || typeof entry !== "object") continue;
+    const entryId = String(entry.id || "").trim().toLowerCase();
+    const entryPan = String(entry.number || "").replace(/\D/g, "");
+    const entryBinLast4 = entryPan ? `${entryPan.slice(0, 6)}-${String(entry.last4 || entryPan.slice(-4))}`.toLowerCase() : "";
     const entryAlias = String(entry.alias || k || "").toLowerCase();
     const entryLast4 = String(entry.last4 || "").trim();
-    if (
-      (cleanAlias && (entryAlias === cleanAlias || k.toLowerCase() === cleanAlias)) ||
-      (!cleanAlias && cleanLast4 && entryLast4 === cleanLast4)
-    ) {
+    const isMatch =
+      (cleanId && entryId === cleanId) ||
+      (cleanPan && entryPan === cleanPan) ||
+      (!cleanId && !cleanPan && cleanAlias && (entryId === cleanAlias || entryBinLast4 === cleanAlias || entryAlias === cleanAlias || k.toLowerCase() === cleanAlias)) ||
+      (!cleanId && !cleanPan && !cleanAlias && cleanLast4 && entryLast4 === cleanLast4);
+    if (isMatch) {
       if (outcome === "trial_claimed" || outcome === "openai_trial_claimed") {
         entry.openai_trial_claimed_at = entry.openai_trial_claimed_at || nowIso;
         if (claimedBy) entry.openai_trial_claimed_by = String(claimedBy).trim();
@@ -1543,7 +1597,7 @@ async function syncChatGptPlusPlanByVerifiedEmail(payload = {}) {
     return { ok: false, error: "missing_databox_credentials" };
   }
   try {
-    const findUrl = `${origin}/rest/v1/twofa_accounts?select=id,account,browser,status,ownership,plan_package,note&deleted_at=is.null&service=eq.ChatGPT&account=ilike.${encodeURIComponent(email)}&limit=10`;
+    const findUrl = `${origin}/rest/v1/twofa_accounts?select=id,account,browser,status,ownership,plan_package,plan_status,note&deleted_at=is.null&service=eq.ChatGPT&account=ilike.${encodeURIComponent(email)}&limit=10`;
     const findRes = await fetch(findUrl, {
       headers: { apikey: key, authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(5000),
@@ -1567,7 +1621,9 @@ async function syncChatGptPlusPlanByVerifiedEmail(payload = {}) {
     const rowBrowserNum = Number(String(targetRow.browser || "").replace(/\D/g, "")) || 0;
     const rowOwnership = String(targetRow.ownership || "").trim().toLowerCase();
     const existingPlan = String(targetRow.plan_package || "").trim();
-    const hasExistingPaidPlan = existingPlan !== "" && !/^(free|normal|none|—|-)$/i.test(existingPlan);
+    const isPlanAlreadyActive = String(targetRow.plan_status || "").trim().toLowerCase() === "active";
+    const hasExistingPaidPlan =
+      existingPlan !== "" && !/^(free|normal|none|—|-)$/i.test(existingPlan) && isPlanAlreadyActive;
     if (
       !payload.allowExistingPlanOverwrite &&
       ((rowBrowserNum >= 8000 && rowBrowserNum < 9000) ||
@@ -1593,7 +1649,18 @@ async function syncChatGptPlusPlanByVerifiedEmail(payload = {}) {
     const hasPlus =
       Boolean(payload.hasActiveSubscription) || String(payload.planType || "").toLowerCase().includes("plus");
     const expiresIso = payload.expiresAt || new Date(now.getTime() + 30 * 86400_000).toISOString();
-    const planTag = `${planDate} : 💎 Plan - ChatGPT Plus 1m - CzP`;
+    const expMs = Date.parse(expiresIso);
+    const isOneYear =
+      (Number.isFinite(expMs) && expMs - now.getTime() > 180 * 86400_000) ||
+      /1y|1\s*năm|12\s*m/i.test(existingPlan);
+    const resolvedPlanPackage =
+      existingPlan && !/^(free|normal|none|—|-)$/i.test(existingPlan)
+        ? existingPlan
+        : isOneYear
+          ? "ChatGPT Plus 1y - CzP"
+          : "ChatGPT Plus 1m - CzP";
+    const resolvedPlanDays = isOneYear ? "365" : "30";
+    const planTag = `${planDate} : 💎 Plan - ${resolvedPlanPackage}`;
     const cardSuffix = payload.cardAlias ? `💳 Card ${payload.cardAlias}` : "";
     const ownerCode = String(targetRow.browser || "").replace(/\D/g, "").padStart(4, "0");
     const crossProfileWarn =
@@ -1609,11 +1676,11 @@ async function syncChatGptPlusPlanByVerifiedEmail(payload = {}) {
     const patchBody = hasPlus
       ? {
           status: "active",
-          ownership: targetRow.ownership === "buyer" ? "buyer" : "usable",
-          plan_package: targetRow.plan_package || "ChatGPT Plus 1m - CzP",
-          plan_tier: "Normal",
+          ownership: ["buyer", "sell", "rent"].includes(rowOwnership) ? targetRow.ownership : "ready",
+          plan_package: resolvedPlanPackage,
+          plan_tier: "Pro",
           plan_status: "Active",
-          plan_days: "30",
+          plan_days: resolvedPlanDays,
           plan_date: planDate,
           plan_expires_at: expiresIso,
           note: [planTag, crossProfileWarn, cleanedExistingNote, cardSuffix].filter(Boolean).join("\n"),
@@ -1653,6 +1720,7 @@ async function syncChatGptPlusPlanByVerifiedEmail(payload = {}) {
       email,
       crossProfileMismatch: Boolean(crossProfileWarn),
       planPackage: patchBody.plan_package || targetRow.plan_package || "Free",
+      planDays: resolvedPlanDays,
       planDate,
       expiresAt: expiresIso,
     };
@@ -1712,11 +1780,39 @@ function classifyOpenAiCheckoutConfirmPayload(status = 0, rawText = "") {
     /* non-JSON */
   }
   const st = String(parsed?.status || "").toLowerCase();
+  const promoRemoved = Boolean(parsed?.promo_removed === true || /"promo_removed"\s*:\s*true/i.test(txt));
   if (st === "blocked" || /"status"\s*:\s*"blocked"/i.test(txt)) {
-    return { ok: false, blocked: true, abortRetries: true, replacedSession: false, setupIntent: false, parsed };
+    return {
+      ok: false,
+      blocked: true,
+      abortRetries: true,
+      replacedSession: false,
+      setupIntent: false,
+      promoRemoved: false,
+      parsed,
+    };
+  }
+  if (promoRemoved) {
+    return {
+      ok: false,
+      blocked: false,
+      abortRetries: false,
+      replacedSession: false,
+      setupIntent: false,
+      promoRemoved: true,
+      parsed,
+    };
   }
   if (parsed?.replaced_checkout_session || /replaced_checkout_session/i.test(txt)) {
-    return { ok: true, blocked: false, abortRetries: false, replacedSession: true, setupIntent: false, parsed };
+    return {
+      ok: true,
+      blocked: false,
+      abortRetries: false,
+      replacedSession: true,
+      setupIntent: false,
+      promoRemoved: false,
+      parsed,
+    };
   }
   const setupIntent = parsed?.type === "setup_intent" || /setup_intent/i.test(txt);
   return {
@@ -1725,6 +1821,7 @@ function classifyOpenAiCheckoutConfirmPayload(status = 0, rawText = "") {
     abortRetries: false,
     replacedSession: false,
     setupIntent,
+    promoRemoved: false,
     parsed,
   };
 }

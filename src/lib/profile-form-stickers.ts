@@ -28,6 +28,7 @@ export const PROFILE_FORM_FIELD_STICKER = {
   sessionCookies: "🍪",
   sessionBackup: "🛡️",
   sessionActions: "⚡",
+  serviceTabs: "🚀",
   mobileVault: "📲",
   devicePreset: "📱",
   advancedDevice: "⚙️",

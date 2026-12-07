@@ -32,7 +32,12 @@ import { useAppToast } from "../../components/toast";
 import { DEFAULT_DEVICE, deviceConfigFromProfile } from "../../lib/device-presets";
 import { extractProfileCode } from "../../lib/profile-code";
 import { extractProxyCountryCode, randomFingerprintSeed } from "../../lib/stealth-profile-utils";
-import { resolveProfileLaunchUrl, resolveStartupUrlSave, startupUrlSaveError } from "../../lib/startup-url";
+import {
+  DEFAULT_BROWSER_HOME_URL,
+  resolveProfileLaunchUrl,
+  resolveStartupUrlSave,
+  startupUrlSaveError,
+} from "../../lib/startup-url";
 import { stealthProfileColumnHintContent } from "../../lib/stealth-directory-column-hints";
 import { useProfilesRuntime } from "../../providers/ProfilesRuntimeProvider";
 import type { DeviceConfig, ProfileExtensionOverrides, ProfileRow } from "../../types";
@@ -374,6 +379,7 @@ function ProfileDetailEditBody({
     const nextDevice: DeviceConfig = { ...DEFAULT_DEVICE };
     setProxy("");
     setStaticIp(false);
+    setStartupUrl(DEFAULT_BROWSER_HOME_URL);
     setExtensionOverrides({});
     setDevice(nextDevice);
     setNote(cleanNote);
@@ -386,7 +392,7 @@ function ProfileDetailEditBody({
       extensionOverrides: {},
       note: cleanNote,
       fingerprintSeed,
-      startupUrl: resolveStartupUrlSave(startupUrl, baseline.startupUrl),
+      startupUrl: DEFAULT_BROWSER_HOME_URL,
       device: nextDevice,
     };
     void runHubDetailOptimisticSave({
@@ -789,8 +795,10 @@ function ProfileDetailBulkBody({
       await bulkUpdateProfiles(ids, { resetToDefaults: true });
       setDraft((prev) => ({
         ...prev,
+        startupUrl: DEFAULT_BROWSER_HOME_URL,
         proxy: "",
         staticIp: false,
+        extensionOverrides: {},
         devicePreset: "custom",
         platform: "windows",
         colorScheme: "",

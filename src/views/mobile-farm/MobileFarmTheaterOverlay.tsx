@@ -153,12 +153,12 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="relative flex max-h-[92vh] w-full max-w-[920px] flex-col overflow-hidden rounded-2xl border border-emerald-400/40 bg-[#07101e] shadow-2xl md:flex-row">
+      <div className="relative flex max-h-[min(88dvh,calc(100dvh-1.7rem))] w-full max-w-[min(calc(100vw-1.7rem),920px)] flex-col overflow-hidden rounded-[0.85rem] sm:rounded-2xl border border-emerald-400/40 bg-[#07101e] shadow-2xl md:flex-row">
         {/* Left Column: Large Interactive Portrait H.264 Viewport */}
         <div className="relative flex flex-col items-center justify-center bg-black/90 p-3 md:w-[390px] shrink-0 border-b md:border-b-0 md:border-r border-white/10">
           <div className="mb-2 flex w-full items-center justify-between px-1 text-xs">
@@ -176,9 +176,8 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
           </div>
 
           <div
-            className="relative overflow-hidden rounded-xl border border-white/20 bg-black shadow-lg"
+            className="relative h-[min(56dvh,420px)] md:h-[min(76vh,660px)] overflow-hidden rounded-xl border border-white/20 bg-black shadow-lg"
             style={{
-              height: "min(76vh, 660px)",
               aspectRatio: isIosTheater ? "9 / 16" : "9 / 19.5",
             }}
           >

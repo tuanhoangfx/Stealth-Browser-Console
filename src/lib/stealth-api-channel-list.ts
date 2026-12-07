@@ -116,6 +116,18 @@ export const STEALTH_API_CHANNELS: StealthApiChannelRow[] = [
     "web": "stub"
   },
   {
+    "method": "fetchProfileServiceTabs",
+    "channel": "profile:serviceTabs",
+    "kind": "invoke",
+    "web": "stub"
+  },
+  {
+    "method": "openProfileServiceTab",
+    "channel": "profile:openServiceTab",
+    "kind": "invoke",
+    "web": "reject"
+  },
+  {
     "method": "launchProfile",
     "channel": "profile:launch",
     "kind": "invoke",

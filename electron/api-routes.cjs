@@ -108,12 +108,22 @@ function buildRoutes(services) {
   const util = { ensureProfileContext, resolveProfileId };
 
   const smokeCtxMod = require("./lib/agent-smoke-context.cjs");
+  const { detectCustomer8xxxHttpViolation } = require("./lib/customer-8xxx-http-guard.cjs");
   const allRoutes = [...coreRoutes, ...domainPlugins].map((route) => {
     if (typeof route?.handler !== "function") return route;
     const origHandler = route.handler;
     return {
       ...route,
       handler(ctx) {
+        const forbidden8xxx = detectCustomer8xxxHttpViolation(route, ctx, profileService);
+        if (forbidden8xxx) {
+          return send.json(ctx.res, 403, {
+            ok: false,
+            skipped: "customer_8xxx_forbidden",
+            error: `Customer 8xxx profiles (${forbidden8xxx}) are strictly off-limits to automated HTTP APIs.`,
+            code: forbidden8xxx,
+          });
+        }
         const flag = Boolean(smokeCtxMod.parseAgentSmokeFlag(ctx?.req, ctx?.body) || isAgentSmokeLaunch());
         const callerId =
           typeof smokeCtxMod.parseAgentCallerId === "function"
