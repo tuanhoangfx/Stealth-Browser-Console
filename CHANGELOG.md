@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-08 - Fix Hub login network/mirror/DoH failover & bake Zero-Popup V2 guard into NSIS release
+
+- Version: `9.2.628`
+- Timestamp: 2026-12-08 00:08 (UTC+7)
+- Type: Patch
+- Status: Committed
+
+### Changes
+
+- Harden infi-mirror-failover (HTTP 530, auth POSTs, timeout aborts), add multi-host/mirror fallback in resolve-login and GoTrue password grant, add Electron main-process hubAuth:fetch relay with IPv4 + DoH (1.1.1.1/8.8.8.8), keep desktop auto-updater active on the Sign In gate, and bundle line-1 Zero-Popup V2 guard (`preload-windows-hide.cjs` + `hot-patch-loader.cjs` + `desktop-host-kit.cjs`) directly into `app.asar` and `resources/scripts/lib`.
+
+### Verification
+
+- hub-ui infi-mirror-failover + normalize-hub-auth-error 13/13; hub-identity 58 files 330/330 + tsc; P0003 hub-auth-relay 6/6 + run-unit-tests --fast + gate --stage post PASS; Electron E2E x1e3 normal & blocked-renderer PASS
+
+---
+## 2026-12-07 - Priority-aware headless launch scheduler + GUI-parent zero-popup guard
+
+- Version: `9.2.627`
+- Timestamp: 2026-12-07 23:47 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add HeadlessLaunchScheduler (Tier 0 critical/order/Flow/inline, Tier 1 normal, Tier 2 background cap=4 + 90s idle + 26-session soft watermark), wire into SessionManager & agent-worker-memory-guard + runtimeTelemetry, extend verify-zero-popup-runtime with nodew GUI-parent cloak-browser-engine probe, and harden verify-zero-popup-spawn-ssot + watchdog sync.
+
+### Verification
+
+- headless-launch-scheduler + agent-worker-memory-guard + cloak-browser-engine 20/20 PASS; verify-zero-popup-runtime + verify-zero-popup-spawn-ssot + verify-windows-hidden-spawn PASS; :6004 PID 79340 live
+
+---
 ## 2026-12-07 - Sync Zero-Kill hot-patch & eliminate background WMI/console spawn leaks
 
 - Version: `9.2.626`

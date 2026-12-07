@@ -10,6 +10,7 @@ import packageJson from "../package.json";
 import { App } from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { setupHubUi } from "./lib/hub-ui-setup";
+import { installStealthDesktopAuthFetchFallback } from "./lib/hub-desktop-fetch-fallback";
 import { clearOfflineModeStorage } from "./lib/offlineMode";
 import { readStoredThemeMode, syncDocumentTheme } from "./theme";
 import "../../../packages/hub-ui/src/styles/hub-boot.css";
@@ -35,6 +36,7 @@ installHubChunkReloadGuard({ currentVersion: packageJson.version });
 // Freeze/crash diagnostics readable cross-window (PWA/tab share localStorage).
 installHubPerfBlackbox({ code: "P0003" });
 setupHubUi();
+installStealthDesktopAuthFetchFallback();
 syncDocumentTheme(readStoredThemeMode());
 
 const rootEl = document.getElementById("root");

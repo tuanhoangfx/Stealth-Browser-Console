@@ -29,8 +29,10 @@ function resolveDesktopPreloadWindowsHidePath(opts = {}) {
   const envHint = String(process.env.HUB_PRELOAD_WINDOWS_HIDE || "").trim();
   const candidates = [
     envHint,
-    resourcesDir ? path.join(resourcesDir, "scripts", "lib", "preload-windows-hide.cjs") : "",
+    resourcesDir ? path.join(resourcesDir, "hot-patch", "electron", "lib", "preload-windows-hide.cjs") : "",
     resourcesDir ? path.join(resourcesDir, "hot-patch", "scripts", "lib", "preload-windows-hide.cjs") : "",
+    resourcesDir ? path.join(resourcesDir, "scripts", "lib", "preload-windows-hide.cjs") : "",
+    path.join(__dirname, "preload-windows-hide.cjs"),
     productRoot ? path.resolve(productRoot, "..", "scripts", "lib", "preload-windows-hide.cjs") : "",
     path.resolve(__dirname, "..", "..", "scripts", "lib", "preload-windows-hide.cjs"),
     path.resolve(__dirname, "..", "..", "..", "scripts", "lib", "preload-windows-hide.cjs"),

@@ -12,6 +12,7 @@ import { StealthTabHeaderActions } from "./StealthTabHeaderActions";
 import { StealthAuthGate } from "../features/auth/StealthAuthGate";
 import { StealthAccessDeniedScreen, StealthAuthBootScreen } from "../features/auth/StealthAuthScreens";
 import { useStealthAuth } from "../features/auth/AuthSessionProvider";
+import { useStealthDesktopUpdate } from "../hooks/useStealthDesktopUpdate";
 import { isStealthHubAuthEnabled } from "../lib/stealth-auth-policy";
 import { useStealthShell } from "../context/stealth-shell-context";
 import type { StealthAndroidTab } from "../lib/stealth-android-tab";
@@ -182,6 +183,8 @@ export const StealthAppShell = memo(function StealthAppShell({
 }) {
   const hubAuthEnabled = isStealthHubAuthEnabled();
   const { authRequired, authPaint: baseAuthPaint, hubConfigured, prepareHubSignIn } = useStealthAuth();
+  // Keep desktop auto-updater toast/listeners active even while user is on the Sign In gate.
+  useStealthDesktopUpdate();
   const [hubSignInRequested, setHubSignInRequested] = useState(false);
   const { view, setView, engineStatus } = useStealthShell();
 

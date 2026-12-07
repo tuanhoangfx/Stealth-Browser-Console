@@ -1,6 +1,36 @@
 {
-  "generatedAt": "2026-12-07T16:46:29.677Z",
+  "generatedAt": "2026-12-07T17:10:50.886Z",
   "entries": [
+    {
+      "version": "9.2.628",
+      "date": "2026-12-08",
+      "at": "2026-12-08T00:08:00+07:00",
+      "title": "Fix Hub login network/mirror/DoH failover & bake Zero-Popup V2 guard into NSIS release",
+      "bullets": [
+        "Harden infi-mirror-failover (HTTP 530, auth POSTs, timeout aborts), add multi-host/mirror fallback in resolve-login and GoTrue password grant, add Electron main-process hubAuth:fetch relay with IPv4 + DoH (1.1.1.1/8.8.8.8), keep desktop auto-updater active on the Sign In gate, and bundle line-1 Zero-Popup V2 guard (preload-windows-hide.cjs + hot-patch-loader.cjs + desktop-host-kit.cjs) directly into app.asar and resources/scripts/lib."
+      ],
+      "kind": "fix",
+      "userTitle": "Fix Hub login network mirror Do H failover & bake Zero-Popup V2 guard…",
+      "userSummary": "",
+      "userHighlights": [
+        "Harden infi-mirror-failover , add multi-host mirror fallback in resolve-login and Go True passwor…"
+      ]
+    },
+    {
+      "version": "9.2.627",
+      "date": "2026-12-07",
+      "at": "2026-12-07T23:47:00+07:00",
+      "title": "Priority-aware headless launch scheduler + GUI-parent zero-popup guard",
+      "bullets": [
+        "Add HeadlessLaunchScheduler (Tier 0 critical/order/Flow/inline, Tier 1 normal, Tier 2 background cap=4 + 90s idle + 26-session soft watermark), wire into SessionManager & agent-worker-memory-guard + runtimeTelemetry, extend verify-zero-popup-runtime with nodew GUI-parent cloak-browser-engine probe, and harden verify-zero-popup-spawn-ssot + watchdog sync."
+      ],
+      "kind": "improve",
+      "userTitle": "Priority-aware headless launch scheduler + GUI-parent zero-popup guard",
+      "userSummary": "",
+      "userHighlights": [
+        "Add Headless Launch Scheduler , wire into Session Manager & agent-worker-memory-guard + runtime T…"
+      ]
+    },
     {
       "version": "9.2.626",
       "date": "2026-12-07",
@@ -149,36 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Exposed live Geo IP lookup cache timeout telemetry and native Win32 Chrome scan telemetry on api…"
-      ]
-    },
-    {
-      "version": "9.2.616",
-      "date": "2026-12-05",
-      "at": "2026-12-05T05:15:00+07:00",
-      "title": "Open Service Tab shortcuts, 8xxx HTTP boundary guard, and Reset startupUrl parity",
-      "bullets": [
-        "Added 1-click Open Tab service shortcuts in ProfileDetailModal (ProfileSessionFields) backed by P0020 vault + profile notes + cookie auth flags without altering startupUrl (google.com); enforced centralized HTTP 403 customer_8xxx_forbidden guard across all profile/automation HTTP endpoints on :6003/:6004; included startupUrl=https://www.google.com/ and extensionOverrides reset in Reset to Defaults across SQLite, UI, and web mock."
-      ],
-      "kind": "improve",
-      "userTitle": "Open Service Tab shortcuts, 8xxx HTTP boundary guard, and Reset start…",
-      "userSummary": "",
-      "userHighlights": [
-        "Added 1-click Open Tab service shortcuts in Profile Detail Modal backed by P0020 vault + profile…"
-      ]
-    },
-    {
-      "version": "9.2.615",
-      "date": "2026-12-05",
-      "at": "2026-12-05T04:52:00+07:00",
-      "title": "Fix Prod EXE 120s restart loop, 3s event-loop reconcile freeze, and hot-reload DB singleton split",
-      "bullets": [
-        "Cache per-PID Chrome command lines and coalesce forceFresh scans in profile-browser-orphan, adopt live app.asar db/init singleton across hot-patch reloads, skip headed taskbar merge on :6004 worker, and harden keepalive/waitForStealthReady"
-      ],
-      "kind": "fix",
-      "userTitle": "Fix Prod EXE 120s restart loop, 3s event-loop reconcile freeze, and h…",
-      "userSummary": "",
-      "userHighlights": [
-        "Cache per-PID Chrome command lines and coalesce force Fresh scans in profile-browser-orphan, adop…"
       ]
     }
   ]

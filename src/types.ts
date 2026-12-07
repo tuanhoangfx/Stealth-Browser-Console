@@ -1026,6 +1026,21 @@ declare global {
       downloadUpdate?: () => Promise<StealthUpdateStatus>;
       installUpdate?: () => Promise<StealthUpdateStatus>;
       onUpdateStatus?: (handler: (status: StealthUpdateStatus) => void) => () => void;
+      hubAuthFetch?: (payload: {
+        url: string;
+        method?: string;
+        headers?: Record<string, string>;
+        body?: string;
+        timeoutMs?: number;
+      }) => Promise<{
+        ok: boolean;
+        status: number;
+        headers: Record<string, string>;
+        body: string;
+        transport?: string;
+        url?: string;
+        error?: string;
+      }>;
     };
     routerApi?: {
       loadLocalConfig: <T>() => Promise<T>;

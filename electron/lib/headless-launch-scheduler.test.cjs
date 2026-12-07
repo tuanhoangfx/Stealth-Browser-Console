@@ -91,8 +91,8 @@ test("HeadlessLaunchScheduler promotes starved background waiters via aging", as
 
   await scheduler.acquire({ callerId: "agent:inline" });
   const bgPromise = scheduler.acquire({ callerId: "agent:run-facebook-fleet-autologin" });
-  // Jump virtual clock past 2x agingMs so background (2) ages -> critical (0)
-  fakeOffsetMs += 120;
+  // Jump virtual clock past 2x agingMs (agingMs clamped >= 1000ms) so background (2) ages -> critical (0)
+  fakeOffsetMs += 2500;
   const critPromise = scheduler.acquire({ callerId: "agent:g1-family-unlock-service" });
 
   const order = [];

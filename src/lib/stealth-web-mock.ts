@@ -639,6 +639,13 @@ function buildProfileOverrides(): Partial<NonNullable<typeof window.stealthApi>>
     checkForUpdates: async () => mockUpdateStatus({ state: "latest" }),
     downloadUpdate: async () => mockUpdateStatus({ state: "error", message: "Web mock" }),
     installUpdate: async () => mockUpdateStatus({ state: "error", message: "Web mock" }),
+    hubAuthFetch: async () => ({
+      ok: false,
+      status: 0,
+      headers: {},
+      body: "",
+      error: "hubAuthFetch requires Electron desktop host",
+    }),
   };
 }
 

@@ -1493,6 +1493,11 @@ function bindIpc() {
     }
   });
 
+  ipcMain.handle("hubAuth:fetch", async (_event, payload = {}) => {
+    const { relayHubAuthRequest } = require("./lib/hub-auth-relay.cjs");
+    return relayHubAuthRequest(payload);
+  });
+
   ipcMain.handle("extension:installUnpacked", async (_event, payload = {}) => {
     const sourceDir = String(payload.path ?? payload.sourceDir ?? "").trim();
     if (!sourceDir) return { ok: false, error: "Extension folder path is required" };

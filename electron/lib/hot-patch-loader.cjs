@@ -20,6 +20,7 @@ const STATEFUL_SINGLETON_BASENAMES = new Set([
   "api-server.cjs",
   "ensure-packaged-module-paths.cjs",
   "hot-patch-loader.cjs",
+  "preload-windows-hide.cjs",
   "taskbar-apply-worker.cjs",
   "profile-taskbar-native.cjs",
   "taskbar-badge-guard.cjs",
@@ -87,6 +88,45 @@ function installEpipeProcessGuard(opts = {}) {
   }
 }
 installEpipeProcessGuard();
+
+function ensureHotPatchWindowsHideGuard() {
+  if (process.platform !== "win32" || process.env.FORCE_VISIBLE_CONSOLE === "1") return false;
+  try {
+    const cp = require("node:child_process");
+    if (cp.__windowsHideGuardV2Installed) return true;
+    const resourcesDir = typeof process.resourcesPath === "string" ? process.resourcesPath : "";
+    const candidates = [
+      String(process.env.HUB_PRELOAD_WINDOWS_HIDE || "").trim(),
+      resourcesDir ? path.join(resourcesDir, "hot-patch", "electron", "lib", "preload-windows-hide.cjs") : "",
+      resourcesDir ? path.join(resourcesDir, "hot-patch", "scripts", "lib", "preload-windows-hide.cjs") : "",
+      resourcesDir ? path.join(resourcesDir, "scripts", "lib", "preload-windows-hide.cjs") : "",
+      path.join(__dirname, "preload-windows-hide.cjs"),
+      path.resolve(__dirname, "..", "..", "..", "scripts", "lib", "preload-windows-hide.cjs"),
+      "E:\\Dev\\Tool\\scripts\\lib\\preload-windows-hide.cjs",
+    ].filter(Boolean);
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          require(candidate);
+          if (cp.__windowsHideGuardV2Installed) return true;
+        }
+      } catch {
+        /* try next candidate */
+      }
+    }
+    const hostKitPath = path.join(__dirname, "desktop-host-kit.cjs");
+    if (fs.existsSync(hostKitPath)) {
+      const kit = require(hostKitPath);
+      if (typeof kit?.ensureDesktopWindowsHideGuard === "function") {
+        kit.ensureDesktopWindowsHideGuard();
+      }
+    }
+    return Boolean(cp.__windowsHideGuardV2Installed);
+  } catch {
+    return false;
+  }
+}
+ensureHotPatchWindowsHideGuard();
 
 function compareSemverSafe(a, b) {
   const pa = String(a || "")
@@ -294,6 +334,7 @@ function installHotPatchResolveHook() {
     }
     return mapped;
   };
+  ensureHotPatchWindowsHideGuard();
 }
 
 function reloadHotPatchedModules({ force = false } = {}) {
@@ -424,6 +465,7 @@ function resolveHotPatchedPackageVersion(defaultVersion = "") {
 
 module.exports = {
   installEpipeProcessGuard,
+  ensureHotPatchWindowsHideGuard,
   isLikelyCorruptTextOrCodeFile,
   removeStaleHotPatchSafely,
   resolveHotPatchRoot,
