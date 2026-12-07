@@ -325,6 +325,7 @@ function drainReadyDeferredQueue({
   queuePath = null,
   locksDir = undefined,
   cooldownPath = undefined,
+  skipHostPidFile = false,
 } = {}) {
   const { runningHeadedCodes, runningHeadedIds, resolveProfile } = collectLiveHeadedSnapshot({
     sessionManager,
@@ -389,10 +390,10 @@ function drainReadyDeferredQueue({
       continue;
     }
     const lastAt = Math.max(
-      Number(lastDomainDispatchAt.get(domainKey) || 0),
+      skipHostPidFile ? 0 : Number(lastDomainDispatchAt.get(domainKey) || 0),
       Number(diskCooldowns[domainKey] || 0),
     );
-    if (now - lastAt < cfg.cooldownMs || isPidFileAlive(cfg.pidFile)) {
+    if (now - lastAt < cfg.cooldownMs || (!skipHostPidFile && isPidFileAlive(cfg.pidFile))) {
       skippedCooldown.push({ domain: domainKey, codes, count: items.length, reason: "cooldown_or_running" });
       continue;
     }

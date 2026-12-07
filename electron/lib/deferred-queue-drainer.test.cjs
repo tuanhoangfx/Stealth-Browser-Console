@@ -97,6 +97,7 @@ test("drainReadyDeferredQueue skips dispatch when worker lock already active or 
       queuePath,
       locksDir,
       cooldownPath,
+      skipHostPidFile: true,
     });
     assert.equal(resSame.ok, true);
     assert.equal(resSame.dispatched.length, 0);
@@ -121,6 +122,7 @@ test("drainReadyDeferredQueue skips dispatch when worker lock already active or 
       queuePath,
       locksDir,
       cooldownPath,
+      skipHostPidFile: true,
     });
     assert.equal(resCap.dispatched.length, 0);
     assert.equal(resCap.skippedCooldown.some((s) => s.reason === "global_worker_cap_reached"), true);

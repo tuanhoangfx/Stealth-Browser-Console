@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-07 - Isolate deferred-queue-drainer unit test from host daemon PID
+
+- Version: `9.2.624`
+- Timestamp: 2026-12-07 16:50 (UTC+7)
+- Type: Patch
+- Status: Committed
+
+### Changes
+
+- Added skipHostPidFile option to drainReadyDeferredQueue so isolated unit tests do not flake when host background workers are running
+
+### Verification
+
+- deferred-queue-drainer.test.cjs (2/2), verify-js-undeclared-identifiers (2/2)
+
+---
 ## 2026-12-07 - Allow czpgo worker mirror in packaged CSP and fix focusProfileBrowserWindow
 
 - Version: `9.2.623`

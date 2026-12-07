@@ -1,6 +1,21 @@
 {
-  "generatedAt": "2026-12-07T09:42:42.840Z",
+  "generatedAt": "2026-12-07T09:51:38.701Z",
   "entries": [
+    {
+      "version": "9.2.624",
+      "date": "2026-12-07",
+      "at": "2026-12-07T16:50:00+07:00",
+      "title": "Isolate deferred-queue-drainer unit test from host daemon PID",
+      "bullets": [
+        "Added skipHostPidFile option to drainReadyDeferredQueue so isolated unit tests do not flake when host background workers are running"
+      ],
+      "kind": "improve",
+      "userTitle": "Isolate deferred-queue-drainer unit test from host daemon PID",
+      "userSummary": "",
+      "userHighlights": [
+        "Added skip Host Pid File option to drain Ready Deferred Queue so isolated unit tests do not flake…"
+      ]
+    },
     {
       "version": "9.2.623",
       "date": "2026-12-07",
@@ -164,21 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Debounce transient renderer unresponsive events in so brief UI pauses never wipe and reload the d…"
-      ]
-    },
-    {
-      "version": "9.2.611",
-      "date": "2026-12-02",
-      "at": "2026-12-02T16:28:00+07:00",
-      "title": "Fix Local State DPAPI key coherence, snapshot rotation deadlock & cookie-vault.db fallback",
-      "bullets": [
-        "Preserve DPAPI Local State coherence across native backup/restore, break severeRowDrop snapshot deadlock after key rotation, load cookie-vault.db in vault hydration, and guard worker 6004 DPAPI token"
-      ],
-      "kind": "fix",
-      "userTitle": "Fix Local State DPAPI key coherence, snapshot rotation deadlock & coo…",
-      "userSummary": "",
-      "userHighlights": [
-        "Preserve DPAPI Local State coherence across native backup restore, break severe Row Drop snapshot…"
       ]
     }
   ]
