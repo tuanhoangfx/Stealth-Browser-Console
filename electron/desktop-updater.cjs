@@ -12,6 +12,7 @@ const FOCUS_RECHECK_MS = 15 * 60 * 1000;
 
 let controller = null;
 let stopTrayHook = null;
+let canAutoInstallHook = null;
 
 function ensureController() {
   if (controller) return controller;
@@ -34,8 +35,10 @@ function ensureController() {
     focusRecheckMs: FOCUS_RECHECK_MS,
     resolveAuthToken: resolveUpdaterGhToken,
     autoDownload: true,
-    // Keep false so closing Stealth to run a manual Setup.exe never spawns a competing 2nd NSIS installer (P0006 parity).
-    autoInstallOnAppQuit: false,
+    // Auto-install downloaded updates on quit only when no headed user profiles are open
+    // and we are not already restarting via installUpdate().
+    autoInstallOnAppQuit: true,
+    canAutoInstallOnQuit: () => (typeof canAutoInstallHook === "function" ? Boolean(canAutoInstallHook()) : true),
     disableDifferentialDownload: true,
     quitAndInstallSilent: true,
     onBeforeQuit: () => {
@@ -80,6 +83,9 @@ function configureAutoUpdater() {
 function bindDesktopUpdaterIpc(opts = {}) {
   if (typeof opts.stopTray === "function") {
     stopTrayHook = opts.stopTray;
+  }
+  if (typeof opts.canAutoInstallOnQuit === "function") {
+    canAutoInstallHook = opts.canAutoInstallOnQuit;
   }
   ensureController().registerIpc();
 }

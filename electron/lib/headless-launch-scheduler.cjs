@@ -22,7 +22,7 @@ const TIER_NAMES = Object.freeze({
 const CRITICAL_CALLER_RE =
   /(?:^|:|-)(?:inline(?:-\d+)?|p0005|order|warranty|g1-family|p0006|flow|support|appeal|smoke|cdp)(?:-|$)/i;
 const BACKGROUND_CALLER_RE =
-  /(?:fleet-autologin|muse-fleet|fasttrack|totp-and-tiktok|autonomous-maintainer|continuous-check-mail|mobile-farm-master|outlook-cooldown|recheck-appealed|outlook-forwarding)/i;
+  /(?:fleet-autologin|muse-fleet|fasttrack|totp-and-tiktok|autonomous-maintainer|continuous-check-mail|mobile-farm-master|outlook-cooldown|recheck-appealed|outlook-forwarding|auto-onboard|multi-method-fb|fanpage-fleet|kaizen-account|appeal-antigravity|reconcile-cloud-ag|outlook-alias|manus-quillbot|restock-watch|waitlist-sweep|run-gmail-daemon|run-outlook-daemon)/i;
 
 function extractCodeStr(profile) {
   const raw = String(profile?.name || profile?.profileCode || profile?.id || "").trim();
@@ -77,7 +77,7 @@ function classifyHeadlessLaunchPriority({
     };
   }
 
-  if (isSmokePool || CRITICAL_CALLER_RE.test(normCaller)) {
+  if (isSmokePool || (CRITICAL_CALLER_RE.test(normCaller) && !BACKGROUND_CALLER_RE.test(normCaller))) {
     return {
       tier: PRIORITY_TIERS.CRITICAL,
       tierName: TIER_NAMES[PRIORITY_TIERS.CRITICAL],
@@ -131,6 +131,11 @@ class HeadlessLaunchScheduler {
   #minGapMs;
   #agingMs;
   #nowFn;
+  #getActiveCount;
+  #getMaxConcurrency;
+  #maxActiveBackground;
+  #maxActiveTotal;
+  #maxConcurrencyHoldMs;
   #waiters = [];
   #seq = 0;
   #pumping = false;
@@ -141,10 +146,51 @@ class HeadlessLaunchScheduler {
   #totalWaitMs = 0;
   #admittedByTier = { critical: 0, normal: 0, background: 0 };
 
-  constructor({ minGapMs = 1500, agingMs = 45_000, nowFn = () => Date.now() } = {}) {
+  constructor({
+    minGapMs = 3000,
+    agingMs = 45_000,
+    nowFn = () => Date.now(),
+    getActiveCount = null,
+    getMaxConcurrency = null,
+    maxActiveBackground = Number(process.env.STEALTH_SCHEDULER_MAX_BG_HEADLESS) || 34,
+    maxActiveTotal = Number(process.env.STEALTH_SCHEDULER_MAX_TOTAL_HEADLESS) || 40,
+    maxConcurrencyHoldMs = Number(process.env.STEALTH_SCHEDULER_MAX_HOLD_MS) || 15_000,
+  } = {}) {
     this.#minGapMs = Math.max(0, Number(minGapMs) || 0);
     this.#agingMs = Math.max(1000, Number(agingMs) || 45_000);
     this.#nowFn = typeof nowFn === "function" ? nowFn : () => Date.now();
+    this.#getActiveCount = typeof getActiveCount === "function" ? getActiveCount : null;
+    this.#getMaxConcurrency = typeof getMaxConcurrency === "function" ? getMaxConcurrency : null;
+    this.#maxActiveBackground = Math.max(1, Number(maxActiveBackground) || 34);
+    this.#maxActiveTotal = Math.max(this.#maxActiveBackground, Number(maxActiveTotal) || 40);
+    this.#maxConcurrencyHoldMs = Math.max(1000, Number(maxConcurrencyHoldMs) || 15_000);
+  }
+
+  #capForTier(tier) {
+    if (tier === PRIORITY_TIERS.CRITICAL) return Infinity;
+    if (this.#getMaxConcurrency) {
+      const dynamicMax = Math.max(4, Number(this.#getMaxConcurrency() || 0) || this.#maxActiveTotal);
+      if (tier >= PRIORITY_TIERS.BACKGROUND) {
+        return Math.max(1, Math.round(dynamicMax * 0.85));
+      }
+      return dynamicMax;
+    }
+    if (tier >= PRIORITY_TIERS.BACKGROUND) return this.#maxActiveBackground;
+    return this.#maxActiveTotal;
+  }
+
+  #canAdmitForConcurrency(effectiveTier, enqueuedAt, now) {
+    if (!this.#getActiveCount) return true;
+    const cap = this.#capForTier(effectiveTier);
+    if (!Number.isFinite(cap)) return true;
+    const heldMs = Math.max(0, now - enqueuedAt);
+    const holdLimit =
+      effectiveTier >= PRIORITY_TIERS.BACKGROUND
+        ? Math.max(this.#maxConcurrencyHoldMs, this.#agingMs)
+        : this.#maxConcurrencyHoldMs;
+    if (heldMs >= holdLimit) return true;
+    const activeCount = Math.max(0, Number(this.#getActiveCount() || 0));
+    return activeCount < cap;
   }
 
   #effectiveTier(waiter, now) {
@@ -156,12 +202,14 @@ class HeadlessLaunchScheduler {
 
   #pickNextWaiterIndex(now) {
     if (this.#waiters.length === 0) return -1;
-    let bestIdx = 0;
-    let bestEff = this.#effectiveTier(this.#waiters[0], now).effectiveTier;
-    for (let i = 1; i < this.#waiters.length; i += 1) {
+    let bestIdx = -1;
+    let bestEff = Infinity;
+    for (let i = 0; i < this.#waiters.length; i += 1) {
       const w = this.#waiters[i];
       const { effectiveTier } = this.#effectiveTier(w, now);
+      if (!this.#canAdmitForConcurrency(effectiveTier, w.enqueuedAt, now)) continue;
       if (
+        bestIdx < 0 ||
         effectiveTier < bestEff ||
         (effectiveTier === bestEff && w.enqueuedAt < this.#waiters[bestIdx].enqueuedAt) ||
         (effectiveTier === bestEff && w.enqueuedAt === this.#waiters[bestIdx].enqueuedAt && w.seq < this.#waiters[bestIdx].seq)
@@ -182,9 +230,21 @@ class HeadlessLaunchScheduler {
     }, waitMs);
   }
 
+  notifyCapacityChanged() {
+    if (this.#waiters.length === 0) return;
+    if (this.#pumpTimer) {
+      clearTimeout(this.#pumpTimer);
+      this.#pumpTimer = null;
+    }
+    const now = this.#nowFn();
+    const remain = this.#lastAdmittedAt > 0 ? Math.max(0, this.#minGapMs - (now - this.#lastAdmittedAt)) : 0;
+    this.#schedulePump(remain);
+  }
+
   #pump() {
     if (this.#pumping || this.#waiters.length === 0) return;
     this.#pumping = true;
+    let blockedByConcurrency = false;
     try {
       const now = this.#nowFn();
       const elapsed = now - this.#lastAdmittedAt;
@@ -193,7 +253,10 @@ class HeadlessLaunchScheduler {
         return;
       }
       const idx = this.#pickNextWaiterIndex(now);
-      if (idx < 0) return;
+      if (idx < 0) {
+        if (this.#waiters.length > 0) blockedByConcurrency = true;
+        return;
+      }
       const [winner] = this.#waiters.splice(idx, 1);
       const { effectiveTier, promoted } = this.#effectiveTier(winner, now);
       if (promoted) this.#totalPromoted += 1;
@@ -215,9 +278,10 @@ class HeadlessLaunchScheduler {
     } finally {
       this.#pumping = false;
       if (this.#waiters.length > 0) {
-        const now = this.#nowFn();
-        const remain = Math.max(0, this.#minGapMs - (now - this.#lastAdmittedAt));
-        this.#schedulePump(remain);
+        const nowAfter = this.#nowFn();
+        const remain = this.#lastAdmittedAt > 0 ? Math.max(0, this.#minGapMs - (nowAfter - this.#lastAdmittedAt)) : 0;
+        const retryDelay = blockedByConcurrency ? Math.max(remain, 250) : remain;
+        this.#schedulePump(retryDelay);
       }
     }
   }
@@ -238,7 +302,8 @@ class HeadlessLaunchScheduler {
       this.#waiters.length === 0 &&
       !this.#pumping &&
       !this.#pumpTimer &&
-      (this.#lastAdmittedAt === 0 || now - this.#lastAdmittedAt >= this.#minGapMs);
+      (this.#lastAdmittedAt === 0 || now - this.#lastAdmittedAt >= this.#minGapMs) &&
+      this.#canAdmitForConcurrency(info.tier, now, now);
 
     if (canAdmitImmediately) {
       this.#lastAdmittedAt = now;
@@ -265,7 +330,8 @@ class HeadlessLaunchScheduler {
         resolve,
       });
       const remain = this.#lastAdmittedAt > 0 ? Math.max(0, this.#minGapMs - (now - this.#lastAdmittedAt)) : 0;
-      this.#schedulePump(remain);
+      const concurrencyDelay = this.#canAdmitForConcurrency(info.tier, now, now) ? 0 : 250;
+      this.#schedulePump(Math.max(remain, concurrencyDelay));
     });
   }
 

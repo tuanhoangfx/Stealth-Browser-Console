@@ -29,6 +29,94 @@ function isTwitterFamilyService(svcName) {
 }
 
 /**
+ * Verifies ChatGPT session cookies against `/api/auth/session` AND probes
+ * `/backend-api/accounts/mfa_info` with the returned Bearer `accessToken` so cached
+ * NextAuth JWE cookies whose backend OAuth token was revoked (`401 token_revoked`) or
+ * deactivated (`account_deactivated`) are caught instead of auto-promoted to `logged_in`.
+ */
+async function probeChatGptSessionAndMfaHttp(cookieHdr, fetchFn = fetch) {
+  const hdr = String(cookieHdr || "").trim();
+  if (!/session-token(?:\.\d+)?=/i.test(hdr)) return null;
+  try {
+    const oRes = await fetchFn("https://chatgpt.com/api/auth/session", {
+      headers: { Cookie: hdr, Accept: "application/json", "User-Agent": "Mozilla/5.0" },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (oRes.status === 401 || oRes.status === 403) {
+      const errBody = await oRes.text().catch(() => "");
+      if (/account_deactivated|deactivated|deleted\s+or\s+deactivated/i.test(errBody)) {
+        return {
+          ok: true,
+          loggedIn: false,
+          banned: true,
+          status: "not_logged_in",
+          resultCode: "account_disabled_banned",
+          rowStatus: "disable",
+          evidence: "ChatGPT:/api/auth/session account_deactivated",
+        };
+      }
+      return null;
+    }
+    if (!oRes.ok) return null;
+    const oJson = await oRes.json().catch(() => null);
+    const uid = String(oJson?.user?.id || "").trim();
+    const email = normalizeComparableEmail(oJson?.user?.email);
+    const accessToken = String(oJson?.accessToken || "").trim();
+    if (!uid || !accessToken) {
+      if (oJson && typeof oJson === "object" && !oJson.user && !oJson.accessToken) {
+        return {
+          ok: true,
+          loggedIn: false,
+          expired: true,
+          tokenRevoked: true,
+          status: "not_logged_in",
+          resultCode: "SESSION_EXPIRED_OR_REVOKED",
+          evidence: "ChatGPT:/api/auth/session empty_session",
+        };
+      }
+      return null;
+    }
+    const mfaRes = await fetchFn("https://chatgpt.com/backend-api/accounts/mfa_info", {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Cookie: hdr,
+        Accept: "application/json",
+        "User-Agent": "Mozilla/5.0",
+      },
+      signal: AbortSignal.timeout(4000),
+    }).catch(() => null);
+    if (mfaRes && (mfaRes.status === 401 || mfaRes.status === 403)) {
+      const mfaBody = await mfaRes.text().catch(() => "");
+      if (/account_deactivated|deactivated|deleted\s+or\s+deactivated/i.test(mfaBody)) {
+        return {
+          ok: true,
+          loggedIn: false,
+          banned: true,
+          status: "not_logged_in",
+          resultCode: "account_disabled_banned",
+          rowStatus: "disable",
+          evidence: "ChatGPT:/backend-api/accounts/mfa_info account_deactivated",
+        };
+      }
+      if (mfaRes.status === 401 || /token_revoked|revoked|session_expired/i.test(mfaBody)) {
+        return {
+          ok: true,
+          loggedIn: false,
+          expired: true,
+          tokenRevoked: true,
+          status: "not_logged_in",
+          resultCode: "SESSION_EXPIRED_OR_REVOKED",
+          evidence: `ChatGPT:/backend-api/accounts/mfa_info HTTP ${mfaRes.status} token_revoked`,
+        };
+      }
+    }
+    return { ok: true, loggedIn: true, uid, email, method: "chatgpt_api_auth_session" };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Probes CapCut's `/commerce/v1/subscription/user_info` endpoint so live-nav / window-close
  * syncs also refresh `has_team_pro`, `capcut_space_id`, `vip_source`, and `team_expires_at`
  * instead of leaving stale values from an earlier team.
@@ -545,21 +633,13 @@ async function discoverAndAutoBindUnassignedP0020Rows({
     // 1. ChatGPT
     const chatgptHdr = buildDomainCookieHeader("chatgpt.com") || buildDomainCookieHeader("openai.com");
     if (!hasRowForService("chatgpt") && /session-token(?:\.\d+)?=/i.test(chatgptHdr)) {
-      try {
-        const oRes = await fetch("https://chatgpt.com/api/auth/session", {
-          headers: { Cookie: chatgptHdr, Accept: "application/json", "User-Agent": "Mozilla/5.0" },
-          signal: AbortSignal.timeout(4000),
-        });
-        if (oRes.ok) {
-          const oJson = await oRes.json().catch(() => null);
-          const uid = String(oJson?.user?.id || "").trim();
-          const email = normalizeComparableEmail(oJson?.user?.email);
-          if (uid && oJson?.accessToken) {
-            cachedAiHttpVerify.chatgpt = { ok: true, loggedIn: true, uid, email, method: "chatgpt_api_auth_session" };
-            await tryAutoBindUnassignedAiRow("chatgpt", email, uid, "oai_user_id");
-          }
+      const oVerify = await probeChatGptSessionAndMfaHttp(chatgptHdr);
+      if (oVerify?.ok) {
+        cachedAiHttpVerify.chatgpt = oVerify;
+        if (oVerify.loggedIn && oVerify.uid) {
+          await tryAutoBindUnassignedAiRow("chatgpt", oVerify.email, oVerify.uid, "oai_user_id");
         }
-      } catch {}
+      }
     }
 
     // 2. Cursor
@@ -1226,7 +1306,11 @@ async function verifyRowPlatformAndAiSession({
         String(curSnapCheck?.auth_state || "") === "disabled";
       const curVerifiedMethod = String(curSnapCheck?.login_verified_method || "").trim();
       const isCookieOnlyMethod = (svcLower === "claude" || svcLower === "adobe") && /_cookie$/i.test(curVerifiedMethod);
-      if (!verifiedAiServerUid && !isCurrentlyDisabledOrBanned && !isCookieOnlyMethod) {
+      const hasLiveOrDiskSource = Boolean(isLiveWindow || userDataDir);
+      const hasPlaintextPairs =
+        Array.isArray(pairs) && pairs.some((c) => c && c.value && c.value !== "disk_verified_sqlite");
+      const allowCachedSnapUid = !isLiveWindow && (!userDataDir || !hasPlaintextPairs);
+      if (!verifiedAiServerUid && !isCurrentlyDisabledOrBanned && !isCookieOnlyMethod && allowCachedSnapUid) {
         const candidateUid = String(
           curSnapCheck?.[aiUidSpec.key] ||
             row.service_uid ||
@@ -1256,11 +1340,13 @@ async function verifyRowPlatformAndAiSession({
       const aiCookieList =
         Array.isArray(pairs) && pairs.some((c) => c && c.value)
           ? pairs
-          : Array.isArray(vaultEntryCookies) && vaultEntryCookies.some((c) => c && c.value)
-            ? vaultEntryCookies
-            : Array.isArray(row.stealth_cookies)
-              ? row.stealth_cookies
-              : [];
+          : hasLiveOrDiskSource
+            ? []
+            : Array.isArray(vaultEntryCookies) && vaultEntryCookies.some((c) => c && c.value)
+              ? vaultEntryCookies
+              : Array.isArray(row.stealth_cookies)
+                ? row.stealth_cookies
+                : [];
       const decodeJwtSubFromValue = (rawVal) => {
         const clean = decodeURIComponent(String(rawVal || "").trim());
         const jwtMatch = clean.match(/(eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/);
@@ -1355,13 +1441,14 @@ async function verifyRowPlatformAndAiSession({
         const expEmail = normalizeComparableEmail(row.account);
         if (!apiEmail || !expEmail || !expEmail.includes("@")) return false;
         if (areComparableEmailsEqual(apiEmail, expEmail)) return false;
-        // Strict dual-key guard for ChatGPT (`ok 1`): never allow another profile's Outlook alias
-        // (e.g. e1c14@outlook.com on #2041 logged in inside #0214) to masquerade as #0214's Gmail ChatGPT row.
+        // Strict dual-key guard for ChatGPT / Adobe (`ok 1`): never allow another profile's Outlook alias
+        // (e.g. e1c14@outlook.com on #2041 logged in inside #0214) to masquerade as #0214's Gmail row.
         if (svcLower === "chatgpt" || svcLower === "adobe") {
           return true;
         }
         const isExpMicrosoftDomain = /@(?:outlook|hotmail|live|msn)\./i.test(expEmail);
-        if (isExpMicrosoftDomain && profileMicrosoftAliasEmails.has(apiEmail)) return false;
+        // Never allow another Outlook row in the same browser to act as a Claude account alias.
+        if (svcLower !== "claude" && isExpMicrosoftDomain && profileMicrosoftAliasEmails.has(apiEmail)) return false;
         const recEmail = normalizeComparableEmail(row.mail_recover);
         if (recEmail && areComparableEmailsEqual(apiEmail, recEmail)) return false;
         const noteText = `${String(row.note || "")} ${String(row.log_tip_message || "")}`.toLowerCase();
@@ -1370,23 +1457,33 @@ async function verifyRowPlatformAndAiSession({
         if (curBoundUid && apiUid && curBoundUid === String(apiUid).trim()) return false;
         return true;
       };
-      if (cachedAiHttpVerify[svcLower]?.ok && cachedAiHttpVerify[svcLower]?.loggedIn && cachedAiHttpVerify[svcLower]?.uid) {
+      if (cachedAiHttpVerify[svcLower]?.ok) {
         const cachedEntry = cachedAiHttpVerify[svcLower];
-        if (isAiAccountEmailMismatch(cachedEntry.email, cachedEntry.uid)) {
+        if (!cachedEntry.loggedIn) {
+          if (cachedEntry.banned || cachedEntry.expired || cachedEntry.tokenRevoked) {
+            fbForcedOverride = cachedEntry;
+          }
           match.loggedIn = false;
-          match.resultCode = "account_mismatch";
-          match.actualAccount = normalizeComparableEmail(cachedEntry.email);
+          match.resultCode = cachedEntry.resultCode || "SESSION_EXPIRED_OR_REVOKED";
           verifiedAiServerUid = "";
-        } else {
-          verifiedAiServerUid = cachedEntry.uid;
-          verifiedAiMethod = cachedEntry.method || verifiedAiMethod;
-          match.resultCode = verifiedAiMethod;
-          if (svcLower === "capcut") {
-            if (Number.isFinite(cachedAiHttpVerify.capcut?.connectsCount)) {
-              verifiedCapcutConnectsCount = cachedAiHttpVerify.capcut.connectsCount;
-            }
-            if (cachedAiHttpVerify.capcut?.subscription) {
-              verifiedCapcutSubscription = cachedAiHttpVerify.capcut.subscription;
+          verifiedAiMethod = "";
+        } else if (cachedEntry.uid) {
+          if (isAiAccountEmailMismatch(cachedEntry.email, cachedEntry.uid)) {
+            match.loggedIn = false;
+            match.resultCode = "account_mismatch";
+            match.actualAccount = normalizeComparableEmail(cachedEntry.email);
+            verifiedAiServerUid = "";
+          } else {
+            verifiedAiServerUid = cachedEntry.uid;
+            verifiedAiMethod = cachedEntry.method || verifiedAiMethod;
+            match.resultCode = verifiedAiMethod;
+            if (svcLower === "capcut") {
+              if (Number.isFinite(cachedAiHttpVerify.capcut?.connectsCount)) {
+                verifiedCapcutConnectsCount = cachedAiHttpVerify.capcut.connectsCount;
+              }
+              if (cachedAiHttpVerify.capcut?.subscription) {
+                verifiedCapcutSubscription = cachedAiHttpVerify.capcut.subscription;
+              }
             }
           }
         }
@@ -1555,6 +1652,7 @@ async function verifyRowPlatformAndAiSession({
         (isLiveWindow ||
           !verifiedAiServerUid ||
           verifiedAiServerUid === "nextauth_jwe_verified" ||
+          !verifiedAiMethod ||
           verifiedAiMethod === "chatgpt_nextauth_session_cookie" ||
           !String(row.browser || "").trim() ||
           String(curSnapCheck?.status || "") !== "logged_in");
@@ -1617,40 +1715,28 @@ async function verifyRowPlatformAndAiSession({
               }
             }
           } else if (svcLower === "chatgpt" && /session-token(?:\.\d+)?=/i.test(cookieHdr)) {
-            const oRes = await fetch("https://chatgpt.com/api/auth/session", {
-              headers: { Cookie: cookieHdr, Accept: "application/json", "User-Agent": "Mozilla/5.0" },
-              signal: AbortSignal.timeout(4000),
-            });
-            if (oRes.ok) {
-              const oJson = await oRes.json().catch(() => null);
-              const uid = String(oJson?.user?.id || "").trim();
-              const email = normalizeComparableEmail(oJson?.user?.email);
-              if (uid && oJson?.accessToken) {
-                cachedAiHttpVerify.chatgpt = { ok: true, loggedIn: true, uid, email, method: "chatgpt_api_auth_session" };
-                if (isAiAccountEmailMismatch(email, uid)) {
+            const oVerify = await probeChatGptSessionAndMfaHttp(cookieHdr);
+            if (oVerify?.ok) {
+              cachedAiHttpVerify.chatgpt = oVerify;
+              if (!oVerify.loggedIn) {
+                if (oVerify.banned || oVerify.expired || oVerify.tokenRevoked) {
+                  fbForcedOverride = oVerify;
+                }
+                match.loggedIn = false;
+                match.resultCode = oVerify.resultCode || "SESSION_EXPIRED_OR_REVOKED";
+                verifiedAiServerUid = "";
+                verifiedAiMethod = "";
+              } else if (oVerify.uid) {
+                if (isAiAccountEmailMismatch(oVerify.email, oVerify.uid)) {
                   match.loggedIn = false;
                   match.resultCode = "account_mismatch";
-                  match.actualAccount = email;
+                  match.actualAccount = oVerify.email;
                   verifiedAiServerUid = "";
                 } else {
-                  verifiedAiServerUid = uid;
+                  verifiedAiServerUid = oVerify.uid;
                   verifiedAiMethod = "chatgpt_api_auth_session";
                   match.resultCode = "chatgpt_api_auth_session";
                 }
-              }
-            } else if (oRes.status === 401 || oRes.status === 403) {
-              const errBody = await oRes.text().catch(() => "");
-              if (/account_deactivated|deactivated|deleted\s+or\s+deactivated/i.test(errBody)) {
-                fbForcedOverride = {
-                  status: "not_logged_in",
-                  banned: true,
-                  resultCode: "account_disabled_banned",
-                  rowStatus: "disable",
-                  evidence: "ChatGPT:/api/auth/session account_deactivated",
-                };
-                match.loggedIn = false;
-                match.resultCode = "account_disabled_banned";
-                verifiedAiServerUid = "";
               }
             }
           } else if (svcLower === "perplexity") {
@@ -1737,6 +1823,7 @@ async function verifyRowPlatformAndAiSession({
 
 module.exports = {
   isTwitterFamilyService,
+  probeChatGptSessionAndMfaHttp,
   AI_SERVICE_UID_KEY_MAP,
   discoverAndAutoBindUnassignedP0020Rows,
   verifyRowPlatformAndAiSession,

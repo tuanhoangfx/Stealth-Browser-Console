@@ -426,7 +426,9 @@ function buildFleetEfficiencyEvaluation({ devices = [], masterOrch = null, fbHis
 }
 
 const BOARD_CACHE_TTL_MS = 4_000;
+const BOARD_STALE_MAX_MS = 15_000;
 const _boardCacheByDir = new Map();
+const _boardRefreshInFlight = new Set();
 
 /**
  * Builds the live Mobile Farm Execution Progress & Task Board payload from P0002 runtime status files.
@@ -440,8 +442,26 @@ function collectMobileFarmExecutionBoard({
   const canUseCache = !forceRefresh && isPidAliveFn === isPidAliveDefault;
   if (canUseCache) {
     const cached = _boardCacheByDir.get(dataDir);
-    if (cached && Math.abs(nowMs - cached.nowMs) < BOARD_CACHE_TTL_MS) {
-      return cached.payload;
+    if (cached) {
+      const age = Math.abs(nowMs - cached.nowMs);
+      if (age < BOARD_CACHE_TTL_MS) {
+        return cached.payload;
+      }
+      if (!process.env.NODE_TEST_CONTEXT && age < BOARD_STALE_MAX_MS) {
+        if (!_boardRefreshInFlight.has(dataDir)) {
+          _boardRefreshInFlight.add(dataDir);
+          setImmediate(() => {
+            _boardRefreshInFlight.delete(dataDir);
+            try {
+              const fresh = collectMobileFarmExecutionBoardUncached({ dataDir, nowMs: Date.now(), isPidAliveFn });
+              _boardCacheByDir.set(dataDir, { nowMs: Date.now(), payload: fresh });
+            } catch {
+              /* ignore background board refresh error */
+            }
+          });
+        }
+        return cached.payload;
+      }
     }
   }
   const payload = collectMobileFarmExecutionBoardUncached({ dataDir, nowMs, isPidAliveFn });

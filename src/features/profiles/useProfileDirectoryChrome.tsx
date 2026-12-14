@@ -49,6 +49,7 @@ export function useProfileDirectoryChrome(input: {
   onToggleSelectAll: () => void;
   closeOne: (profile: ProfileRow) => void;
   closeAllRunning: () => void;
+  closeHeadlessByCodes?: (codes: string[], daemonLabel?: string) => void;
   runningHeadlessCount?: number;
   deleteSelected: () => void;
   setShowCreate: (value: boolean) => void;
@@ -63,7 +64,10 @@ export function useProfileDirectoryChrome(input: {
   onExtensionSet: (key: "e0001" | "e0002" | "surfshark", enabled: boolean) => void;
   onProfilesChanged?: () => void;
 }) {
-  const [closeConfirm, setCloseConfirm] = useState<{ mode: "all" | "selected"; count: number } | null>(null);
+  const [closeConfirm, setCloseConfirm] = useState<{
+    mode: "all" | "selected" | "filtered-headless";
+    count: number;
+  } | null>(null);
   const [syncP0020Busy, setSyncP0020Busy] = useState(false);
   const [proxyBulkBusy, setProxyBulkBusy] = useState(false);
   const { pushToast } = useAppToast();
@@ -88,6 +92,7 @@ export function useProfileDirectoryChrome(input: {
     onToggleSelectAll,
     closeOne,
     closeAllRunning,
+    closeHeadlessByCodes,
     runningHeadlessCount = 0,
     deleteSelected,
     setShowCreate,
@@ -103,7 +108,23 @@ export function useProfileDirectoryChrome(input: {
     onProfilesChanged,
   } = input;
 
-  const headedRunningCount = Math.max(0, (catalogStats?.running ?? 0) - runningHeadlessCount);
+  const effectiveHeadlessCount =
+    catalogStats?.headlessRunning !== undefined
+      ? Math.max(0, catalogStats.headlessRunning)
+      : Math.max(0, runningHeadlessCount);
+  const headedRunningCount =
+    catalogStats?.headedRunning !== undefined
+      ? Math.max(0, catalogStats.headedRunning)
+      : Math.max(0, (catalogStats?.running ?? 0) - effectiveHeadlessCount);
+  const isHeadlessStatusFilterOnly =
+    selectedStatuses.length === 1 && selectedStatuses[0] === "headless" && Boolean(closeHeadlessByCodes);
+  const filteredHeadlessCodes = useMemo(
+    () => (isHeadlessStatusFilterOnly ? filteredProfiles.map((p) => p.name).filter(Boolean) : []),
+    [filteredProfiles, isHeadlessStatusFilterOnly],
+  );
+  const effectiveCloseRunningCount = isHeadlessStatusFilterOnly
+    ? filteredHeadlessCodes.length
+    : headedRunningCount;
 
   const allSelectedStaticIp = useMemo(
     () =>
@@ -190,7 +211,7 @@ export function useProfileDirectoryChrome(input: {
         >
           <StealthProfilesDirectoryBulkActions
             hasSelection={selectedProfiles.length > 0}
-            runningCount={headedRunningCount}
+            runningCount={effectiveCloseRunningCount}
             selectedCount={selectedProfiles.length}
             extensionState={extensionState}
             extensionIcons={extensionIcons}
@@ -213,6 +234,15 @@ export function useProfileDirectoryChrome(input: {
               for (const profile of selectedProfiles) void closeOne(profile);
             }}
             onCloseAllRunning={() => {
+              if (isHeadlessStatusFilterOnly && closeHeadlessByCodes) {
+                const count = filteredHeadlessCodes.length;
+                if (count > 5) {
+                  setCloseConfirm({ mode: "filtered-headless", count });
+                  return;
+                }
+                closeHeadlessByCodes(filteredHeadlessCodes, "filtered headless filter");
+                return;
+              }
               const count = headedRunningCount;
               if (count > 5) {
                 setCloseConfirm({ mode: "all", count });
@@ -311,17 +341,35 @@ export function useProfileDirectoryChrome(input: {
     closeAllConfirmDialog: closeConfirm ? (
       <HubConfirmDialog
         open
-        title={closeConfirm.mode === "all" ? "Close all running profiles?" : "Close selected profiles?"}
-        message={
-          closeConfirm.mode === "all"
-            ? `This will close ${closeConfirm.count} browser session${closeConfirm.count === 1 ? "" : "s"}.`
-            : `This will close ${closeConfirm.count} selected profile${closeConfirm.count === 1 ? "" : "s"}.`
+        title={
+          closeConfirm.mode === "filtered-headless"
+            ? "Stop filtered headless sessions?"
+            : closeConfirm.mode === "all"
+              ? "Close all running profiles?"
+              : "Close selected profiles?"
         }
-        confirmLabel={closeConfirm.mode === "all" ? "Close all" : "Close selected"}
+        message={
+          closeConfirm.mode === "filtered-headless"
+            ? `This will stop ${closeConfirm.count} filtered headless browser session${closeConfirm.count === 1 ? "" : "s"}.`
+            : closeConfirm.mode === "all"
+              ? `This will close ${closeConfirm.count} browser session${closeConfirm.count === 1 ? "" : "s"}.`
+              : `This will close ${closeConfirm.count} selected profile${closeConfirm.count === 1 ? "" : "s"}.`
+        }
+        confirmLabel={
+          closeConfirm.mode === "filtered-headless"
+            ? "Stop headless"
+            : closeConfirm.mode === "all"
+              ? "Close all"
+              : "Close selected"
+        }
         tone="danger"
         onConfirm={() => {
           const pending = closeConfirm;
           setCloseConfirm(null);
+          if (pending.mode === "filtered-headless") {
+            closeHeadlessByCodes?.(filteredHeadlessCodes, "filtered headless filter");
+            return;
+          }
           if (pending.mode === "all") {
             void closeAllRunning();
             return;

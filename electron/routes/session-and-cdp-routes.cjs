@@ -96,6 +96,37 @@ async function resolveProfileCdpWithFallbacks({
   return { status, payload: { ok: false, error: info?.reason || "CDP không sẵn sàng" } };
 }
 
+let _chromeWinsModeCache = { atMs: 0, rows: [] };
+let _chromeWinsBgRefreshQueued = false;
+const CHROME_WINS_MODE_CACHE_MS = 3_000;
+const CHROME_WINS_MODE_STALE_MS = 12_000;
+
+function getChromeWindowsCached() {
+  const { listProfileChromeWindowsNative } = require("../lib/taskbar-apply-worker.cjs");
+  const now = Date.now();
+  const age = now - _chromeWinsModeCache.atMs;
+  if (_chromeWinsModeCache.atMs > 0 && age < CHROME_WINS_MODE_CACHE_MS) {
+    return _chromeWinsModeCache.rows;
+  }
+  if (!process.env.NODE_TEST_CONTEXT && _chromeWinsModeCache.atMs > 0 && age < CHROME_WINS_MODE_STALE_MS) {
+    if (!_chromeWinsBgRefreshQueued) {
+      _chromeWinsBgRefreshQueued = true;
+      setImmediate(() => {
+        _chromeWinsBgRefreshQueued = false;
+        try {
+          _chromeWinsModeCache = { atMs: Date.now(), rows: listProfileChromeWindowsNative() || [] };
+        } catch {
+          /* ignore */
+        }
+      });
+    }
+    return _chromeWinsModeCache.rows;
+  }
+  const fresh = listProfileChromeWindowsNative() || [];
+  _chromeWinsModeCache = { atMs: now, rows: fresh };
+  return fresh;
+}
+
 function collectRunningProfileModeMap(sessionManager) {
   const runningProfiles = {};
   try {
@@ -109,8 +140,7 @@ function collectRunningProfileModeMap(sessionManager) {
         runningProfiles[code] = mode;
       }
     }
-    const { listProfileChromeWindowsNative } = require("../lib/taskbar-apply-worker.cjs");
-    const openWins = listProfileChromeWindowsNative() || [];
+    const openWins = getChromeWindowsCached();
     for (const w of openWins) {
       const rawCode = String(w.code || w.title || "").trim().match(/^\d{1,5}/)?.[0] || "";
       if (rawCode) {
@@ -184,7 +214,7 @@ function buildCdpProxyAndJobRoutes(deps) {
       method: "GET",
       pattern: /^\/api\/profiles\/([^/]+)\/cdp$/,
       async handler(ctx) {
-        const profileId = ctx.params[1];
+        let profileId = ctx.params[1];
         const q = ctx.query;
         const allowUserHeaded =
           q?.get?.("allowUserHeaded") === "1" ||
@@ -196,6 +226,22 @@ function buildCdpProxyAndJobRoutes(deps) {
             q?.get?.("headless") === "1" ||
             q?.get?.("shadowLane") === "1",
         );
+        if (preferAgent && !allowUserHeaded) {
+          try {
+            const { resolveAgentPersonalMirrorProfile } = require("../lib/agent-personal-mirror-100xx.cjs");
+            const mirror = resolveAgentPersonalMirrorProfile({
+              profileService,
+              id: profileId,
+              name: profileId,
+              isAgentOrHeadless: true,
+            });
+            if (mirror?.redirected && mirror?.profile?.id) {
+              profileId = String(mirror.profile.id);
+            }
+          } catch {
+            /* ignore mirror redirect error */
+          }
+        }
         const resolved = await resolveProfileCdpWithFallbacks({
           sessionManager,
           profileId,

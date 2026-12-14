@@ -34,6 +34,8 @@ const GLOBAL_READONLY_ROUTE_PREFIXES = [
 
 const GLOBAL_READONLY_ROUTE_IDS = new Set([
   "profiles.list",
+  "profiles.buyerDiskStatusGet",
+  "profiles.buyerDiskStatusPost",
   "sessions.list",
   "sessions.running",
   "sessions.closeAll",
@@ -133,8 +135,10 @@ function inspectPayloadObjectFor8xxx(obj, profileService) {
 }
 
 /**
- * Inspects an incoming HTTP route context and returns the offending `8xxx` code (or range)
- * if the request attempts to inspect, launch, close, attach CDP, or mutate a customer profile.
+ * Targeted HTTP operations (`launch` headless, `cdp`, `close`, `list`, `open-url`, `jobs`) on
+ * `8000–8999` buyer profiles are permitted (standing order updated 2026-12-13).
+ * Retains safety blocks against bulk pool seeding (`profiles.ensure-agent-pool` overlapping 8000–8999)
+ * and destructive resets (`profiles.reset-defaults` targeting 8xxx profiles).
  */
 function detectCustomer8xxxHttpViolation(route, ctx, profileService) {
   const routeId = String(route?.id || "");
@@ -146,18 +150,12 @@ function detectCustomer8xxxHttpViolation(route, ctx, profileService) {
       "",
   );
   if (isGlobalExemptRoute(routeId, pathname)) {
-    // Even on profiles.list, block explicit single-customer `?code=8xxx` / `?name=8xxx` probes
-    if (routeId === "profiles.list" && ctx?.query && typeof ctx.query.get === "function") {
-      const explicitProbe = ctx.query.get("code") || ctx.query.get("name") || "";
-      const hit = isCustomer8xxxCode(explicitProbe);
-      if (hit) return hit;
-    }
     return "";
   }
 
   const body = ctx?.body && typeof ctx.body === "object" ? ctx.body : null;
 
-  // Range check on ensure-agent-pool
+  // Block bulk agent-pool seeding ranges from overlapping 8000–8999 buyer profiles
   if (routeId === "profiles.ensure-agent-pool" && body) {
     if (body.rangeStart !== undefined && body.rangeEnd !== undefined) {
       const start = Math.max(0, Number(body.rangeStart) || 0);
@@ -168,33 +166,10 @@ function detectCustomer8xxxHttpViolation(route, ctx, profileService) {
     }
   }
 
-  // URL path param `/api/(v1/)?profiles/:target/...`
-  const rawParam1 = ctx?.params?.[1] ? decodeURIComponent(String(ctx.params[1])) : "";
-  if (rawParam1 && /^\/api\/(?:v1\/)?profiles\//.test(pathname)) {
-    const hit = resolveCustomer8xxxCodeFromToken(rawParam1, profileService);
-    if (hit) return hit;
-  }
-
-  // Body & nested job payload checks
-  if (body) {
-    const directHit = inspectPayloadObjectFor8xxx(body, profileService);
-    if (directHit) return directHit;
-    if (body.payload && typeof body.payload === "object") {
-      const nestedHit = inspectPayloadObjectFor8xxx(body.payload, profileService);
-      if (nestedHit) return nestedHit;
-    }
-  }
-
-  // Query param checks
-  const q = ctx?.query;
-  if (q && typeof q.get === "function") {
-    for (const qKey of QUERY_KEYS) {
-      const val = q.get(qKey);
-      if (val) {
-        const hit = resolveCustomer8xxxCodeFromToken(val, profileService);
-        if (hit) return hit;
-      }
-    }
+  // Block destructive settings wipe on 8xxx profiles via reset-defaults
+  if (routeId === "profiles.reset-defaults" && body) {
+    const resetHit = inspectPayloadObjectFor8xxx(body, profileService);
+    if (resetHit) return resetHit;
   }
 
   return "";

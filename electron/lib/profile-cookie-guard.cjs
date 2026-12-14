@@ -121,6 +121,13 @@ function inspectProfileSqliteCookiesSummary(userDataDir) {
     totalRows: 0,
     authDomainsCount: 0,
     hasGoogleAuth: false,
+    hasGoogleSid: false,
+    hasGoogleHsid: false,
+    hasGoogleSapisid: false,
+    hasClaudeSession: false,
+    hasCursorSession: false,
+    hasChatGptSession: false,
+    hasGrokSession: false,
     hasOutlookAuth: false,
     hasFacebookAuth: false,
     hasTikTokAuth: false,
@@ -184,6 +191,13 @@ function inspectSqliteCookiesFile(ckPath, byteSize = 0) {
     domainsCount: 0,
     authDomainsCount: 0,
     hasGoogleAuth: false,
+    hasGoogleSid: false,
+    hasGoogleHsid: false,
+    hasGoogleSapisid: false,
+    hasClaudeSession: false,
+    hasCursorSession: false,
+    hasChatGptSession: false,
+    hasGrokSession: false,
     hasOutlookAuth: false,
     hasFacebookAuth: false,
     hasTikTokAuth: false,
@@ -232,6 +246,10 @@ function inspectSqliteCookiesFile(ckPath, byteSize = 0) {
       .prepare(
         `SELECT host_key, name FROM cookies
          WHERE (host_key LIKE '%google.%' AND name IN ('SID', '__Secure-1PSID', '__Secure-3PSID', 'HSID', 'SAPISID', '__Secure-1PAPISID', '__Secure-3PAPISID', 'APISID'))
+            OR (host_key LIKE '%claude.ai%' AND name = 'sessionKey')
+            OR (host_key LIKE '%cursor.%' AND name = 'WorkosCursorSessionToken')
+            OR ((host_key LIKE '%chatgpt.com%' OR host_key LIKE '%openai.com%') AND name LIKE '__Secure-next-auth.session-token%')
+            OR ((host_key LIKE '%grok.com%' OR host_key LIKE '%x.ai%') AND name = 'sso')
             OR ((host_key LIKE '%live.com%' OR host_key LIKE '%outlook.com%' OR host_key LIKE '%office.com%')
                 AND name IN ('RPSSecAuth', 'MSPAuth', 'WLSSC', 'OwaUserState', 'DefaultAnchorMailbox'))
             OR (host_key LIKE '%facebook.com%' AND name = 'c_user')
@@ -240,8 +258,13 @@ function inspectSqliteCookiesFile(ckPath, byteSize = 0) {
       .all();
 
     let hasDotGoogleSid = false;
+    let hasGoogleHsid = false;
     let hasDotGoogleSapisid = false;
     let hasRegionalGoogleAuth = false;
+    let hasClaudeSession = false;
+    let hasCursorSession = false;
+    let hasChatGptSession = false;
+    let hasGrokSession = false;
     let hasOutlookAuth = false;
     let hasFacebookAuth = false;
     let hasTikTokAuth = false;
@@ -253,11 +276,26 @@ function inspectSqliteCookiesFile(ckPath, byteSize = 0) {
         if (n === "SID" || n === "__Secure-1PSID" || n === "__Secure-3PSID") {
           hasDotGoogleSid = true;
         }
+        if (n === "HSID") {
+          hasGoogleHsid = true;
+        }
         if (n === "SAPISID" || n === "__Secure-1PAPISID" || n === "__Secure-3PAPISID") {
           hasDotGoogleSapisid = true;
         }
       } else if (h.includes("google.") && (n === "SID" || n === "__Secure-1PSID" || n === "__Secure-3PSID")) {
         hasRegionalGoogleAuth = true;
+      }
+      if (h.includes("claude.ai") && n === "sessionKey") {
+        hasClaudeSession = true;
+      }
+      if (h.includes("cursor.") && n === "WorkosCursorSessionToken") {
+        hasCursorSession = true;
+      }
+      if ((h.includes("chatgpt.com") || h.includes("openai.com")) && n.startsWith("__Secure-next-auth.session-token")) {
+        hasChatGptSession = true;
+      }
+      if ((h.includes("grok.com") || h.includes("x.ai")) && n === "sso") {
+        hasGrokSession = true;
       }
       if (
         (h.includes("live.com") || h.includes("outlook.com") || h.includes("office.com")) &&
@@ -288,6 +326,13 @@ function inspectSqliteCookiesFile(ckPath, byteSize = 0) {
       domainsCount,
       authDomainsCount,
       hasGoogleAuth,
+      hasGoogleSid: hasDotGoogleSid,
+      hasGoogleHsid,
+      hasGoogleSapisid: hasDotGoogleSapisid,
+      hasClaudeSession,
+      hasCursorSession,
+      hasChatGptSession,
+      hasGrokSession,
       hasRegionalGoogleAuth,
       hasOutlookAuth,
       hasFacebookAuth,
@@ -3017,6 +3062,379 @@ function extractProfileSpaAuthSessions(userDataDir) {
 }
 
 /**
+ * Strip heavy cookie/storage payloads before mirroring vaults to `P0002-Social-Hub/data`,
+ * deduplicating legacy flat keys and retaining at most 400 recent active entries across
+ * Mail, Web Services, TikTok, and Facebook vaults.
+ */
+function capRankedMetadataEntries(mapObj, { isActiveFn, transformFn = (_k, v) => v, getUpdatedAtFn, limit = 400 }) {
+  const outEntries = [];
+  for (const [k, v] of Object.entries(mapObj || {})) {
+    if (!v || typeof v !== "object" || !isActiveFn(k, v)) continue;
+    outEntries.push([k, transformFn(k, v)]);
+  }
+  outEntries.sort((a, b) => String(getUpdatedAtFn(b[1]) || "").localeCompare(String(getUpdatedAtFn(a[1]) || "")));
+  return Object.fromEntries(outEntries.slice(0, limit));
+}
+
+function stripCookiesForMetadataMirror(rawObj) {
+  if (!rawObj || typeof rawObj !== "object") return rawObj;
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return node;
+    if (Array.isArray(node)) return node.map(walk);
+    const out = {};
+    for (const [k, v] of Object.entries(node)) {
+      if (k === "cookies" && Array.isArray(v)) {
+        out.cookieCount = v.length;
+        out.hasCookies = v.length > 0;
+        continue;
+      }
+      if (k === "cookieHeader" && typeof v === "string") {
+        continue;
+      }
+      if (k === "verifiedEmails" && Array.isArray(v)) {
+        out.verifiedEmailsCount = v.length;
+        continue;
+      }
+      if (k === "spaStorage" && v && typeof v === "object") {
+        out.hasSpaStorage = true;
+        continue;
+      }
+      out[k] = walk(v);
+    }
+    return out;
+  };
+  const slimmed = walk(rawObj);
+  // 1. Mail vault (`mail-cookie-vault.json`): deduplicate `"CODE:provider"` flat keys and cap at 400.
+  const isMailVaultProfiles =
+    slimmed &&
+    typeof slimmed === "object" &&
+    slimmed.profiles &&
+    !Array.isArray(slimmed.profiles) &&
+    Object.entries(slimmed.profiles).some(
+      ([k, v]) =>
+        /:(gmail|outlook)$/i.test(String(k)) ||
+        (v && typeof v === "object" && ("gmail" in v || "outlook" in v)),
+    );
+  if (isMailVaultProfiles) {
+    const mergedProfiles = {};
+    for (const [k, val] of Object.entries(slimmed.profiles)) {
+      if (!val || typeof val !== "object") continue;
+      const flatMatch = String(k).match(/^(\d{4}):(gmail|outlook)$/i);
+      if (flatMatch) {
+        const codeKey = flatMatch[1];
+        const provKey = flatMatch[2].toLowerCase();
+        if (!mergedProfiles[codeKey]) mergedProfiles[codeKey] = {};
+        const prevUpdated = String(mergedProfiles[codeKey][provKey]?.updatedAt || "");
+        const nextUpdated = String(val.updatedAt || "");
+        if (!mergedProfiles[codeKey][provKey] || nextUpdated > prevUpdated) {
+          mergedProfiles[codeKey][provKey] = {
+            updatedAt: val.updatedAt || null,
+            ...(val.accountEmail ? { accountEmail: val.accountEmail } : {}),
+            cookieCount: Number(val.cookieCount || 0),
+            hasCookies: Boolean(val.hasCookies),
+          };
+        }
+        continue;
+      }
+      const entryOut = {};
+      for (const provKey of ["gmail", "outlook"]) {
+        const sub = val[provKey];
+        if (!sub || typeof sub !== "object") continue;
+        entryOut[provKey] = {
+          updatedAt: sub.updatedAt || null,
+          ...(sub.accountEmail ? { accountEmail: sub.accountEmail } : {}),
+          cookieCount: Number(sub.cookieCount || 0),
+          hasCookies: Boolean(sub.hasCookies),
+        };
+      }
+      if (Object.keys(entryOut).length > 0) mergedProfiles[k] = entryOut;
+    }
+    slimmed.profiles = capRankedMetadataEntries(mergedProfiles, {
+      isActiveFn: (_k, p) => Boolean(p.gmail?.hasCookies || p.outlook?.hasCookies),
+      getUpdatedAtFn: (p) => p.gmail?.updatedAt || p.outlook?.updatedAt || "",
+    });
+  } else if (slimmed && typeof slimmed === "object" && slimmed.profiles && !Array.isArray(slimmed.profiles)) {
+    // 2. TikTok / nested FB vaults (`profiles[CODE]`): keep active entries sorted by `updatedAt`, <= 400.
+    slimmed.profiles = capRankedMetadataEntries(slimmed.profiles, {
+      isActiveFn: (_k, v) => Boolean(v.hasCookies || v.hasSpaStorage || v.c_user || v.fbUserId || v.cUser || v.tiktokUserId),
+      transformFn: (_k, v) => {
+        const copy = { ...v };
+        delete copy.code;
+        return copy;
+      },
+      getUpdatedAtFn: (v) => v.updatedAt || v.savedAt || "",
+    });
+  }
+
+  // 3. Service vault (`service-cookie-vault.json`): deduplicate case-insensitive keys and retain <= 400 active entries.
+  const svcContainerKey =
+    slimmed &&
+    typeof slimmed === "object" &&
+    slimmed.services &&
+    !Array.isArray(slimmed.services)
+      ? "services"
+      : slimmed &&
+          typeof slimmed === "object" &&
+          slimmed.entries &&
+          !Array.isArray(slimmed.entries)
+        ? "entries"
+        : null;
+  if (svcContainerKey) {
+    const dedupServices = {};
+    for (const [rawKey, val] of Object.entries(slimmed[svcContainerKey])) {
+      if (!val || typeof val !== "object") continue;
+      if (!val.hasCookies && !val.hasSpaStorage) continue;
+      const parts = String(rawKey || "").split(":");
+      const normCode = parts[0] ? String(parts[0]).trim().padStart(4, "0") : String(val.code || "").trim().padStart(4, "0");
+      const normSvc = (parts.length > 1 ? parts.slice(1).join(":") : String(val.service || "")).trim().toLowerCase();
+      const normKey = normCode && normSvc ? `${normCode}:${normSvc}` : String(rawKey).trim().toLowerCase();
+      if (!normKey) continue;
+      const prevUpdated = String(dedupServices[normKey]?.updatedAt || "");
+      const nextUpdated = String(val.updatedAt || "");
+      if (!dedupServices[normKey] || nextUpdated > prevUpdated) {
+        dedupServices[normKey] = {
+          updatedAt: val.updatedAt || null,
+          cookieCount: Number(val.cookieCount || 0),
+          hasCookies: Boolean(val.hasCookies),
+          ...(val.hasSpaStorage ? { hasSpaStorage: true } : {}),
+        };
+      }
+    }
+    slimmed[svcContainerKey] = capRankedMetadataEntries(dedupServices, {
+      isActiveFn: () => true,
+      getUpdatedAtFn: (v) => v.updatedAt || "",
+    });
+  }
+
+  // 4. Flat Facebook vault (`fb-cookie-vault.json` root 4-digit keys): keep <= 400 recent active entries.
+  if (slimmed && typeof slimmed === "object" && !Array.isArray(slimmed)) {
+    const rootFbMap = {};
+    let hasRootFbEntries = false;
+    for (const [k, v] of Object.entries(slimmed)) {
+      if (/^\d{4}$/.test(String(k)) && v && typeof v === "object") {
+        hasRootFbEntries = true;
+        rootFbMap[k] = v;
+      }
+    }
+    if (hasRootFbEntries) {
+      const cappedFb = capRankedMetadataEntries(rootFbMap, {
+        isActiveFn: (_k, v) => Boolean(v.hasCookies || v.c_user || v.fbUserId || v.cUser),
+        getUpdatedAtFn: (v) => v.updatedAt || v.savedAt || v.verifiedAt || "",
+      });
+      for (const k of Object.keys(rootFbMap)) delete slimmed[k];
+      Object.assign(slimmed, cappedFb);
+    }
+  }
+  return slimmed;
+}
+
+const DEFAULT_VAULT_MIRROR_DIRS = [
+  "D:\\StealthBrowser\\data\\cookie-vaults",
+  "E:\\Dev\\Tool\\P0002-Social-Hub\\data",
+];
+
+/** Atomically writes UTF-8 text via temp file + fsync + rename so crashes never leave NUL-padded JSON. */
+function writeAtomicTextSync(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`;
+  let fd = null;
+  try {
+    fd = fs.openSync(tmpPath, "w", 0o666);
+    fs.writeSync(fd, String(content ?? ""), null, "utf8");
+    try {
+      fs.fsyncSync(fd);
+    } catch {
+      /* ignore fsync on filesystems that do not support it */
+    }
+    fs.closeSync(fd);
+    fd = null;
+    fs.renameSync(tmpPath, filePath);
+    return true;
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+    throw err;
+  }
+}
+
+/** Mirrors a cookie vault atomically while never letting a slim P0002 copy overwrite a full-cookie master. */
+function mirrorVaultWrite(primaryPath, fileName, jsonStr, rawObj = null, { mirrorDirs = DEFAULT_VAULT_MIRROR_DIRS } = {}) {
+  const isP0002DataPath = (p) => /P0002-Social-Hub[\\/]data/i.test(String(p || ""));
+  const getSlimJsonStr = () => {
+    try {
+      const obj = rawObj || JSON.parse(jsonStr);
+      return JSON.stringify(stripCookiesForMetadataMirror(obj));
+    } catch {
+      return jsonStr;
+    }
+  };
+  writeAtomicTextSync(primaryPath, isP0002DataPath(primaryPath) ? getSlimJsonStr() : jsonStr);
+  const primaryIsSlimMirror = isP0002DataPath(primaryPath);
+  for (const altDir of mirrorDirs) {
+    try {
+      if (!fs.existsSync(altDir)) continue;
+      const altPath = path.join(altDir, fileName);
+      if (primaryIsSlimMirror && !isP0002DataPath(altPath)) {
+        continue;
+      }
+      if (path.resolve(altPath) !== path.resolve(primaryPath)) {
+        writeAtomicTextSync(altPath, isP0002DataPath(altPath) ? getSlimJsonStr() : jsonStr);
+      }
+    } catch {
+      /* ignore mirror write error */
+    }
+  }
+}
+
+/** Removes orphaned `*-cookie-vault.json.tmp.*` files older than `maxAgeMs` without touching DB/live JSON files. */
+function cleanupStaleVaultTempFiles(vaultDir, { maxAgeMs = 24 * 60 * 60 * 1000, nowMs = Date.now() } = {}) {
+  if (!vaultDir || !fs.existsSync(vaultDir)) {
+    return { ok: true, deletedCount: 0, reclaimedBytes: 0 };
+  }
+  let deletedCount = 0;
+  let reclaimedBytes = 0;
+  const cutoff = nowMs - Math.max(60_000, Number(maxAgeMs) || 24 * 60 * 60 * 1000);
+  for (const name of fs.readdirSync(vaultDir)) {
+    if (!/-cookie-vault\.json\.tmp\./i.test(name)) continue;
+    const fullPath = path.join(vaultDir, name);
+    try {
+      const st = fs.statSync(fullPath);
+      if (!st.isFile() || st.mtimeMs >= cutoff) continue;
+      fs.unlinkSync(fullPath);
+      deletedCount += 1;
+      reclaimedBytes += st.size;
+    } catch {
+      /* ignore locked/missing temp file */
+    }
+  }
+  return { ok: true, deletedCount, reclaimedBytes };
+}
+
+/** Checkpoints `cookie-vault.db-wal` via TRUNCATE when it exceeds `minWalBytes` and no lock blocks. */
+function checkpointCookieVaultDbWal(vaultDir, { minWalBytes = 2 * 1024 * 1024, busyTimeoutMs = 1000 } = {}) {
+  if (!vaultDir) return { ok: true, checkpointed: false, reason: "missing_dir" };
+  const dbPath = path.join(vaultDir, "cookie-vault.db");
+  const walPath = `${dbPath}-wal`;
+  if (!fs.existsSync(dbPath) || !fs.existsSync(walPath)) {
+    return { ok: true, checkpointed: false, reason: "no_wal" };
+  }
+  const beforeWalBytes = fs.statSync(walPath).size;
+  if (beforeWalBytes < minWalBytes) {
+    return { ok: true, checkpointed: false, reason: "below_threshold", beforeWalBytes };
+  }
+  let db = null;
+  try {
+    db = openGuardSqlite(dbPath, { readOnly: false, busyTimeoutMs });
+    const row = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    db.close();
+    db = null;
+    const afterWalBytes = fs.existsSync(walPath) ? fs.statSync(walPath).size : 0;
+    return {
+      ok: true,
+      checkpointed: true,
+      beforeWalBytes,
+      afterWalBytes,
+      busy: Number(row?.busy || 0),
+    };
+  } catch (err) {
+    return { ok: false, checkpointed: false, beforeWalBytes, error: err?.message || String(err) };
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {}
+    }
+  }
+}
+
+const VAULT_HEALTH_JSON_FILES = [
+  "fb-cookie-vault.json",
+  "mail-cookie-vault.json",
+  "service-cookie-vault.json",
+  "tiktok-cookie-vault.json",
+];
+
+/** Runs safe non-blocking startup maintenance (stale .tmp pruning & WAL TRUNCATE) across ecosystem vault dirs. */
+function runStartupVaultMaintenance({ dirs = DEFAULT_VAULT_MIRROR_DIRS, minWalBytes = 2 * 1024 * 1024, maxAgeMs = 24 * 60 * 60 * 1000 } = {}) {
+  const seen = new Set();
+  const results = [];
+  for (const dir of Array.isArray(dirs) ? dirs : []) {
+    if (!dir) continue;
+    const resolved = path.resolve(dir);
+    if (seen.has(resolved) || !fs.existsSync(resolved)) continue;
+    seen.add(resolved);
+    const cleaned = cleanupStaleVaultTempFiles(resolved, { maxAgeMs });
+    const checkpointed = checkpointCookieVaultDbWal(resolved, { minWalBytes });
+    results.push({ dir: resolved, cleaned, checkpointed });
+  }
+  return { ok: true, results };
+}
+
+/** Collects lightweight stat telemetry for cookie-vault.db-wal and P0002 metadata mirror byte budgets. */
+function getVaultHealthTelemetry({
+  masterDir = DEFAULT_VAULT_MIRROR_DIRS[0],
+  mirrorDir = DEFAULT_VAULT_MIRROR_DIRS[1],
+  maxWalBytes = 10 * 1024 * 1024,
+  maxMirrorBytes = 250 * 1024,
+} = {}) {
+  const statSize = (p) => {
+    try {
+      return p && fs.existsSync(p) ? fs.statSync(p).size : 0;
+    } catch {
+      return 0;
+    }
+  };
+  const inspectJsonMap = (dir) => {
+    const sizes = {};
+    let totalBytes = 0;
+    if (!dir || !fs.existsSync(dir)) return { sizes, totalBytes };
+    for (const file of VAULT_HEALTH_JSON_FILES) {
+      const sz = statSize(path.join(dir, file));
+      sizes[file] = sz;
+      totalBytes += sz;
+    }
+    return { sizes, totalBytes };
+  };
+  const countTempFiles = (dir) => {
+    try {
+      if (!dir || !fs.existsSync(dir)) return 0;
+      return fs.readdirSync(dir).filter((n) => /-cookie-vault\.json\.tmp\./i.test(n)).length;
+    } catch {
+      return 0;
+    }
+  };
+  const dbPath = masterDir ? path.join(masterDir, "cookie-vault.db") : "";
+  const dbBytes = statSize(dbPath);
+  const walBytes = statSize(dbPath ? `${dbPath}-wal` : "");
+  const mirror = inspectJsonMap(mirrorDir);
+  const master = inspectJsonMap(masterDir);
+  const staleTempFiles = countTempFiles(masterDir) + countTempFiles(mirrorDir);
+  const walOverBudget = walBytes > maxWalBytes;
+  const mirrorOverBudget = mirror.totalBytes > maxMirrorBytes;
+  return {
+    ok: !walOverBudget && !mirrorOverBudget,
+    masterDir: masterDir || "",
+    mirrorDir: mirrorDir || "",
+    dbBytes,
+    walBytes,
+    walOverBudget,
+    mirrorTotalBytes: mirror.totalBytes,
+    mirrorOverBudget,
+    mirrorFiles: mirror.sizes,
+    masterFiles: master.sizes,
+    staleTempFiles,
+    thresholds: { maxWalBytes, maxMirrorBytes },
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+/**
  * Proposal 2 (`ok 2`): Reverse-syncs on-disk SQLite `Default/Network/Cookies` (and `Cookies.last-good.bak`)
  * across all profiles in `profileMap` (or `baseDir`) using `_dpapiKeyCache` + `decryptCookieValueChromium`,
  * harvesting any authenticated cookies not yet stored in `fb-cookie-vault.json`, `mail-cookie-vault.json`,
@@ -3379,59 +3797,6 @@ function harvestDiskSqliteToEcosystemVaults({
     }
   }
 
-  const stripCookiesForMetadataMirror = (rawObj) => {
-    if (!rawObj || typeof rawObj !== "object") return rawObj;
-    const walk = (node) => {
-      if (!node || typeof node !== "object") return node;
-      if (Array.isArray(node)) return node.map(walk);
-      const out = {};
-      for (const [k, v] of Object.entries(node)) {
-        if (k === "cookies" && Array.isArray(v)) {
-          out.cookieCount = v.length;
-          out.hasCookies = v.length > 0;
-          continue;
-        }
-        if (k === "cookieHeader" && typeof v === "string") {
-          continue;
-        }
-        if (k === "spaStorage" && v && typeof v === "object") {
-          out.hasSpaStorage = true;
-          continue;
-        }
-        out[k] = walk(v);
-      }
-      return out;
-    };
-    return walk(rawObj);
-  };
-
-  const mirrorVaultWrite = (primaryPath, fileName, jsonStr, rawObj = null) => {
-    const isP0002DataPath = (p) => /P0002-Social-Hub[\\/]data/i.test(String(p || ""));
-    const getSlimJsonStr = () => {
-      try {
-        const obj = rawObj || JSON.parse(jsonStr);
-        return JSON.stringify(stripCookiesForMetadataMirror(obj));
-      } catch {
-        return jsonStr;
-      }
-    };
-    fs.writeFileSync(primaryPath, isP0002DataPath(primaryPath) ? getSlimJsonStr() : jsonStr, "utf8");
-    for (const altDir of [
-      "D:\\StealthBrowser\\data\\cookie-vaults",
-      "E:\\Dev\\Tool\\P0002-Social-Hub\\data",
-    ]) {
-      try {
-        if (!fs.existsSync(altDir)) continue;
-        const altPath = path.join(altDir, fileName);
-        if (path.resolve(altPath) !== path.resolve(primaryPath)) {
-          fs.writeFileSync(altPath, isP0002DataPath(altPath) ? getSlimJsonStr() : jsonStr, "utf8");
-        }
-      } catch {
-        /* ignore mirror write error */
-      }
-    }
-  };
-
   if (harvestedFb > 0) {
     mirrorVaultWrite(fbPath, "fb-cookie-vault.json", JSON.stringify(fbVault, null, 2));
   }
@@ -3452,6 +3817,8 @@ function harvestDiskSqliteToEcosystemVaults({
     _guardVaultCache = null;
     _guardVaultCacheAt = 0;
   }
+  cleanupStaleVaultTempFiles(vaultDir);
+  checkpointCookieVaultDbWal(vaultDir);
 
   return {
     ok: true,
@@ -4389,4 +4756,11 @@ module.exports = {
   writeBackVaultCookiesToProfileDisk,
   batchWriteBackAllVaultCookiesToProfilesDisk,
   harvestDiskSqliteToEcosystemVaults,
+  stripCookiesForMetadataMirror,
+  writeAtomicTextSync,
+  mirrorVaultWrite,
+  cleanupStaleVaultTempFiles,
+  checkpointCookieVaultDbWal,
+  runStartupVaultMaintenance,
+  getVaultHealthTelemetry,
 };

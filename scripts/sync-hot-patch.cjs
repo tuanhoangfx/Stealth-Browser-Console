@@ -183,6 +183,20 @@ async function main() {
     reason: "sync-hot-patch",
   });
   try {
+    if (!process.argv.includes("--skip-js-check")) {
+      const { spawnSync } = require("node:child_process");
+      const verifyScript = path.resolve(srcRoot, "..", "scripts", "verify-js-undeclared-identifiers.mjs");
+      if (fs.existsSync(verifyScript)) {
+        const jsCheckRes = spawnSync(
+          process.execPath,
+          [verifyScript, "--code", "P0003"],
+          { cwd: path.resolve(srcRoot, "..", ".."), stdio: "inherit", windowsHide: true },
+        );
+        if (jsCheckRes.status !== 0) {
+          throw new Error(`verify-js-undeclared-identifiers --code P0003 failed with exit code ${jsCheckRes.status}`);
+        }
+      }
+    }
     if (!process.argv.includes("--skip-build")) {
       const { spawnSync } = require("node:child_process");
       const buildRes = spawnSync(
@@ -422,6 +436,29 @@ function syncTargetAtomicIfChanged(from, to, filter) {
       }
     }
 
+    let liveHealthCheck = null;
+    const probeTarget = (Array.isArray(results) ? results.find((r) => r && r.ok) : null) || { port: 6003 };
+    const probePort = Number(probeTarget?.port || 6003);
+    try {
+      const [healthRes, extRes] = await Promise.all([
+        fetch(`http://127.0.0.1:${probePort}/api/health`, { signal: AbortSignal.timeout(4000) }),
+        fetch(`http://127.0.0.1:${probePort}/api/extensions`, { signal: AbortSignal.timeout(4000) }),
+      ]);
+      const healthBody = healthRes.ok ? await healthRes.json().catch(() => null) : null;
+      const extBody = extRes.ok ? await extRes.json().catch(() => null) : null;
+      liveHealthCheck = {
+        port: probePort,
+        healthOk: Boolean(healthRes.ok && healthBody?.ok === true),
+        vaultHealthOk: healthBody?.vaultHealth?.ok ?? null,
+        walBytes: healthBody?.vaultHealth?.walBytes ?? null,
+        mirrorTotalBytes: healthBody?.vaultHealth?.mirrorTotalBytes ?? null,
+        extensionsOk: Boolean(extRes.ok),
+        cachedExtensions: Array.isArray(extBody?.cached) ? extBody.cached.length : null,
+      };
+    } catch (err) {
+      liveHealthCheck = { port: probePort, healthOk: false, error: err?.message || String(err) };
+    }
+
     console.log(
       JSON.stringify(
         {
@@ -433,6 +470,7 @@ function syncTargetAtomicIfChanged(from, to, filter) {
           stagedAsar: stagedAsarResult,
           hotReload: results,
           extensionsReload,
+          liveHealthCheck,
           maintenanceLease: leaseAttempt.ok ? "acquired_and_released" : "coalesced",
         },
         null,

@@ -77,14 +77,14 @@ export function useSystemBackupDirectoryChrome(
   const kpis = useMemo<KpiTileData[]>(
     () =>
       withProfileKpiFilterClicks(
-        buildProfileKpiItems(catalogKpis).filter(
+        buildProfileKpiItems(catalogKpis, catalogStats).filter(
           (item) => !item.prefKey || isHubPrefVisible(tabDisplay?.kpi ?? null, kpiDefaults, item.prefKey),
         ),
         groupIds,
         statuses,
         applyKpiFilter,
       ),
-    [applyKpiFilter, catalogKpis, groupIds, kpiDefaults, statuses, tabDisplay?.kpi],
+    [applyKpiFilter, catalogKpis, catalogStats, groupIds, kpiDefaults, statuses, tabDisplay?.kpi],
   );
 
   return { kpis, centerStats };

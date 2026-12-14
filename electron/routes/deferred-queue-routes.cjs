@@ -93,25 +93,19 @@ function buildDeferredQueueRoutes(deps) {
           const rawCode = normalizeQueueProfileCode(body.code || body.profileCode || body.profileSlot || body.profileId);
           const prof = resolveProfile(body.profileId || rawCode);
           const resolvedCode = normalizeQueueProfileCode(prof?.name || rawCode);
-          if (isCustomer8xxxProfileCode(resolvedCode) || isCustomer8xxxProfileCode(rawCode)) {
-            return send.json(ctx.res, 403, {
-              ok: false,
-              skippedCustomer8xxx: true,
-              quarantined: true,
-              code: resolvedCode || rawCode,
-              error: "customer_8xxx_forbidden",
-            });
-          }
-          const isHeaded =
-            body.isHeaded !== undefined
-              ? Boolean(body.isHeaded)
-              : Boolean(
-                  (resolvedCode && runningHeadedCodes.has(resolvedCode)) ||
-                    (prof?.id && runningHeadedIds.has(String(prof.id))) ||
-                    (prof?.id && sessionManager?.isUserInteractiveSession?.(prof.id)),
-                );
+          const currentlyHeaded = Boolean(
+            (resolvedCode && runningHeadedCodes.has(resolvedCode)) ||
+              (prof?.id && runningHeadedIds.has(String(prof.id))) ||
+              (prof?.id && sessionManager?.isUserInteractiveSession?.(prof.id)),
+          );
+          const awaitingUserOpen = Boolean(body.awaitingUserOpen || body.payload?.awaitingUserOpen);
+          const isHeaded = body.isHeaded !== undefined ? Boolean(body.isHeaded) : currentlyHeaded;
           const out = enqueueDeferredItem(
-            { ...body, isHeaded },
+            {
+              ...body,
+              isHeaded,
+              ...(awaitingUserOpen ? { awaitingUserOpen: true, sawUserHeadedOpen: currentlyHeaded } : {}),
+            },
             { resolveProfile },
           );
           if (!out.ok) {

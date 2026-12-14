@@ -26,6 +26,15 @@ const DEFAULT_WORKER_LOCKS_DIR = path.join(SHIP_DIR, "worker-locks");
 const DEFAULT_COOLDOWNS_PATH = path.join(SHIP_DIR, "deferred-drainer-cooldowns.json");
 const SOCIAL_HUB_DATA_DIR = "E:\\Dev\\Tool\\P0002-Social-Hub\\data";
 
+const PROTECTED_USER_APPEAL_CODES = new Set([59, 69, 120, 4220]);
+
+function isProtectedUserRangeCode(code) {
+  const clean = normalizeQueueProfileCode(code);
+  const num = Number.parseInt(clean, 10);
+  if (!Number.isFinite(num)) return false;
+  return (num >= 1 && num <= 21) || PROTECTED_USER_APPEAL_CODES.has(num);
+}
+
 const DOMAIN_DISPATCH_TABLE = {
   antigravity_appeal: {
     taskTypes: new Set(["appeal-antigravity-tos", "reconcile-ag-appeal", "unlock-ag-validation"]),
@@ -35,6 +44,7 @@ const DOMAIN_DISPATCH_TABLE = {
     logFile: path.join(SHIP_DIR, "appeal-antigravity-tos-fleet.log"),
     callerId: "agent:deferred-ag-drain",
     cooldownMs: 120_000,
+    skipProtectedUserCodes: true,
   },
   antigravity_cloud: {
     taskTypes: new Set(["reconcile-cloud-ag", "repair-youtube-api-key", "probe-ag"]),
@@ -44,6 +54,7 @@ const DOMAIN_DISPATCH_TABLE = {
     logFile: path.join(SHIP_DIR, "reconcile-cloud-ag-drain.log"),
     callerId: "agent:deferred-cloud-ag-drain",
     cooldownMs: 120_000,
+    skipProtectedUserCodes: true,
   },
   gmail_recover_2fa: {
     taskTypes: new Set(["recover-gmail-2fa"]),
@@ -53,6 +64,7 @@ const DOMAIN_DISPATCH_TABLE = {
     logFile: path.join(SHIP_DIR, "recover-gmail-2fa-drain.log"),
     callerId: "agent:deferred-gmail-recover-drain",
     cooldownMs: 60_000,
+    skipProtectedUserCodes: true,
   },
   expired_orders: {
     taskTypes: new Set(["revoke-expired-order"]),
@@ -60,6 +72,7 @@ const DOMAIN_DISPATCH_TABLE = {
     buildArgs: (codes) => [
       "--drain-deferred",
       ...(codes.length === 1 && /^\d{4}$/.test(codes[0]) ? [codes[0]] : []),
+      ...(codes.length ? [`--codes=${codes.join(",")}`] : []),
       "--apply",
       "--telegram",
     ],
@@ -136,6 +149,7 @@ const DOMAIN_DISPATCH_TABLE = {
     logFile: path.join(SHIP_DIR, "deferred-daemon4-drain.log"),
     callerId: "agent:deferred-daemon4-drain",
     cooldownMs: 90_000,
+    skipProtectedUserCodes: true,
   },
   g1_family_12m_appeal: {
     taskTypes: new Set([
@@ -150,6 +164,35 @@ const DOMAIN_DISPATCH_TABLE = {
     logFile: path.join(SHIP_DIR, "deferred-g1-12m-appeal-drain.log"),
     callerId: "agent:deferred-g1-12m-drain",
     cooldownMs: 30_000,
+  },
+  ig_password_standardize: {
+    taskTypes: new Set(["ig-recaptcha-headed"]),
+    scriptPath: "E:\\Dev\\Tool\\P0002-Social-Hub\\scripts\\standardize-legacy-passwords-worker.mjs",
+    buildArgs: (codes) => [
+      "--drain-deferred",
+      "--services",
+      "instagram,threads",
+      ...(codes.length ? [`--codes=${codes.join(",")}`] : []),
+    ],
+    pidFile: path.join(SHIP_DIR, "deferred-ig-standardize-drain.pid"),
+    logFile: path.join(SHIP_DIR, "deferred-ig-standardize-drain.log"),
+    callerId: "agent:deferred-ig-standardize-drain",
+    cooldownMs: 90_000,
+    skipProtectedUserCodes: true,
+  },
+  fb_282_captcha_harvest: {
+    taskTypes: new Set(["fb-captcha-headed"]),
+    scriptPath: "E:\\Dev\\Tool\\P0002-Social-Hub\\scripts\\run-fb-282-harvest-batch.mjs",
+    buildArgs: (codes) => [
+      "--drain-deferred",
+      ...(codes.length ? [`--codes=${codes.join(",")}`] : []),
+      "--concurrency=2",
+    ],
+    pidFile: path.join(SHIP_DIR, "deferred-fb-282-harvest-drain.pid"),
+    logFile: path.join(SHIP_DIR, "deferred-fb-282-harvest-drain.log"),
+    callerId: "agent:deferred-fb-282-harvest-drain",
+    cooldownMs: 90_000,
+    skipProtectedUserCodes: true,
   },
 };
 
@@ -371,6 +414,7 @@ function drainReadyDeferredQueue({
   const dispatched = [];
   const skippedCooldown = [];
   const settledGeneric = [];
+  const settledProtected = [];
   const startHiddenDetachedProcess = dryRun ? null : resolveWinShellStartHidden();
   const runtimeExe = fs.existsSync(NODE_CUI_EXE)
     ? NODE_CUI_EXE
@@ -383,10 +427,52 @@ function drainReadyDeferredQueue({
   const diskCooldowns = readCrossProcessCooldowns(effectiveCooldownPath);
   const maxGlobalWorkers = Math.max(1, Number(process.env.STEALTH_MAX_GLOBAL_WORKERS) || 12);
 
+  // Close stale protected user-profile items (e.g. 0001..0021, 0059, 0069, 0120, 4220) in domains marked
+  // `skipProtectedUserCodes` immediately when draining (even if pending_user_headed) so they do not linger.
+  if (!dryRun) {
+    for (const item of q.items || []) {
+      const code = normalizeQueueProfileCode(item.profileCode);
+      if (!isProtectedUserRangeCode(code)) continue;
+      if (codeFilter && !codeFilter.has(code)) continue;
+      if (typeFilter && !typeFilter.has(item.taskType)) continue;
+      const domainKey = classifyDomainForTaskType(item.taskType);
+      const cfg = DOMAIN_DISPATCH_TABLE[domainKey];
+      if (!cfg?.skipProtectedUserCodes) continue;
+      completeDeferredItem(
+        {
+          id: item.id,
+          ok: true,
+          outcome: "protected_user_range_skipped",
+        },
+        queuePath ? { queuePath } : {},
+      );
+      settledProtected.push({
+        id: item.id,
+        domain: domainKey,
+        code,
+        taskType: item.taskType,
+        outcome: "protected_user_range_skipped",
+      });
+    }
+  }
+
   for (const [domainKey, items] of byDomain.entries()) {
     const cfg = DOMAIN_DISPATCH_TABLE[domainKey];
-    const codes = [...new Set(items.map((x) => normalizeQueueProfileCode(x.profileCode)).filter(Boolean))];
+    const allCodes = [...new Set(items.map((x) => normalizeQueueProfileCode(x.profileCode)).filter(Boolean))];
+    const eligibleItems = cfg?.skipProtectedUserCodes
+      ? items.filter((x) => !isProtectedUserRangeCode(normalizeQueueProfileCode(x.profileCode)))
+      : items;
+    const codes = [...new Set(eligibleItems.map((x) => normalizeQueueProfileCode(x.profileCode)).filter(Boolean))];
     if (!cfg || !fs.existsSync(cfg.scriptPath)) {
+      continue;
+    }
+    if (eligibleItems.length === 0 || codes.length === 0) {
+      skippedCooldown.push({
+        domain: domainKey,
+        codes: allCodes,
+        count: items.length,
+        reason: "protected_user_range_requires_manual",
+      });
       continue;
     }
     const lastAt = Math.max(
@@ -429,7 +515,7 @@ function drainReadyDeferredQueue({
       cwd: "E:\\Dev",
       pidFile: cfg.pidFile,
       logFile: cfg.logFile,
-      env: { ...process.env, STEALTH_AGENT_CALLER: cfg.callerId },
+      env: { ...process.env, STEALTH_AGENT_CALLER: cfg.callerId, P0002_DISABLE_CAPTCHA_SOLVER: "1" },
     });
     dispatched.push({ domain: domainKey, codes, count: items.length, pid, script: cfg.scriptPath });
   }
@@ -455,6 +541,7 @@ function drainReadyDeferredQueue({
     dispatched,
     skippedCooldown,
     settledGeneric,
+    settledProtected,
   };
 }
 

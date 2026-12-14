@@ -108,10 +108,14 @@ export function buildProfileFiltersFromStats(
   stats: ProfileCatalogStats,
   runningHeadlessCount = 0,
 ): FilterDef[] {
+  const effectiveHeadless =
+    stats.headlessRunning !== undefined
+      ? Math.max(0, stats.headlessRunning)
+      : Math.max(0, runningHeadlessCount);
   const headedRunning =
     stats.headedRunning !== undefined
       ? Math.max(0, stats.headedRunning)
-      : Math.max(0, stats.running - runningHeadlessCount);
+      : Math.max(0, stats.running - effectiveHeadless);
   return [
     {
       key: "group",
@@ -142,7 +146,7 @@ export function buildProfileFiltersFromStats(
               : option.value === "running"
                 ? headedRunning
                 : option.value === "headless"
-                  ? runningHeadlessCount
+                  ? effectiveHeadless
                   : option.value === "waiting"
                     ? (stats.deferred ?? 0)
                     : stats.failed,

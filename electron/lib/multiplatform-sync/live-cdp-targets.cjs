@@ -1134,8 +1134,11 @@ const healedMicrosoftChallengeWsUrls = new Set();
  */
 async function autoHealCompletedMicrosoftChallengeTabs(
   targets = [],
-  { hasOutlookRow = true, allowRedirect = true, timeoutMs = 1200 } = {},
+  { hasOutlookRow = true, allowRedirect = true, timeoutMs = 1200, isUserHeaded = false } = {},
 ) {
+  if (isUserHeaded) {
+    return { closedCount: 0, redirectedCount: 0 };
+  }
   const WsCtor = typeof WebSocket !== "undefined" ? WebSocket : null;
   const list = Array.isArray(targets) ? targets : [];
   if (!WsCtor || list.length === 0) {
@@ -1156,7 +1159,7 @@ async function autoHealCompletedMicrosoftChallengeTabs(
     if (/[?&](?:client_id|redirect_uri)=|oauth20_authorize/i.test(u)) continue;
     const basePath = u.split(/[?#]/)[0];
     if (
-      /account\.live\.com\/(?:names\/manage|proofs\/(?:manage|remind|Add)|SummaryPage|password\/Change)\b/i.test(
+      /account\.live\.com\/(?:names\/manage|proofs\/(?:manage|remind|Add|Verify|MarkLost)|interrupt\/credentialaction|error\.aspx|SummaryPage|password\/Change)\b/i.test(
         basePath,
       )
     ) {
@@ -1171,7 +1174,7 @@ async function autoHealCompletedMicrosoftChallengeTabs(
     })();
     if (
       /[?&]uiflavor=host\b/i.test(u) ||
-      /[?&]ru=https?:\/\/account\.(?:live|microsoft)\.com\//i.test(decodedContinue)
+      /[?&](?:ru|wreply)=https?:\/\/account\.(?:live|microsoft)\.com\//i.test(decodedContinue)
     ) {
       continue;
     }

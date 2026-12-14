@@ -3,6 +3,9 @@
 const dns = require("node:dns");
 const https = require("node:https");
 
+const DEFAULT_HUB_AUTH_RELAY_CHANNEL = "hubAuth:fetch";
+const DEFAULT_HUB_AUTH_DIAGNOSE_CHANNEL = "hubAuth:diagnose";
+
 const ALLOWED_HUB_AUTH_HOSTS = new Set([
   "hub-api.infi28.com",
   "hub-api.infi.io.vn",
@@ -356,18 +359,168 @@ async function relayHubAuthRequest(payload = {}, deps = {}) {
   };
 }
 
+async function runSingleDiagnosticProbe(id, label, fn) {
+  const started = Date.now();
+  try {
+    const out = await fn();
+    return {
+      id,
+      label,
+      ok: Boolean(out.ok),
+      status: out.status ?? 0,
+      detail: out.detail || (out.ok ? "OK" : "Failed"),
+      ms: Date.now() - started,
+    };
+  } catch (err) {
+    return {
+      id,
+      label,
+      ok: false,
+      status: 0,
+      detail: err instanceof Error ? err.message : String(err),
+      ms: Date.now() - started,
+    };
+  }
+}
+
+/** Probe direct HTTPS, Electron net/proxy stack, legacy .infi.io.vn, CF mirror, and 1.1.1.1 DoH. */
+async function diagnoseHubNetwork(deps = {}) {
+  const timeoutMs = Math.max(1500, Math.min(8000, Number(deps.timeoutMs) || 4500));
+  const netFetchImpl =
+    deps.netFetch !== undefined ? deps.netFetch : getElectronNetFetch();
+  const httpsRequestImpl = deps.httpsRequest || nodeHttpsRequest;
+  const dohResolverImpl =
+    deps.resolveDoh || ((hostname) => resolveIpv4ViaDoh(hostname, httpsRequestImpl));
+
+  const probes = [
+    runSingleDiagnosticProbe("hubApiDirect", "hub-api.infi28.com (Direct IPv4)", async () => {
+      const res = await httpsRequestImpl({
+        url: "https://hub-api.infi28.com/auth/v1/health",
+        method: "GET",
+        timeoutMs,
+      });
+      return {
+        ok: res.status >= 200 && res.status < 500,
+        status: res.status,
+        detail: `HTTP ${res.status}`,
+      };
+    }),
+    runSingleDiagnosticProbe("apiResolveDirect", "api.infi28.com (User ID API)", async () => {
+      const res = await httpsRequestImpl({
+        url: "https://api.infi28.com/hub/auth/resolve-login",
+        method: "OPTIONS",
+        timeoutMs,
+      });
+      return {
+        ok: res.status >= 200 && res.status < 500,
+        status: res.status,
+        detail: `HTTP ${res.status}`,
+      };
+    }),
+    runSingleDiagnosticProbe("czpgoMirror", "hub.czpgo.workers.dev (CF Mirror)", async () => {
+      const res = await httpsRequestImpl({
+        url: "https://hub.czpgo.workers.dev/__infi_proxy/hub-api.infi28.com/auth/v1/health",
+        method: "GET",
+        timeoutMs,
+      });
+      return {
+        ok: res.status >= 200 && res.status < 500,
+        status: res.status,
+        detail: `HTTP ${res.status}`,
+      };
+    }),
+    runSingleDiagnosticProbe("dohCloudflare", "DoH 1.1.1.1 -> hub-api.infi28.com", async () => {
+      const ip = await dohResolverImpl("hub-api.infi28.com");
+      return {
+        ok: Boolean(ip),
+        status: ip ? 200 : 0,
+        detail: ip ? `Resolved ${ip}` : "DoH lookup failed",
+      };
+    }),
+  ];
+
+  if (typeof netFetchImpl === "function") {
+    probes.unshift(
+      runSingleDiagnosticProbe("electronNet", "System Proxy / Chromium Net", async () => {
+        const res = await netFetchImpl("https://hub-api.infi28.com/auth/v1/health", {
+          method: "GET",
+          signal: typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined,
+        });
+        return {
+          ok: res.status >= 200 && res.status < 500,
+          status: res.status,
+          detail: `HTTP ${res.status}`,
+        };
+      }),
+    );
+  }
+
+  const checks = await Promise.all(probes);
+  const byId = Object.fromEntries(checks.map((c) => [c.id, c]));
+  const anyReachable = checks.some((c) => c.id !== "dohCloudflare" && c.ok);
+  let summary = "All Hub identity checks passed.";
+  if (!anyReachable && !byId.dohCloudflare?.ok) {
+    summary = "Offline or network firewall blocks HTTPS + DoH — check internet connection.";
+  } else if (byId.electronNet && !byId.electronNet.ok && byId.hubApiDirect?.ok) {
+    summary = "System proxy/Chromium net failed, but direct IPv4 relay is reachable.";
+  } else if (!byId.hubApiDirect?.ok && byId.czpgoMirror?.ok) {
+    summary = "Direct hub-api.infi28.com failed — Cloudflare mirror is reachable.";
+  } else if (!byId.hubApiDirect?.ok && !byId.czpgoMirror?.ok && byId.dohCloudflare?.ok) {
+    summary = "System DNS blocked — DoH 1.1.1.1 fallback is available.";
+  } else if (!anyReachable) {
+    summary = "Hub identity endpoints unreachable from this device.";
+  }
+
+  return {
+    ok: anyReachable || Boolean(byId.dohCloudflare?.ok),
+    summary,
+    checks,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+/** Register canonical `hubAuth:fetch` & `hubAuth:diagnose` IPC handlers idempotently on Electron main process. */
+function registerHubAuthRelayIpc(ipcMain, channel = DEFAULT_HUB_AUTH_RELAY_CHANNEL) {
+  if (!ipcMain || typeof ipcMain.handle !== "function") return false;
+  const resetAndHandle = (ch, handler) => {
+    try {
+      if (typeof ipcMain.removeHandler === "function") {
+        ipcMain.removeHandler(ch);
+      }
+    } catch {
+      /* ignore */
+    }
+    ipcMain.handle(ch, handler);
+  };
+  resetAndHandle(channel, async (_event, payload = {}) => relayHubAuthRequest(payload));
+  resetAndHandle(DEFAULT_HUB_AUTH_DIAGNOSE_CHANNEL, async () => diagnoseHubNetwork());
+  return true;
+}
+
+/** Create preload bridge helper `{ hubAuthFetch, hubAuthDiagnose }` matching `@tool-workspace/hub-ui`. */
+function createPreloadHubAuthBridge(ipcRenderer, channel = DEFAULT_HUB_AUTH_RELAY_CHANNEL) {
+  return {
+    hubAuthFetch: (payload) => ipcRenderer.invoke(channel, payload),
+    hubAuthDiagnose: () => ipcRenderer.invoke(DEFAULT_HUB_AUTH_DIAGNOSE_CHANNEL),
+  };
+}
+
 function clearDohCache() {
   dohCache.clear();
 }
 
 module.exports = {
   ALLOWED_HUB_AUTH_HOSTS,
+  DEFAULT_HUB_AUTH_DIAGNOSE_CHANNEL,
+  DEFAULT_HUB_AUTH_RELAY_CHANNEL,
   buildRelayCandidateUrls,
   clearDohCache,
+  createPreloadHubAuthBridge,
+  diagnoseHubNetwork,
   isAllowedHubAuthHost,
+  registerHubAuthRelayIpc,
   relayHubAuthRequest,
   resolveIpv4ViaDoh,
   sanitizeHeaders,
-  // Keep dns import referenced for diagnostics if needed
   _dnsLookup: dns.lookup,
 };

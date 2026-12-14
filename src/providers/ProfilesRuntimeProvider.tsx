@@ -6,6 +6,7 @@ import {
   bulkUpdateStartupUrl,
   cloneProfilesBatch,
   closeAllRunningProfiles,
+  closeHeadlessProfilesByCodes,
   closeProfile,
   createGroup,
   createProfile,
@@ -77,6 +78,7 @@ export type ProfilesRuntimeContextValue = {
   closeOne: (profile: ProfileRow) => Promise<void>;
   boostWaitingOne: (profile: ProfileRow) => Promise<void>;
   closeAllRunning: () => Promise<void>;
+  closeHeadlessByCodes: (codes: string[], daemonLabel?: string) => Promise<void>;
   runningHeadlessIds: ReadonlySet<string>;
   runOpenUrl: (
     selectedProfiles: ProfileRow[],
@@ -114,6 +116,20 @@ export function ProfilesRuntimeProvider({
   const runningHeadlessIdsRef = useRef<Set<string>>(new Set());
   const lastCloseLogAtByProfileRef = useRef<Map<string, number>>(new Map());
   const bootLoggedRef = useRef(false);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const dirtyWhileHiddenRef = useRef(false);
+
+  const syncHeadlessIdsFromStats = useCallback((stats: ProfileCatalogStats | null | undefined) => {
+    const statsIds = stats?.runningHeadlessIds;
+    if (!Array.isArray(statsIds)) return;
+    const nextIds = new Set(statsIds);
+    runningHeadlessIdsRef.current = nextIds;
+    setRunningHeadlessIds((prev) => {
+      if (prev.size === nextIds.size && statsIds.every((id) => prev.has(id))) return prev;
+      return nextIds;
+    });
+  }, []);
 
   const refreshRunningHeadless = useCallback(async () => {
     try {
@@ -147,6 +163,7 @@ export function ProfilesRuntimeProvider({
       const data = await fetchProfileBootstrap();
       setGroups(data.groups);
       setCatalogStats(data.stats);
+      syncHeadlessIdsFromStats(data.stats);
       if (!bootLoggedRef.current && data.stats) {
         bootLoggedRef.current = true;
         addLog(
@@ -163,16 +180,17 @@ export function ProfilesRuntimeProvider({
     } finally {
       setSyncBusy(false);
     }
-  }, [addLog, refreshHistory, view]);
+  }, [addLog, refreshHistory, syncHeadlessIdsFromStats, view]);
 
   const refreshCatalogStats = useCallback(async () => {
     try {
       const stats = await fetchProfileCatalogStats();
       setCatalogStats(stats);
+      syncHeadlessIdsFromStats(stats);
     } catch {
       // non-fatal — directory page fetch also supplies stats
     }
-  }, []);
+  }, [syncHeadlessIdsFromStats]);
 
   useEffect(() => {
     const api = window.stealthApi;
@@ -182,23 +200,56 @@ export function ProfilesRuntimeProvider({
     // Gộp burst close thành 1 reconcile sau khi lắng.
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     let historyTimer: ReturnType<typeof setTimeout> | undefined;
+    let profilePatchTimer: ReturnType<typeof setTimeout> | undefined;
+    const pendingProfilePatches = new Map<string, ProfileRow>();
+    const flushPendingProfilePatches = () => {
+      if (profilePatchTimer) {
+        clearTimeout(profilePatchTimer);
+        profilePatchTimer = undefined;
+      }
+      if (pendingProfilePatches.size === 0) return;
+      const batch = new Map(pendingProfilePatches);
+      pendingProfilePatches.clear();
+      setProfiles((prev) => {
+        let changed = false;
+        let next: ProfileRow[] | null = null;
+        for (let index = 0; index < prev.length; index += 1) {
+          const row = prev[index]!;
+          const patch = batch.get(row.id);
+          if (!patch) continue;
+          if (!next) next = [...prev];
+          next[index] = { ...row, ...patch };
+          changed = true;
+        }
+        return changed && next ? next : prev;
+      });
+    };
     const scheduleReconcile = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        dirtyWhileHiddenRef.current = true;
         return;
       }
+      const debounceMs = typeof document !== "undefined" && !document.hasFocus() ? 4000 : 1200;
       if (refreshTimer) clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => {
         refreshTimer = undefined;
-        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          dirtyWhileHiddenRef.current = true;
+          return;
+        }
         void refreshRunningHeadless();
         void refreshCatalogStats();
-      }, 1200);
-      if (historyTimer) clearTimeout(historyTimer);
-      historyTimer = setTimeout(() => {
-        historyTimer = undefined;
-        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-        void refreshHistory();
-      }, 3000);
+      }, debounceMs);
+      if (viewRef.current === "workflow") {
+        if (historyTimer) clearTimeout(historyTimer);
+        historyTimer = setTimeout(() => {
+          historyTimer = undefined;
+          if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+          if (viewRef.current === "workflow") {
+            void refreshHistory();
+          }
+        }, 3000);
+      }
     };
     const off = api.onProfileSession(({ profile, event }) => {
       const srcLabel = profile.name || profile.id.slice(0, 8);
@@ -212,6 +263,7 @@ export function ProfilesRuntimeProvider({
           event === "context-closed" ||
           /^9\d{3}$/.test(srcLabel),
       );
+      const isHiddenDoc = typeof document !== "undefined" && document.visibilityState === "hidden";
       const headlessSuffix = wasHeadless ? " (👻 Headless)" : " (🖥️ Window)";
       const netTag = profile.proxy?.trim() ? `🛡️ ${profile.proxy.trim()}` : "🏠 Local IP";
       const urlTag =
@@ -219,17 +271,19 @@ export function ProfilesRuntimeProvider({
           ? ` · 🔗 ${profile.startupUrl}`
           : "";
       if (event === "running") {
-        addLog(
-          "success",
-          srcLabel,
-          `Session ready${headlessSuffix} → ${netTag} · 🍪 Cookie Guard OK · 🧩 E0001+E0002${urlTag}`,
-        );
+        if (!isHiddenDoc || !wasHeadless) {
+          addLog(
+            "success",
+            srcLabel,
+            `Session ready${headlessSuffix} → ${netTag} · 🍪 Cookie Guard OK · 🧩 E0001+E0002${urlTag}`,
+          );
+        }
       } else if (event === "failed") {
         addLog("error", srcLabel, `Browser session failed${headlessSuffix} → ${netTag}`);
       } else if (event === "closed" || event === "profile_close" || event === "window-closed" || event === "context-closed") {
         const nowMs = Date.now();
         const prevCloseAt = lastCloseLogAtByProfileRef.current.get(profile.id) || 0;
-        if (nowMs - prevCloseAt > 3000) {
+        if (nowMs - prevCloseAt > 3000 && (!isHiddenDoc || !wasHeadless)) {
           lastCloseLogAtByProfileRef.current.set(profile.id, nowMs);
           addLog(
             "info",
@@ -239,23 +293,18 @@ export function ProfilesRuntimeProvider({
         }
         runningHeadlessIdsRef.current.delete(profile.id);
       }
-      let prevStatus: ProfileRow["status"] | undefined;
-      setProfiles((prev) => {
-        const index = prev.findIndex((row) => row.id === profile.id);
-        if (index < 0) return prev;
-        prevStatus = prev[index]!.status;
-        const next = [...prev];
-        next[index] = { ...next[index], ...profile };
-        return next;
-      });
+      if (isHiddenDoc) {
+        dirtyWhileHiddenRef.current = true;
+        return;
+      }
+      pendingProfilePatches.set(profile.id, { ...pendingProfilePatches.get(profile.id), ...profile } as ProfileRow);
+      if (!profilePatchTimer) {
+        profilePatchTimer = setTimeout(flushPendingProfilePatches, 180);
+      }
       setCatalogStats((stats) => {
         if (!stats) return stats;
-        if (prevStatus && prevStatus !== profile.status) {
-          return reconcileCatalogStats(
-            patchCatalogStatsForStatusChange(stats, prevStatus, profile.status),
-          );
-        }
-        return reconcileCatalogStats(patchCatalogStatsForSessionEvent(stats, event));
+        const meta = { headless: wasHeadless, profileId: profile.id, profileName: profile.name };
+        return reconcileCatalogStats(patchCatalogStatsForSessionEvent(stats, event, meta));
       });
       const isClosedEvent =
         profile.status === "closed" ||
@@ -296,6 +345,8 @@ export function ProfilesRuntimeProvider({
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
       if (historyTimer) clearTimeout(historyTimer);
+      if (profilePatchTimer) clearTimeout(profilePatchTimer);
+      pendingProfilePatches.clear();
       off?.();
       offSseRuntime();
     };
@@ -319,14 +370,21 @@ export function ProfilesRuntimeProvider({
     }, 60_000);
     const onVisChange = () => {
       if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+      const wasDirtyWhileHidden = dirtyWhileHiddenRef.current;
       const now = Date.now();
-      if (now - lastVisPollAt < 10_000) return;
+      if (!wasDirtyWhileHidden && now - lastVisPollAt < 10_000) return;
       lastVisPollAt = now;
       if (visDeferTimer) clearTimeout(visDeferTimer);
       visDeferTimer = setTimeout(() => {
         visDeferTimer = undefined;
         if (document.visibilityState === "visible") {
-          void refreshRunningHeadless();
+          if (dirtyWhileHiddenRef.current) {
+            dirtyWhileHiddenRef.current = false;
+            void refreshProfiles();
+          } else {
+            void refreshRunningHeadless();
+            void refreshCatalogStats();
+          }
         }
       }, 150);
     };
@@ -340,7 +398,7 @@ export function ProfilesRuntimeProvider({
         document.removeEventListener("visibilitychange", onVisChange);
       }
     };
-  }, [refreshRunningHeadless, refreshCatalogStats]);
+  }, [refreshRunningHeadless, refreshCatalogStats, refreshProfiles]);
 
   useEffect(() => {
     if (view === "workflow") {
@@ -741,6 +799,52 @@ export function ProfilesRuntimeProvider({
     }
   }, [addLog, pushToast, refreshProfiles, refreshRunningHeadless]);
 
+  const handleCloseHeadlessByCodes = useCallback(
+    async (codes: string[], daemonLabel?: string) => {
+      const cleanCodes = codes
+        .map((c) => {
+          const raw = String(c || "").trim();
+          const extMatch = raw.match(/^ext-pid-(\d+)$/i);
+          if (extMatch) return `ext-pid-${extMatch[1]}`;
+          const digits = raw.replace(/\D/g, "");
+          if (!digits) return "";
+          return digits.length <= 4 ? digits.padStart(4, "0") : digits.slice(0, 5);
+        })
+        .filter((c) => /^ext-pid-\d+$/i.test(c) || (/^\d{4,5}$/.test(c) && !/^8\d{3}$/.test(c)));
+      if (cleanCodes.length === 0) return;
+      const scopeSuffix = daemonLabel ? ` for ${daemonLabel}` : "";
+      addLog("info", "Profiles", `Stopping ${cleanCodes.length} headless session(s)${scopeSuffix}`);
+      try {
+        const { count, ids } = await closeHeadlessProfilesByCodes(cleanCodes, { forcePriority: true });
+        for (const id of ids) {
+          runningHeadlessIdsRef.current.delete(id);
+        }
+        if (ids.length > 0) {
+          const closedSet = new Set(ids);
+          setRunningHeadlessIds((prev) => {
+            const next = new Set([...prev].filter((id) => !closedSet.has(id)));
+            return next.size === prev.size ? prev : next;
+          });
+        }
+        addLog(
+          "success",
+          "Profiles",
+          `Stopped ${count} headless session${count === 1 ? "" : "s"}${scopeSuffix}`,
+        );
+        pushToast(
+          `Stopped ${count} headless session${count === 1 ? "" : "s"}${scopeSuffix}.`,
+          count > 0 ? "success" : "info",
+        );
+        await Promise.all([refreshProfiles(), refreshRunningHeadless(), refreshCatalogStats()]);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Failed to stop headless sessions";
+        addLog("error", "Profiles", message);
+        pushToast(message, "error");
+      }
+    },
+    [addLog, pushToast, refreshCatalogStats, refreshProfiles, refreshRunningHeadless],
+  );
+
   const handleReplayRun = useCallback(
     async (run: RunHistoryItem) => {
       const profile =
@@ -803,6 +907,7 @@ export function ProfilesRuntimeProvider({
       closeOne: handleCloseOne,
       boostWaitingOne: handleBoostWaitingOne,
       closeAllRunning: handleCloseAllRunning,
+      closeHeadlessByCodes: handleCloseHeadlessByCodes,
       runningHeadlessIds,
       runOpenUrl: executeOpenUrl,
       replayRun: handleReplayRun,
@@ -835,6 +940,7 @@ export function ProfilesRuntimeProvider({
       handleCloseOne,
       handleBoostWaitingOne,
       handleCloseAllRunning,
+      handleCloseHeadlessByCodes,
       runningHeadlessIds,
       executeOpenUrl,
       handleReplayRun,

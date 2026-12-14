@@ -10,12 +10,29 @@ function extractNumericSearchTerm(term) {
   return /^\d+$/.test(numericPart) ? numericPart : null;
 }
 
+function extractMultiNumericSearchTerms(term) {
+  const trimmed = String(term || "").trim();
+  if (!/^(?:#?\d{1,5})(?:[\s,]+#?\d{1,5})+$/.test(trimmed)) return null;
+  const seen = new Set();
+  for (const raw of trimmed.split(/[\s,]+/)) {
+    const clean = raw.startsWith("#") ? raw.slice(1) : raw;
+    if (!clean) continue;
+    seen.add(clean);
+    if (clean.length < 4) seen.add(clean.padStart(4, "0"));
+  }
+  return seen.size > 0 ? [...seen] : null;
+}
+
 function matchesDirectoryIdSearch(input, searchTerm, options = {}) {
   const trimmedSearch = String(searchTerm || "").trim();
   if (!trimmedSearch) return true;
   const mixedRequiresWhitespace = options.mixedRequiresWhitespace ?? false;
   const idText = input.idText;
   const blob = input.textBlob;
+  const multiTokens = extractMultiNumericSearchTerms(trimmedSearch);
+  if (multiTokens !== null) {
+    return multiTokens.some((tok) => idText === tok || idText.includes(tok));
+  }
   const numericOnly = extractNumericSearchTerm(trimmedSearch);
   if (numericOnly !== null) return idText.includes(numericOnly);
   const lower = trimmedSearch.toLowerCase();
@@ -52,6 +69,15 @@ function buildProfileSearchWhere(term) {
   const trimmedSearch = String(term || "").trim();
   if (!trimmedSearch) return null;
 
+  const multiTokens = extractMultiNumericSearchTerms(trimmedSearch);
+  if (multiTokens !== null) {
+    return {
+      clause: `p.name IN (${multiTokens.map(() => "?").join(", ")})`,
+      params: multiTokens,
+      needsGroupJoin: false,
+    };
+  }
+
   const numericOnly = extractNumericSearchTerm(trimmedSearch);
   if (numericOnly !== null) {
     return {
@@ -85,6 +111,7 @@ function buildProfileSearchWhere(term) {
 
 module.exports = {
   extractNumericSearchTerm,
+  extractMultiNumericSearchTerms,
   matchesProfileDirectorySearch,
   buildProfileSearchWhere,
 };

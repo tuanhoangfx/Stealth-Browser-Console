@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * Measure profile launch timing (openProfile) â€” prints min/avg/max from launch-perf ring buffer.
  * Usage: node scripts/run-electron-node.mjs scripts/benchmark-profile-launch.mjs [rounds]

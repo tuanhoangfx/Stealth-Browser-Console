@@ -21,6 +21,8 @@ runStep("catalog-backup-recovery", "node", ["--test", "electron/lib/catalog-back
 runStep("catalog-persist-guard", "node", ["--test", "electron/lib/catalog-persist-guard.test.cjs"]);
 runStep("verify-agent-smoke-headless", "node", ["scripts/verify-agent-smoke-headless.mjs", "9990"]);
 runStep("cloakbrowser-packaged-resolve", "node", ["--test", "electron/lib/cloakbrowser-packaged-resolve.test.cjs"]);
+runStep("ensure-packaged-module-paths", "node", ["--test", "electron/lib/ensure-packaged-module-paths.test.cjs"]);
+runStep("staged-asar-status", "node", ["--test", "electron/lib/staged-asar-status.test.cjs"]);
 runStep("powershell-exec-asar-resolve", "node", ["--test", "electron/lib/powershell-exec.test.cjs"]);
 runStep("smoke-asar-ps1-resolve", "node", ["scripts/smoke-asar-ps1-resolve.mjs"]);
 runStep("cloakbrowser-esm-deps", "node", ["scripts/verify-cloakbrowser-esm-deps.mjs"]);
@@ -105,6 +107,7 @@ runStep("session-fast-spawn-cdp", "node", ["--test", "electron/engine/session-fa
 runStep("launch-purity-gate", "node", ["--experimental-sqlite", "--test", "electron/engine/launch-purity-gate.test.cjs"]);
 runStep("profile-cookie-guard", "node", ["--experimental-sqlite", "--test", "electron/lib/profile-cookie-guard.test.cjs"]);
 runStep("hot-patch-loader", "node", ["--test", "electron/lib/hot-patch-loader.test.cjs"]);
+runStep("workspace-module-resolve", "node", ["--test", "electron/lib/workspace-module-resolve.test.cjs"]);
 runStep("prepare-profile-launch", "node", ["--test", "electron/engine/prepare-profile-launch.test.cjs"]);
 runStep("check-launch-speed", "node", ["scripts/check-launch-speed.mjs"]);
 runStep("profile-ops", "electron-node", ["electron/services/profile-ops.test.cjs"]);

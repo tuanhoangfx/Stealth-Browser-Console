@@ -1,4 +1,7 @@
 "use strict";
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
@@ -95,6 +98,7 @@ test("runWorkerGuardSweep evicts idle headless reserved 0016 but protects headed
       maxRamMb: 32768,
       useWorkerThread: false,
       runUntrackedReap: false,
+      skipDiskState: true,
     });
     assert.equal(res.ok, true);
     assert.deepEqual(closedIds, ["id-0016"]);
@@ -138,6 +142,7 @@ test("runWorkerGuardSweep never closes 8997 even when inlineCallerPid is dead", 
       maxRamMb: 32768,
       useWorkerThread: false,
       runUntrackedReap: false,
+      skipDiskState: true,
     });
     assert.equal(res.ok, true);
     assert.deepEqual(closedIds, []);
@@ -217,6 +222,7 @@ test("runWorkerGuardSweep enforces background Tier 2 cap=4 & earlier idle evicti
       maxRamMb: 32768,
       useWorkerThread: false,
       runUntrackedReap: false,
+      skipDiskState: true,
     });
     assert.equal(res.ok, true);
     assert.equal(closedIds.includes("id-crit-1"), false, "Tier 0 critical session at 110s must not be idle-evicted");
@@ -227,5 +233,73 @@ test("runWorkerGuardSweep enforces background Tier 2 cap=4 & earlier idle evicti
   } finally {
     if (prevSkip === undefined) delete process.env.STEALTH_PAUSE_BULK_WORKERS;
     else process.env.STEALTH_PAUSE_BULK_WORKERS = prevSkip;
+  }
+});
+
+test("runWorkerGuardSweep honors active cross-process locks via isolated crossProcessLockDirs", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "stealth-guard-lock-test-"));
+  const now = Date.now();
+  const bgIdleTs = now - 110_000;
+  const closedIds = [];
+  fs.writeFileSync(
+    path.join(tmpDir, "active-agent-locks.json"),
+    JSON.stringify({
+      locks: {
+        "1002": { expiresAt: now + 60_000, pid: process.pid },
+      },
+    }),
+    "utf8",
+  );
+  const sessions = [
+    {
+      id: "id-bg-locked",
+      profileId: "id-bg-locked",
+      name: "1002",
+      headless: true,
+      shadowLane: false,
+      callerId: "agent:run-facebook-fleet-autologin",
+      launchedAt: bgIdleTs,
+      lastActivityAt: bgIdleTs,
+      startedAt: new Date(bgIdleTs).toISOString(),
+      ramMb: 120,
+    },
+    {
+      id: "id-bg-unlocked",
+      profileId: "id-bg-unlocked",
+      name: "1003",
+      headless: true,
+      shadowLane: false,
+      callerId: "agent:run-facebook-fleet-autologin",
+      launchedAt: bgIdleTs,
+      lastActivityAt: bgIdleTs,
+      startedAt: new Date(bgIdleTs).toISOString(),
+      ramMb: 120,
+    },
+  ];
+  const fakeSessionManager = {
+    listRunning: () => sessions.filter((s) => !closedIds.includes(s.id)),
+    isUserInteractiveSession: () => false,
+    close: async (id) => {
+      closedIds.push(id);
+    },
+  };
+  const prevSkip = process.env.STEALTH_PAUSE_BULK_WORKERS;
+  process.env.STEALTH_PAUSE_BULK_WORKERS = "1";
+  try {
+    const res = await runWorkerGuardSweep({
+      sessionManager: fakeSessionManager,
+      maxIdleMs: 180_000,
+      maxRamMb: 32768,
+      useWorkerThread: false,
+      runUntrackedReap: false,
+      skipDiskState: true,
+      crossProcessLockDirs: [tmpDir],
+    });
+    assert.equal(res.ok, true);
+    assert.deepEqual(closedIds, ["id-bg-unlocked"]);
+  } finally {
+    if (prevSkip === undefined) delete process.env.STEALTH_PAUSE_BULK_WORKERS;
+    else process.env.STEALTH_PAUSE_BULK_WORKERS = prevSkip;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

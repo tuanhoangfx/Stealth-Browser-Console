@@ -646,6 +646,11 @@ function buildProfileOverrides(): Partial<NonNullable<typeof window.stealthApi>>
       body: "",
       error: "hubAuthFetch requires Electron desktop host",
     }),
+    hubAuthDiagnose: async () => ({
+      ok: false,
+      summary: "hubAuthDiagnose requires Electron desktop host",
+      checks: [],
+    }),
   };
 }
 

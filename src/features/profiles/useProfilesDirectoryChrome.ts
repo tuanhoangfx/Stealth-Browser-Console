@@ -34,10 +34,21 @@ export function useProfilesDirectoryChrome(
     setGroupIds: (values: string[]) => void;
     setStatuses: (values: ProfileRow["status"][]) => void;
     setSearch?: (value: string) => void;
+    closeHeadlessByCodes?: (codes: string[], daemonLabel?: string) => void;
+    boostWaitingCode?: (codeOrId: string) => void;
     runningHeadlessCount?: number;
   },
 ) {
-  const { groupIds, statuses, setGroupIds, setStatuses, setSearch, runningHeadlessCount = 0 } = filter;
+  const {
+    groupIds,
+    statuses,
+    setGroupIds,
+    setStatuses,
+    setSearch,
+    closeHeadlessByCodes,
+    boostWaitingCode,
+    runningHeadlessCount = 0,
+  } = filter;
   const hubPrefs = useStealthHubListPrefs();
   const centerStats = useHostHeaderStats(hubPrefs.headerStats);
   const applyKpiFilter = useCallback(
@@ -66,24 +77,67 @@ export function useProfilesDirectoryChrome(
         buildProfileKpiItems(kpiNumbers, catalogStats)
           .filter((item) => !item.prefKey || isHubPrefVisible(hubPrefs.kpi, kpiDefaults, item.prefKey))
           .map((item) => {
-            if (!setSearch || (item.prefKey !== "headless" && item.prefKey !== "ready")) {
+            if (!setSearch || (item.prefKey !== "running" && item.prefKey !== "headless" && item.prefKey !== "ready")) {
               return item;
             }
+            const nextStatus: ProfileRow["status"] =
+              item.prefKey === "running" ? "running" : item.prefKey === "headless" ? "headless" : "waiting";
             return {
               ...item,
               onHintLineAction: (codesQuery: string) => {
                 const trimmed = codesQuery.trim();
                 if (!trimmed) return;
                 setSearch(trimmed);
-                setStatuses(item.prefKey === "headless" ? ["headless"] : ["waiting"]);
+                setStatuses([nextStatus]);
               },
+              ...(item.prefKey === "headless" && closeHeadlessByCodes
+                ? {
+                    onHintSecondaryLineAction: (payload: string) => {
+                      let daemonLabel: string | undefined;
+                      let codes: string[] = [];
+                      try {
+                        const parsed = JSON.parse(payload) as { daemon?: string; codes?: string[] };
+                        if (Array.isArray(parsed?.codes)) {
+                          codes = parsed.codes.map(String);
+                        }
+                        if (typeof parsed?.daemon === "string" && parsed.daemon.trim()) {
+                          daemonLabel = parsed.daemon.trim();
+                        }
+                      } catch {
+                        codes = payload.trim().split(/[\s,;]+/).filter(Boolean);
+                      }
+                      if (codes.length > 0) {
+                        closeHeadlessByCodes(codes, daemonLabel);
+                      }
+                    },
+                  }
+                : item.prefKey === "ready" && boostWaitingCode
+                  ? {
+                      onHintSecondaryLineAction: (codeOrId: string) => {
+                        const trimmed = codeOrId.trim();
+                        if (trimmed) boostWaitingCode(trimmed);
+                      },
+                    }
+                  : {}),
             };
           }),
         groupIds,
         statuses,
         applyKpiFilter,
       ),
-    [applyKpiFilter, catalogStats, groupIds, statuses, kpiNumbers, hubPrefs.kpi, kpiDefaults, setSearch, setStatuses],
+    [
+      applyKpiFilter,
+      boostWaitingCode,
+      catalogStats,
+      closeHeadlessByCodes,
+      groupIds,
+      statuses,
+      kpiNumbers,
+      hubPrefs.kpi,
+      kpiDefaults,
+      setSearch,
+      setStatuses,
+    ],
   );
 
   return { kpis, centerStats };

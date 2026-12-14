@@ -120,10 +120,8 @@ async function probeFocusSessionLiveSync(id, session) {
   if (!session?.alive || !session.focusOnly || session.headless || session.shadowLane) return false;
   const debugPort = Number(session.debugPort) || 0;
   if (debugPort <= 0) return false;
-  const code = String(session.profileCode || extractProfileCode(session.profile?.name, id) || "")
-    .trim()
-    .padStart(4, "0");
-  if (!/^\d{4}$/.test(code) || /^[89]\d{3}$/.test(code)) return false;
+  const code = normalizeStealthProfileCode(session.profileCode || extractProfileCode(session.profile?.name, id) || "");
+  if (!/^\d{4,5}$/.test(code) || /^[89]\d{3}$/.test(code)) return false;
   if (session._focusLiveProbeInFlight) return false;
   session._focusLiveProbeInFlight = true;
   try {
@@ -234,10 +232,13 @@ const SESSION_WATCHDOG_MS = 8000;
 const LAUNCH_GRACE_MS = 45_000;
 /** Auto-reap idle headless agent profiles after 120s of no CDP/navigation activity. */
 const HEADLESS_AGENT_IDLE_TTL_MS = 120_000;
+/** Idle ceiling (6 min) for automated workflow tasks (P0006 Flow renders, farm sweeps) that are NOT human support chats. */
+const HEADLESS_WORKFLOW_TASK_IDLE_TTL_MS = 6 * 60_000;
 /** Extended TTL (45 min) for headless profiles holding live support chats or active priority locks. */
 const HEADLESS_ACTIVE_TASK_IDLE_TTL_MS = 45 * 60_000;
 const ACTIVE_CHAT_OR_TASK_URL_RE =
   /support\.google\.com|embed\/chat|renderframe|cases\.connect/i;
+const DEV_WORKSPACE_ROOT = process.env.DEV_WORKSPACE_ROOT || "E:\\Dev";
 /** Short TTL cache (2s) for lock/session JSON files to avoid synchronous disk I/O thrashing on Electron Main Thread. */
 const _jsonFileCache = new Map();
 function readCachedJsonFile(fp, ttlMs = 2000) {
@@ -256,10 +257,10 @@ function readCachedJsonFile(fp, ttlMs = 2000) {
   _jsonFileCache.set(fp, { at: now, data });
   return data;
 }
-/** Unified >=1.5s minimum spacing between headless Chromium spawns to prevent simultaneous CreateProcess & NVMe I/O spikes without stalling multi-daemon bursts. */
+/** Unified >=3.0s minimum spacing between headless Chromium spawns to smooth CreateProcess & NVMe I/O bursts while preventing 45s queue starvation. */
 const HEADLESS_LAUNCH_MIN_GAP_MS = Math.max(
   500,
-  Number(process.env.STEALTH_HEADLESS_LAUNCH_MIN_GAP_MS) || 1500,
+  Number(process.env.STEALTH_HEADLESS_LAUNCH_MIN_GAP_MS) || 3000,
 );
 const PROTECTED_USER_PROFILE_CODES = new Set([
   "0001",
@@ -295,9 +296,18 @@ const PROTECTED_USER_PROFILE_CODES = new Set([
   "8999",
 ]);
 
+function normalizeStealthProfileCode(rawCode) {
+  const clean = String(rawCode || "").trim().replace(/^#/, "");
+  if (!clean) return "";
+  if (/^\d{1,4}$/.test(clean)) return clean.padStart(4, "0");
+  if (/^\d{5}$/.test(clean)) return clean;
+  const m = clean.match(/^(\d{4,5})(?:\D|$)/);
+  return m ? m[1] : clean.slice(0, 5);
+}
+
 function isProtectedUserProfileCode(profileCode) {
-  const code = String(profileCode || "").trim().replace(/^#/, "").padStart(4, "0");
-  if (!/^\d{4}$/.test(code)) return false;
+  const code = normalizeStealthProfileCode(profileCode);
+  if (!/^\d{4,5}$/.test(code)) return false;
   if (PROTECTED_USER_PROFILE_CODES.has(code)) return true;
   const num = Number(code);
   return Number.isInteger(num) && num >= 8000 && num <= 8999;
@@ -305,7 +315,33 @@ function isProtectedUserProfileCode(profileCode) {
 
 function isSupportChatProtectedSession(session) {
   if (!session) return false;
-  if (session.taskExempt === true || session.profile?.taskExempt === true) return true;
+  const now = Date.now();
+  const launchedAt = Number(session.launchedAt || 0);
+  if (launchedAt > 0 && now - launchedAt > HEADLESS_ACTIVE_TASK_IDLE_TTL_MS) {
+    return false;
+  }
+  const lastActive = Math.max(Number(session.lastActivityAt || 0), launchedAt);
+  if (lastActive > 0 && now - lastActive > HEADLESS_ACTIVE_TASK_IDLE_TTL_MS) {
+    return false;
+  }
+  const code = normalizeStealthProfileCode(
+    session.profileCode || extractProfileCode(session.profile?.name || "", session.profile?.id || ""),
+  );
+  try {
+    if (/^\d{4,5}$/.test(code)) {
+      const quarantineDoc = readCachedJsonFile(
+        path.join(DEV_WORKSPACE_ROOT, ".cache", "g1-sender-quarantine.json"),
+        5000,
+      );
+      const qEntry = quarantineDoc && typeof quarantineDoc === "object" ? quarantineDoc[code] : null;
+      const qUntil = qEntry?.quarantineUntil ? Date.parse(qEntry.quarantineUntil) : 0;
+      if (Number.isFinite(qUntil) && qUntil > now) {
+        return false;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
   const reason = String(session.profile?.agentReason || "");
   if (/support|chat|appeal/i.test(reason)) return true;
   try {
@@ -315,14 +351,12 @@ function isSupportChatProtectedSession(session) {
         if (!page || page.isClosed?.()) continue;
         const pageUrl = String(page.url?.() || "");
         if (ACTIVE_CHAT_OR_TASK_URL_RE.test(pageUrl)) {
-          session.lastActivityAt = Date.now();
           return true;
         }
         if (typeof page.frames === "function") {
           for (const frame of page.frames()) {
             const frameUrl = String(frame?.url?.() || "");
             if (ACTIVE_CHAT_OR_TASK_URL_RE.test(frameUrl)) {
-              session.lastActivityAt = Date.now();
               return true;
             }
           }
@@ -333,12 +367,8 @@ function isSupportChatProtectedSession(session) {
     /* ignore */
   }
   try {
-    const code = String(session.profileCode || extractProfileCode(session.profile?.name || "", session.profile?.id || ""))
-      .trim()
-      .slice(0, 4)
-      .padStart(4, "0");
-    if (/^\d{4}$/.test(code)) {
-      const g1Doc = readCachedJsonFile("E:\\Dev\\.cache\\g1-family-unlock-sessions.json");
+    if (/^\d{4,5}$/.test(code)) {
+      const g1Doc = readCachedJsonFile(path.join(DEV_WORKSPACE_ROOT, ".cache", "g1-family-unlock-sessions.json"));
       if (g1Doc) {
         const sessions = Array.isArray(g1Doc.sessions)
           ? g1Doc.sessions
@@ -346,12 +376,20 @@ function isSupportChatProtectedSession(session) {
             ? Object.values(g1Doc.sessions)
             : [];
         if (
-          sessions.some(
-            (s) =>
-              String(s?.status || "") === "running" &&
-              String(s?.stage || "") !== "completed" &&
-              String(s?.profileCode || s?.senderCode || "").replace(/^#/, "").padStart(4, "0") === code,
-          )
+          sessions.some((s) => {
+            if (
+              String(s?.status || "") !== "running" ||
+              String(s?.stage || "") === "completed" ||
+              normalizeStealthProfileCode(s?.profileCode || s?.senderCode || "") !== code
+            ) {
+              return false;
+            }
+            const updatedMs = s?.updatedAt ? Date.parse(s.updatedAt) : 0;
+            if (!updatedMs || now - updatedMs >= HEADLESS_ACTIVE_TASK_IDLE_TTL_MS) return false;
+            const pidNum = Number(s?.pid || 0);
+            if (pidNum > 0 && !isPidProcessAlive(pidNum)) return false;
+            return true;
+          })
         ) {
           return true;
         }
@@ -361,7 +399,7 @@ function isSupportChatProtectedSession(session) {
         const entry = parsedPriority?.locks?.[code];
         const exp = typeof entry === "object" && entry ? Number(entry.expiresAt || 0) : Number(entry || 0);
         const entryReason = typeof entry === "object" && entry ? String(entry.reason || "") : "";
-        if (exp > Date.now() && /support|chat|appeal/i.test(entryReason)) return true;
+        if (exp > now && /support|chat|appeal/i.test(entryReason)) return true;
       }
     }
   } catch {
@@ -373,14 +411,14 @@ function isSupportChatProtectedSession(session) {
 function isExemptActiveChatOrTaskSession(session) {
   if (isSupportChatProtectedSession(session)) return true;
   if (!session) return false;
+  if (session.taskExempt === true || session.profile?.taskExempt === true) return true;
   const reason = String(session.profile?.agentReason || "");
   if (/unlock|verify|workflow|care|checkout|payment/i.test(reason)) return true;
   try {
-    const code = String(session.profileCode || extractProfileCode(session.profile?.name || "", session.profile?.id || ""))
-      .trim()
-      .slice(0, 4)
-      .padStart(4, "0");
-    if (/^\d{4}$/.test(code)) {
+    const code = normalizeStealthProfileCode(
+      session.profileCode || extractProfileCode(session.profile?.name || "", session.profile?.id || ""),
+    );
+    if (/^\d{4,5}$/.test(code)) {
       const parsedActive = readCachedJsonFile("E:\\Dev\\Tool\\P0002-Social-Hub\\data\\active-agent-locks.json");
       if (parsedActive) {
         const entry = parsedActive?.locks?.[code];
@@ -394,18 +432,36 @@ function isExemptActiveChatOrTaskSession(session) {
   return false;
 }
 
-function isReapableHeadlessCode(profileCode, { shadowLane = false, headless = false, idleMs = 0, session = null } = {}) {
-  const code = String(profileCode || "").trim().slice(0, 4).padStart(4, "0");
-  if (!/^\d{4}$/.test(code)) return false;
+function isReapableHeadlessCode(
+  profileCode,
+  { shadowLane = false, headless = false, idleMs = 0, totalAgeMs = 0, session = null } = {},
+) {
+  const code = normalizeStealthProfileCode(profileCode);
+  if (!/^\d{4,5}$/.test(code)) return false;
   const num = Number(code);
-  if (!shadowLane && (PROTECTED_USER_PROFILE_CODES.has(code) || (num >= 8000 && num < 9000))) {
+  if (num >= 8000 && num < 9000) {
+    return false;
+  }
+  if (!headless && !shadowLane && PROTECTED_USER_PROFILE_CODES.has(code)) {
     return false;
   }
   if (!shadowLane && session?.userDataDir && findLiveHeadedBrowserPidNative(session.userDataDir) > 0) {
     return false;
   }
   if (session && isExemptActiveChatOrTaskSession(session)) {
-    return idleMs > HEADLESS_ACTIVE_TASK_IDLE_TTL_MS;
+    if (isSupportChatProtectedSession(session)) {
+      const effectiveAgeMs = Math.max(
+        Number(idleMs) || 0,
+        Number(totalAgeMs) || (session.launchedAt ? Date.now() - Number(session.launchedAt) : 0),
+      );
+      return effectiveAgeMs > HEADLESS_ACTIVE_TASK_IDLE_TTL_MS;
+    }
+    const effectiveIdleMs = Number(idleMs) || 0;
+    const effectiveTotalAgeMs = Number(totalAgeMs) || (session.launchedAt ? Date.now() - Number(session.launchedAt) : 0);
+    return (
+      effectiveIdleMs > HEADLESS_WORKFLOW_TASK_IDLE_TTL_MS ||
+      effectiveTotalAgeMs > HEADLESS_ACTIVE_TASK_IDLE_TTL_MS
+    );
   }
   const isAgentPool = num >= 9000 && num <= 9999;
   if (shadowLane || headless) {
@@ -527,15 +583,95 @@ class SessionManager {
   #agentLaunchPromises = new Map();
   /** Deferred Agent tasks skipped while User Headed window was active (`ok 2`). */
   #deferredAgentTasks = new Map();
+  /** Headless launch slots currently waiting in `#launchScheduler` (`⏳ WAITING` telemetry). */
+  _waitingHeadlessIds = new Set();
+  _waitingHeadlessCodes = new Set();
+  _waitingHeadlessSince = new Map();
+  _waitingHeadlessMeta = new Map();
   /** Round-robin sequence for multi-socket Processor Group (>64 threads) balancing. */
   #processorGroupSeq = 0;
-  /** Priority-aware headless launch pacer so critical tasks preempt bulk background sweeps. */
-  #launchScheduler = new HeadlessLaunchScheduler({ minGapMs: HEADLESS_LAUNCH_MIN_GAP_MS });
+  /** Priority-aware headless launch pacer & concurrency gate so critical tasks preempt bulk background sweeps. */
+  #launchScheduler = new HeadlessLaunchScheduler({
+    minGapMs: HEADLESS_LAUNCH_MIN_GAP_MS,
+    getActiveCount: () => this.countActiveHeadlessSessions(),
+    getMaxConcurrency: () => {
+      try {
+        const { getMaxHeadlessSessions } = require("../lib/app-settings.cjs");
+        return Number(getMaxHeadlessSessions()) || 40;
+      } catch {
+        return Number(process.env.STEALTH_MAX_HEADLESS_SESSIONS) || 40;
+      }
+    },
+  });
   /** @type {((profileId: string, profile: object, event: string) => void) | null} */
   #onSessionChange = null;
 
+  countActiveHeadlessSessions() {
+    let count = 0;
+    for (const s of this.#sessions.values()) {
+      if (s?.alive && s.headless === true) count += 1;
+    }
+    for (const s of this.#agentSessions.values()) {
+      if (s?.alive) count += 1;
+    }
+    return count;
+  }
+
+  listWaitingHeadlessLaunches() {
+    const now = Date.now();
+    const out = [];
+    for (const entry of this._waitingHeadlessMeta.values()) {
+      if (!entry) continue;
+      if (entry.sinceMs && now - entry.sinceMs > 60_000) continue;
+      out.push({ ...entry });
+    }
+    return out;
+  }
+
   async #waitHeadlessLaunchSlot(priorityInput = {}) {
-    return this.#launchScheduler.acquire(priorityInput);
+    const prof = priorityInput?.profile || null;
+    const pid = String(prof?.id || priorityInput?.profileId || "").trim();
+    const cleanCode = normalizeStealthProfileCode(
+      prof?.profileCode ||
+        extractProfileCode(prof?.name || "", pid) ||
+        priorityInput?.code ||
+        "",
+    );
+    const waitKey = pid || cleanCode;
+    const callerId = String(priorityInput?.callerId || resolveSessionCallerId(prof) || "agent:inline").trim();
+    const shortCaller = callerId.replace(/^agent:/, "").trim();
+    const reason = shortCaller ? `Launching Headless (${shortCaller})` : "Launching Headless (Waiting for browser slot)";
+    const sinceMs = Date.now();
+    if (pid) {
+      this._waitingHeadlessIds.add(pid);
+      this._waitingHeadlessSince.set(pid, sinceMs);
+    }
+    if (cleanCode) {
+      this._waitingHeadlessCodes.add(cleanCode);
+    }
+    if (waitKey) {
+      this._waitingHeadlessMeta.set(waitKey, {
+        profileId: pid || null,
+        code: cleanCode || null,
+        sinceMs,
+        reason,
+        callerId,
+      });
+    }
+    try {
+      return await this.#launchScheduler.acquire(priorityInput);
+    } finally {
+      if (pid) {
+        this._waitingHeadlessIds.delete(pid);
+        this._waitingHeadlessSince.delete(pid);
+      }
+      if (cleanCode) {
+        this._waitingHeadlessCodes.delete(cleanCode);
+      }
+      if (waitKey) {
+        this._waitingHeadlessMeta.delete(waitKey);
+      }
+    }
   }
 
   getLaunchSchedulerStats() {
@@ -582,7 +718,7 @@ class SessionManager {
     if (!id) return null;
     const prof = profileService.getProfile(id);
     const code = extractProfileCode(prof?.name || "", id);
-    if (/^8\d{3}$/.test(String(code || "").replace(/^#/, "").trim().padStart(4, "0"))) {
+    if (/^8\d{3}$/.test(normalizeStealthProfileCode(code))) {
       return null;
     }
     const prev = this.#deferredAgentTasks.get(id);
@@ -612,22 +748,76 @@ class SessionManager {
   }
 
   getTrackedHeadlessSweepTargets() {
-    const trackedDirs = [];
-    const trackedIds = [...this.#launchingIds, ...this.#agentLaunchingIds];
-    const trackedPorts = [];
+    const trackedDirsSet = new Set();
+    const trackedIdsSet = new Set();
+    const trackedPortsSet = new Set();
+    for (const id of this.#launchingIds) {
+      if (!id) continue;
+      trackedIdsSet.add(id);
+      try {
+        if (this.#userDataRoot) trackedDirsSet.add(profileDataDir(this.#userDataRoot, id));
+      } catch {
+        /* ignore */
+      }
+    }
+    for (const id of this.#agentLaunchingIds) {
+      if (!id) continue;
+      trackedIdsSet.add(id);
+      try {
+        if (this.#userDataRoot) trackedDirsSet.add(profileDataDir(this.#userDataRoot, id));
+        trackedDirsSet.add(resolveAgentShadowUserDataDir(id));
+      } catch {
+        /* ignore */
+      }
+    }
     for (const [id, s] of this.#sessions.entries()) {
       if (!s?.alive) continue;
-      trackedIds.push(id);
-      if (s.userDataDir) trackedDirs.push(s.userDataDir);
-      if (Number(s.debugPort) > 0) trackedPorts.push(Number(s.debugPort));
+      trackedIdsSet.add(id);
+      if (s.userDataDir) trackedDirsSet.add(s.userDataDir);
+      if (Number(s.debugPort) > 0) trackedPortsSet.add(Number(s.debugPort));
     }
     for (const [id, s] of this.#agentSessions.entries()) {
       if (!s?.alive) continue;
-      trackedIds.push(id);
-      if (s.userDataDir) trackedDirs.push(s.userDataDir);
-      if (Number(s.debugPort) > 0) trackedPorts.push(Number(s.debugPort));
+      trackedIdsSet.add(id);
+      if (s.userDataDir) trackedDirsSet.add(s.userDataDir);
+      if (Number(s.debugPort) > 0) trackedPortsSet.add(Number(s.debugPort));
     }
-    return { trackedDirs, trackedIds, trackedPorts };
+    return {
+      trackedDirs: [...trackedDirsSet],
+      trackedIds: [...trackedIdsSet],
+      trackedPorts: [...trackedPortsSet],
+    };
+  }
+
+  reapUntrackedHeadlessZombiesNow({ minAgeMs = 120_000 } = {}) {
+    try {
+      const trackedDirsSet = new Set();
+      const trackedIdsSet = new Set();
+      const trackedPortsSet = new Set();
+      const managers = [
+        ...(globalThis.__STEALTH_SESSION_MANAGERS__ instanceof Set ? globalThis.__STEALTH_SESSION_MANAGERS__ : []),
+        this,
+        this._unifiedSmV14,
+        this._unifiedSmV13,
+        this._unifiedSmV12,
+      ].filter(Boolean);
+      for (const mgr of new Set(managers)) {
+        if (typeof mgr.getTrackedHeadlessSweepTargets !== "function") continue;
+        const t = mgr.getTrackedHeadlessSweepTargets();
+        for (const d of t?.trackedDirs || []) trackedDirsSet.add(d);
+        for (const id of t?.trackedIds || []) trackedIdsSet.add(id);
+        for (const p of t?.trackedPorts || []) trackedPortsSet.add(p);
+      }
+      this._lastUntrackedHeadlessSweepAt = Date.now();
+      return reapUntrackedHeadlessBrowsersNative({
+        trackedDirs: [...trackedDirsSet],
+        trackedIds: [...trackedIdsSet],
+        trackedPorts: [...trackedPortsSet],
+        minAgeMs: Math.max(15_000, Number(minAgeMs) || 120_000),
+      });
+    } catch {
+      return { scanned: 0, killed: 0, rootTrees: 0 };
+    }
   }
 
   setOnSessionChange(handler) {
@@ -823,7 +1013,7 @@ class SessionManager {
               });
             }
             const closeDir = userDataDir;
-            const normCloseCode = String(code || "").replace(/^#/, "").trim().padStart(4, "0");
+            const normCloseCode = normalizeStealthProfileCode(code);
             const t = setTimeout(() => {
               try {
                 if (this.isRunning(id) || (closeDir && profileDirHasLock(closeDir))) return;
@@ -835,7 +1025,7 @@ class SessionManager {
                     source: "p0003_deferred_post_close",
                   }),
                 ).catch(() => undefined);
-                if (normCloseCode && /^\d{4}$/.test(normCloseCode) && !/^8\d{3}$/.test(normCloseCode)) {
+                if (normCloseCode && /^\d{4,5}$/.test(normCloseCode) && !/^8\d{3}$/.test(normCloseCode)) {
                   try {
                     const { drainReadyDeferredQueue } = require("../lib/deferred-queue-drainer.cjs");
                     drainReadyDeferredQueue({
@@ -916,9 +1106,13 @@ class SessionManager {
                 profile?.headless === true,
             );
       const livePort = Number(sidecar?.debugPort || readDevToolsActivePort(userDataDir) || 0);
+      if (wasHeadless && Number(sidecar?.pid) > 0 && isPidProcessAlive(Number(sidecar.pid)) && liveHeadedPid === 0) {
+        // Leave live headless worker processes owned by :6004 untouched across :6003 restarts.
+        continue;
+      }
       if (profile && !isSmokePool && !wasHeadless) {
         let adoptedCdp = false;
-        if (livePort > 0) {
+        if (liveHeadedPid > 0 && livePort > 0) {
           try {
             const cdpInfo = await fetchCdpVersion(livePort, { timeoutMs: 2500 });
             if (cdpInfo && cdpInfo.webSocketDebuggerUrl) {
@@ -928,7 +1122,10 @@ class SessionManager {
             /* fallback to process liveness check below */
           }
         }
-        const userWindowAlive = adoptedCdp || (await hasProfileBrowserProcess(userDataDir));
+        const userWindowAlive =
+          liveHeadedPid > 0 ||
+          findLiveHeadedBrowserPidNative(userDataDir, { forceFresh: true }) > 0 ||
+          (sidecar?.headless !== true && (adoptedCdp || (await hasProfileBrowserProcess(userDataDir))));
         if (userWindowAlive) {
           this.#sessions.set(row.id, {
             context: null,
@@ -1046,7 +1243,7 @@ class SessionManager {
 
     const launchUrl = profileService.resolveProfileLaunchUrl(profile.startupUrl);
     const liveHeadedPid = !shadowLane && opened.userDataDir ? findLiveHeadedBrowserPidNative(opened.userDataDir) : 0;
-    const badgeHeadless = liveHeadedPid > 0 ? false : Boolean(shadowLane || launchMeta(profile).headless);
+    const badgeHeadless = liveHeadedPid > 0 ? false : Boolean(shadowLane || opened.forceHeadless || launchMeta(profile).headless);
     let browserPid = liveHeadedPid > 0 ? liveHeadedPid : 0;
     try {
       browserPid = opened.context.browser()?.process()?.pid || browserPid;
@@ -1232,12 +1429,34 @@ class SessionManager {
           clearInterval(watchdog);
           return;
         }
+        const sidecarCheck = readSidecarPid(userDataDir);
+        if (
+          session.headless !== true &&
+          sidecarCheck?.headless === true &&
+          findLiveHeadedBrowserPidNative(userDataDir, { forceFresh: true }) === 0
+        ) {
+          clearSessionTimers(session);
+          clearInterval(watchdog);
+          session.alive = false;
+          this.#sessions.delete(id);
+          this.#deferredAgentTasks.delete(id);
+          return;
+        }
         if (Number(session.browserPid) > 0 && isPidProcessAlive(Number(session.browserPid))) return;
         if (findLiveHeadedBrowserPidNative(userDataDir) > 0) return;
-        const alive = await hasProfileBrowserProcess(userDataDir);
+        const alive = sidecarCheck?.headless === true ? false : await hasProfileBrowserProcess(userDataDir);
         if (alive) return;
         await new Promise((resolve) => setTimeout(resolve, 250));
         if (findLiveHeadedBrowserPidNative(userDataDir, { forceFresh: true }) > 0) return;
+        const sidecarRetry = readSidecarPid(userDataDir);
+        if (sidecarRetry?.headless === true) {
+          clearSessionTimers(session);
+          clearInterval(watchdog);
+          session.alive = false;
+          this.#sessions.delete(id);
+          this.#deferredAgentTasks.delete(id);
+          return;
+        }
         if (await hasProfileBrowserProcess(userDataDir)) return;
         const latestSess = this.#sessions.get(id);
         if (latestSess !== session || !latestSess?.alive) {
@@ -1275,14 +1494,12 @@ class SessionManager {
     if (session) {
       clearSessionTimers(session);
       session.watchdog = watchdog;
-      const code = String(session.profileCode || extractProfileCode(session.profile?.name, id) || "")
-        .trim()
-        .padStart(4, "0");
+      const code = normalizeStealthProfileCode(session.profileCode || extractProfileCode(session.profile?.name, id) || "");
       if (
         Number(session.debugPort) > 0 &&
         !session.headless &&
         !session.shadowLane &&
-        /^\d{4}$/.test(code) &&
+        /^\d{4,5}$/.test(code) &&
         !/^[89]\d{3}$/.test(code) &&
         !process.env.NODE_TEST_CONTEXT
       ) {
@@ -1312,11 +1529,22 @@ class SessionManager {
     const sidecar = readSidecarPid(userDataDir);
     const port = sidecar?.debugPort || readDevToolsActivePort(userDataDir);
     const isAgentCaller = Boolean(isAgentSmokeLaunch() || launchMeta(profile).headless);
+    const callerWantsHeaded = !isAgentCaller;
     const liveHeadedPid = findLiveHeadedBrowserPidNative(userDataDir);
+    const hasLiveHeadedWindow =
+      liveHeadedPid > 0 || findLiveHeadedBrowserPidNative(userDataDir, { forceFresh: true }) > 0;
+
+    if (callerWantsHeaded && sidecar?.headless === true && !hasLiveHeadedWindow) {
+      // User clicked Run (headed) while a headless orphan / split-worker still holds this userDataDir:
+      // terminate the headless process instead of attaching via CDP and spoofing userInteractiveHeaded=true.
+      await killOrphanProfileBrowser(userDataDir);
+      removeStaleProfileLocks(userDataDir);
+      return null;
+    }
 
     if (
       isAgentCaller &&
-      (liveHeadedPid > 0 || (sidecar?.headless === false && profileDirHasLock(userDataDir)))
+      (hasLiveHeadedWindow || (sidecar?.headless === false && profileDirHasLock(userDataDir)))
     ) {
       if (process.env.STEALTH_FORCE_TEMP_SHADOW_DIR === "1") {
         return this.#launchAgentShadow({ ...profile, headless: true, shadowLane: true }, { skipStartupUrl });
@@ -1339,6 +1567,13 @@ class SessionManager {
     if (port > 0) {
       try {
         await waitForCdp(port, { attempts: 8, intervalMs: 120 });
+        const cdpVer = await fetchCdpVersion(port).catch(() => null);
+        const isHeadlessCdp = /HeadlessChrome/i.test(String(cdpVer?.Browser || ""));
+        if (callerWantsHeaded && isHeadlessCdp && !hasLiveHeadedWindow) {
+          await killOrphanProfileBrowser(userDataDir);
+          removeStaleProfileLocks(userDataDir);
+          return null;
+        }
         const { chromium } = require("playwright-core");
         const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
         const context = browser.contexts()[0];
@@ -1347,6 +1582,7 @@ class SessionManager {
             context,
             userDataDir,
             debugPort: port,
+            forceHeadless: isAgentCaller || isHeadlessCdp,
           }, { skipStartupUrl });
         }
       } catch {
@@ -1467,6 +1703,17 @@ class SessionManager {
     // instead of merely deleting the Map entry (which previously orphaned chrome-headless.exe + conhost.exe).
     for (const [id, session] of this.#sessions.entries()) {
       if (!session.alive) continue;
+      if (session.focusOnly && session.headless !== true && session.userDataDir) {
+        const sc = readSidecarPid(session.userDataDir);
+        if (sc?.headless === true && findLiveHeadedBrowserPidNative(session.userDataDir, { forceFresh: true }) === 0) {
+          clearSessionTimers(session);
+          session.alive = false;
+          this.#sessions.delete(id);
+          this.#deferredAgentTasks.delete(id);
+          changed = true;
+          continue;
+        }
+      }
       if (this.#pruneDeadSidecarSessionIfAny(id, session)) {
         changed = true;
         continue;
@@ -1526,7 +1773,7 @@ class SessionManager {
       this._lastTaskbarHeadedAdoptAt = nowMs;
       try {
         const profilesRoot = profileDataDir(this.#userDataRoot, "_probe").replace(/[\\/]_probe$/, "");
-        const liveHeaded = listLiveHeadedProfileDirsNative(profilesRoot);
+        const liveHeaded = listLiveHeadedProfileDirsNative(profilesRoot, { excludeTaskbarPwa: true });
         const freshHeadedIds = new Set();
         for (const item of Array.isArray(liveHeaded) ? liveHeaded : []) {
           const id = String(item?.profileId || "").trim();
@@ -1557,6 +1804,21 @@ class SessionManager {
           this.#bindFocusOnlyLifecycle(id, item.userDataDir);
           changed = true;
         }
+        for (const [id, session] of this.#sessions.entries()) {
+          if (
+            session &&
+            session.focusOnly === true &&
+            session.headless !== true &&
+            (session.callerId === "user:headed:taskbar" || Number(session.debugPort || 0) === 0) &&
+            !freshHeadedIds.has(id)
+          ) {
+            clearSessionTimers(session);
+            session.alive = false;
+            this.#sessions.delete(id);
+            removeSidecarPid(session.userDataDir);
+            changed = true;
+          }
+        }
         cachedLiveHeadedIds = freshHeadedIds;
         this._cachedLiveHeadedIds = freshHeadedIds;
       } catch {
@@ -1580,47 +1842,12 @@ class SessionManager {
       !this._untrackedSweepSuperseded &&
       !splitWorkerOffloadActive &&
       process.env.STEALTH_DEV_ISOLATED !== "1" &&
-      this.#launchingIds.size === 0 &&
-      this.#agentLaunchingIds.size === 0 &&
       (!this._lastUntrackedHeadlessSweepAt || nowMs - this._lastUntrackedHeadlessSweepAt >= 60_000)
     ) {
       this._lastUntrackedHeadlessSweepAt = nowMs;
-      try {
-        const trackedDirsSet = new Set();
-        const trackedIdsSet = new Set();
-        const trackedPortsSet = new Set();
-        const managers = [
-          ...globalThis.__STEALTH_SESSION_MANAGERS__,
-          this,
-          this._unifiedSmV14,
-          this._unifiedSmV13,
-          this._unifiedSmV12,
-        ].filter(Boolean);
-        for (const mgr of new Set(managers)) {
-          if (typeof mgr.getTrackedHeadlessSweepTargets !== "function") continue;
-          const t = mgr.getTrackedHeadlessSweepTargets();
-          for (const d of t?.trackedDirs || []) trackedDirsSet.add(d);
-          for (const id of t?.trackedIds || []) trackedIdsSet.add(id);
-          for (const p of t?.trackedPorts || []) trackedPortsSet.add(p);
-        }
-        const dirsSnapshot = [...trackedDirsSet];
-        const idsSnapshot = [...trackedIdsSet];
-        const portsSnapshot = [...trackedPortsSet];
-        setImmediate(() => {
-          try {
-            reapUntrackedHeadlessBrowsersNative({
-              trackedDirs: dirsSnapshot,
-              trackedIds: idsSnapshot,
-              trackedPorts: portsSnapshot,
-              minAgeMs: 180_000,
-            });
-          } catch {
-            /* best-effort native zombie sweep */
-          }
-        });
-      } catch {
-        /* best-effort native zombie sweep */
-      }
+      setImmediate(() => {
+        this.reapUntrackedHeadlessZombiesNow({ minAgeMs: 180_000 });
+      });
     }
     const activeRows = profileService.listActiveProfileIds();
     const runningInDbSet = new Set(
@@ -1692,10 +1919,14 @@ class SessionManager {
           changed = true;
           continue;
         }
-        if (!this.isRunning(row.id) && !this.isUserInteractiveSession(row.id)) {
+        const hasNonPwaHeaded = Boolean(
+          this.#userDataRoot &&
+            findLiveHeadedBrowserPidNative(profileDataDir(this.#userDataRoot, row.id), { excludeTaskbarPwa: true }) > 0,
+        );
+        if (!this.isRunning(row.id) && (!this.isUserInteractiveSession(row.id) || !hasNonPwaHeaded)) {
           if (isSharedDevSecondary) continue;
           if (cachedLiveHeadedIds.has(rowId)) continue;
-          if (this.#userDataRoot && findLiveHeadedBrowserPidNative(profileDataDir(this.#userDataRoot, row.id)) > 0) {
+          if (hasNonPwaHeaded) {
             continue;
           }
           if (splitWorkerEnabled) {
@@ -1733,6 +1964,7 @@ class SessionManager {
       clearSessionTimers(session);
       session.alive = false;
       sessionMap.delete(id);
+      this.#launchScheduler.notifyCapacityChanged();
       const siblingAlive = Boolean(siblingMap.get(id)?.alive);
       try {
         if (!siblingAlive) {
@@ -1900,19 +2132,17 @@ class SessionManager {
         }
       };
       page.on("framenavigated", (frame) => {
-        const s = sessionMap.get(id);
-        if (s) s.lastActivityAt = Date.now();
         try {
           if (frame && frame !== page.mainFrame()) return;
         } catch {
           /* ignore */
         }
+        const s = sessionMap.get(id);
+        if (s) s.lastActivityAt = Date.now();
         maybeRestampBadge();
         maybeProbeFastAuthCookieSync(typeof frame?.url === "function" ? frame.url() : page.url());
       });
       page.on("response", (response) => {
-        const s = sessionMap.get(id);
-        if (s) s.lastActivityAt = Date.now();
         try {
           const st = typeof response?.status === "function" ? response.status() : 0;
           if (st !== 200 && st !== 204 && (st < 300 || st >= 400)) return;
@@ -1964,24 +2194,35 @@ class SessionManager {
         return;
       }
       if (this.#inLaunchGrace(session)) return;
-      const idleMs = Date.now() - (session.lastActivityAt || session.launchedAt || 0);
-      const isExemptTask = session.headless === true && isExemptActiveChatOrTaskSession(session);
+      const nowMs = Date.now();
+      const idleMs = nowMs - (session.lastActivityAt || session.launchedAt || 0);
+      const totalAgeMs = nowMs - (session.launchedAt || nowMs);
+      const isSupportChat = session.headless === true && isSupportChatProtectedSession(session);
+      const isWorkflowExempt = !isSupportChat && session.headless === true && isExemptActiveChatOrTaskSession(session);
       const sessCallerId = resolveSessionCallerId(session);
       const sessPrio = classifyHeadlessLaunchPriority({
         profile: session.profile || profile,
         callerId: sessCallerId,
         supportChatProtected: Boolean(session.supportChatProtected),
       });
-      const effectiveIdleTtlMs = isExemptTask
+      const effectiveIdleTtlMs = isSupportChat
         ? HEADLESS_ACTIVE_TASK_IDLE_TTL_MS
-        : resolveIdleTtlForTier(sessPrio.tier, HEADLESS_AGENT_IDLE_TTL_MS);
+        : isWorkflowExempt
+          ? HEADLESS_WORKFLOW_TASK_IDLE_TTL_MS
+          : resolveIdleTtlForTier(sessPrio.tier, HEADLESS_AGENT_IDLE_TTL_MS);
+      const maxTotalAgeMs = isSupportChat || isWorkflowExempt
+        ? HEADLESS_ACTIVE_TASK_IDLE_TTL_MS
+        : sessPrio.tier === PRIORITY_TIERS.BACKGROUND
+          ? 8 * 60_000
+          : 15 * 60_000;
       if (
         session.headless === true &&
-        idleMs > effectiveIdleTtlMs &&
+        (idleMs > effectiveIdleTtlMs || totalAgeMs > maxTotalAgeMs) &&
         isReapableHeadlessCode(session.profileCode || extractProfileCode(profile.name, profile.id), {
           shadowLane,
           headless: true,
           idleMs,
+          totalAgeMs,
           session,
         })
       ) {
@@ -2437,10 +2678,30 @@ class SessionManager {
         };
       }
     }
-    if (existing?.alive && existing.headless === true && callerWantsHeaded) {
-      // User clicked "Run 👻" while Agent had the profile open in Headless mode on the primary directory:
-      // seamlessly promote the unified profile directory from Headless -> Headed window!
+    let existingIsSpoofedHeadless = false;
+    if (existing?.alive && callerWantsHeaded && existing.headless !== true && existing.userDataDir) {
+      const sidecar = readSidecarPid(existing.userDataDir);
+      const liveHeadedPid = findLiveHeadedBrowserPidNative(existing.userDataDir, { forceFresh: true });
+      if (liveHeadedPid === 0) {
+        if (sidecar?.headless === true) {
+          existingIsSpoofedHeadless = true;
+        } else if (existing.debugPort > 0) {
+          const ver = await fetchCdpVersion(existing.debugPort).catch(() => null);
+          if (/HeadlessChrome/i.test(String(ver?.Browser || ""))) {
+            existingIsSpoofedHeadless = true;
+          }
+        }
+      }
+    }
+    if (existing?.alive && callerWantsHeaded && (existing.headless === true || existingIsSpoofedHeadless)) {
+      // User clicked "Run" while Agent had the profile open in Headless mode on the primary directory
+      // (or while an earlier attach spoofed headless as headed): promote cleanly from Headless -> Headed.
+      const prevDir = existing.userDataDir;
       await this.#dropSession(id);
+      if (existingIsSpoofedHeadless && prevDir) {
+        await killOrphanProfileBrowser(prevDir).catch(() => undefined);
+        removeStaleProfileLocks(prevDir);
+      }
     } else if (existing?.alive) {
       existing.lastActivityAt = Date.now();
       if (existing.focusOnly && (isAgentSmokeLaunch() || profile.headless === true)) {
@@ -2754,6 +3015,7 @@ class SessionManager {
     clearSessionTimers(session);
     session.alive = false;
     sessionMap.delete(id);
+    this.#launchScheduler.notifyCapacityChanged();
     const closeCode = session.profileCode || extractProfileCode(session.profile?.name, id);
     const primaryDir = session.primaryUserDataDir || profileDataDir(this.#userDataRoot, id) || session.userDataDir;
 
@@ -2843,7 +3105,7 @@ class SessionManager {
         const parsed = readCachedJsonFile(fp);
         if (parsed) {
           const locks = parsed?.locks || {};
-          const normCode = codeStr ? String(codeStr).padStart(4, "0") : "";
+          const normCode = codeStr ? normalizeStealthProfileCode(codeStr) : "";
           const byCode = normCode ? locks[normCode] : null;
           const byId = Object.values(locks).find(
             (v) => v && typeof v === "object" && v.stealthId && String(v.stealthId) === id && Number(v.expiresAt || 0) > Date.now(),
@@ -3104,10 +3366,10 @@ class SessionManager {
               const exp = typeof val === "object" && val ? Number(val.expiresAt || 0) : Number(val || 0);
               const ownerPid = typeof val === "object" && val ? Number(val.pid || val.ownerPid || 0) : 0;
               if (exp > now && (!ownerPid || isPidAlive(ownerPid))) {
-                const normCode = String(c).trim().padStart(4, "0");
-                lockedCodes.add(normCode);
+                const normCode = normalizeStealthProfileCode(c);
+                if (normCode) lockedCodes.add(normCode);
                 if (fileName === "priority-agent-locks.json") {
-                  priorityLockedCodes.add(normCode);
+                  if (normCode) priorityLockedCodes.add(normCode);
                   if (val && typeof val === "object" && val.stealthId) {
                     priorityLockedIds.add(String(val.stealthId));
                   }
@@ -3137,7 +3399,7 @@ class SessionManager {
     for (const [id, session] of this.#agentSessions.entries()) {
       if (!session?.alive || id === keepId) continue;
       if (resolveSessionCallerId(session) !== callerId) continue;
-      const codeStr = String(session.profileCode || "").slice(0, 4).padStart(4, "0");
+      const codeStr = normalizeStealthProfileCode(session.profileCode || session.profile?.name || id);
       const item = { id, lastActive: Number(session.lastActivityAt || session.launchedAt || 0), agentOnly: true };
       if (
         lockedCodes.has(codeStr) ||
@@ -3153,8 +3415,7 @@ class SessionManager {
     for (const [id, session] of this.#sessions.entries()) {
       if (!session?.alive || id === keepId || session.headless !== true) continue;
       if (resolveSessionCallerId(session) !== callerId) continue;
-      const codeStr = String(session.profileCode || "").slice(0, 4).padStart(4, "0");
-      const codeNum = Number(codeStr);
+      const codeStr = normalizeStealthProfileCode(session.profileCode || session.profile?.name || id);
       if (isProtectedUserProfileCode(codeStr)) {
         continue;
       }
@@ -3194,7 +3455,7 @@ class SessionManager {
     for (const [id, session] of this.#agentSessions.entries()) {
       if (!session?.alive || id === keepId) continue;
       if (now - Number(session.launchedAt || 0) < MIN_EVICT_AGE_MS) continue;
-      const codeStr = String(session.profileCode || "").slice(0, 4).padStart(4, "0");
+      const codeStr = normalizeStealthProfileCode(session.profileCode || session.profile?.name || id);
       if (priorityLockedCodes.has(codeStr) || priorityLockedIds.has(id)) continue;
       const codeNum = Number(codeStr);
       if (Number.isInteger(codeNum) && codeNum >= 9000 && codeNum <= 9999) continue;
@@ -3203,14 +3464,20 @@ class SessionManager {
         callerId: resolveSessionCallerId(session),
         supportChatProtected: Boolean(session.supportChatProtected),
       }).tier;
-      const item = { id, tier: sessTier, lastActive: Number(session.lastActivityAt || session.launchedAt || 0), agentOnly: true };
+      const item = {
+        id,
+        tier: sessTier,
+        lastActive: Number(session.lastActivityAt || session.launchedAt || 0),
+        launchedAt: Number(session.launchedAt || 0),
+        agentOnly: true,
+      };
       if (lockedCodes.has(codeStr) || isExemptActiveChatOrTaskSession(session)) lockedHeadlessSessions.push(item);
       else headlessSessions.push(item);
     }
     for (const [id, session] of this.#sessions.entries()) {
       if (!session?.alive || id === keepId || session.headless !== true) continue;
       if (now - Number(session.launchedAt || 0) < MIN_EVICT_AGE_MS) continue;
-      const codeStr = String(session.profileCode || "").slice(0, 4).padStart(4, "0");
+      const codeStr = normalizeStealthProfileCode(session.profileCode || session.profile?.name || id);
       if (priorityLockedCodes.has(codeStr) || priorityLockedIds.has(id)) continue;
       const codeNum = Number(codeStr);
       if (
@@ -3228,7 +3495,13 @@ class SessionManager {
         callerId: resolveSessionCallerId(session),
         supportChatProtected: Boolean(session.supportChatProtected),
       }).tier;
-      const item = { id, tier: sessTier, lastActive: Number(session.lastActivityAt || session.launchedAt || 0), agentOnly: false };
+      const item = {
+        id,
+        tier: sessTier,
+        lastActive: Number(session.lastActivityAt || session.launchedAt || 0),
+        launchedAt: Number(session.launchedAt || 0),
+        agentOnly: false,
+      };
       if (lockedCodes.has(codeStr) || isExemptActiveChatOrTaskSession(session)) lockedHeadlessSessions.push(item);
       else headlessSessions.push(item);
     }
@@ -3237,11 +3510,13 @@ class SessionManager {
     headlessSessions.sort(sortByPriorityEvict);
     lockedHeadlessSessions.sort(sortByPriorityEvict);
 
-    const SOFT_HEADLESS_WATERMARK = Math.max(16, Math.round(MAX_CONCURRENT_HEADLESS * 0.65));
+    const SOFT_HEADLESS_WATERMARK = Math.max(16, Math.round(MAX_CONCURRENT_HEADLESS * 0.85));
     const totalRunningHeadless = headlessSessions.length + lockedHeadlessSessions.length;
     if (totalRunningHeadless >= SOFT_HEADLESS_WATERMARK) {
       const idleBgCandidates = headlessSessions.filter(
-        (x) => x.tier >= PRIORITY_TIERS.BACKGROUND && now - x.lastActive >= 45_000,
+        (x) =>
+          x.tier >= PRIORITY_TIERS.BACKGROUND &&
+          (now - x.lastActive >= 25_000 || (x.launchedAt > 0 && now - x.launchedAt >= 180_000)),
       );
       const trimCount = Math.min(idleBgCandidates.length, totalRunningHeadless - SOFT_HEADLESS_WATERMARK + 1);
       for (const item of idleBgCandidates.slice(0, trimCount)) {
@@ -3290,6 +3565,13 @@ class SessionManager {
         const liveHeadedPid = !shadowLane && userDataDir ? findLiveHeadedBrowserPidNative(userDataDir) : 0;
         const headless = liveHeadedPid > 0 ? false : Boolean(r.headless);
         const focusOnly = !ctx;
+        if (focusOnly && !headless && !shadowLane && userDataDir) {
+          const sc = readSidecarPid(userDataDir);
+          if (sc?.headless === true && liveHeadedPid === 0) {
+            this.#deferredAgentTasks.delete(id);
+            continue;
+          }
+        }
         targetMap.set(id, {
           context: ctx,
           userDataDir,
@@ -3412,6 +3694,14 @@ class SessionManager {
     const page = pages[0];
     if (!page) return { ok: false, reason: "no-page" };
 
+    if (session.debugPort > 0 && findLiveHeadedBrowserPidNative(session.userDataDir, { forceFresh: true }) === 0) {
+      const sc = readSidecarPid(session.userDataDir);
+      const cdpVer = await fetchCdpVersion(session.debugPort).catch(() => null);
+      if (sc?.headless === true || /HeadlessChrome/i.test(String(cdpVer?.Browser || ""))) {
+        return { ok: false, reason: "headless-or-no-window" };
+      }
+    }
+
     try {
       await page.bringToFront();
       const cdp = await session.context.newCDPSession(page);
@@ -3529,6 +3819,7 @@ module.exports = {
   isSidecarPidDefinitelyDead,
   prepareProfileForLaunch,
   shouldSkipOrphanProbe,
+  isSupportChatProtectedSession,
   isExemptActiveChatOrTaskSession,
   isReapableHeadlessCode,
   HEADLESS_ACTIVE_TASK_IDLE_TTL_MS,

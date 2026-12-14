@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld("stealthApi", {
   setVaultUserScope: (payload) => invoke("vault:setUserScope", payload),
   getVaultUserScope: () => invoke("vault:getUserScope"),
   hubAuthFetch: (payload) => invoke("hubAuth:fetch", payload),
+  hubAuthDiagnose: () => invoke("hubAuth:diagnose"),
   openDataFolder: () => invoke("app:openDataFolder"),
   readLifecycleLog: (payload) => invoke("app:readLifecycleLog", payload),
   openProfilesFolder: () => invoke("app:openProfilesFolder"),

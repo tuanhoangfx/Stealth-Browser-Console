@@ -568,7 +568,7 @@ function classifyHistoryActor(
 
 function resolveHistoryLeadingEmoji(entry: RunHistoryItem, field: StealthHistoryFieldKey): string {
   if (entry.status === "failed") return "❌";
-  if (entry.status === "running") return "⏳";
+  if (entry.status === "running") return field === "headless" ? "👻" : "🟢";
   if (field === "headless") return "👻";
   if (field === "profile") return "▶️";
   if (field === "open-url") return "🌐";

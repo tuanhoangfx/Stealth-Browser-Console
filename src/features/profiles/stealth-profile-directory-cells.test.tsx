@@ -95,6 +95,22 @@ describe("renderStealthProfileDirectoryBodyCell action", () => {
     expect(html).toContain("hub-directory-popover-anchor");
   });
 
+  it("renders Run with 👻 emoji when status is running with headless=false and headlessReasons has the profile even if runningHeadlessIds is empty", () => {
+    const isolatedHeadless = { id: "uuid-1113", name: "1113", status: "running", headless: false } as ProfileRow;
+    const html = renderToStaticMarkup(
+      renderStealthProfileDirectoryBodyCell(statusCol, isolatedHeadless, "", {
+        runningHeadlessIds: new Set(),
+        headlessReasons: { "1113": "Active Agent Lock (PID 28640) · Elapsed: 1m 51s" },
+      })!,
+    );
+    const label = html.match(/hub-directory-icon-cell__label[^>]*>(.*?)<\/span>/)?.[1] ?? "";
+    expect(label).toContain("Run");
+    expect(html).toContain("👻");
+    expect(html).toContain("hub-directory-popover-anchor");
+    expect(html).toContain("agent headless active");
+    expect(html).not.toContain("protected user active");
+  });
+
   it("renders Stop with Lock indicator when profile is open in Protected User Headed mode", () => {
     const userHeaded = { id: "0009", name: "0009", status: "running", headless: false } as ProfileRow;
     const html = renderToStaticMarkup(

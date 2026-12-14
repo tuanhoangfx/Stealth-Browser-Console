@@ -5,6 +5,7 @@ const {
   mergeLocalAndWorkerSessions,
   refreshWorkerSessionsSnapshot,
   getCachedWorkerSessions,
+  getCachedWorkerQueues,
   hasFreshWorkerSessionsSnapshot,
   _resetWorkerSessionsBridgeCacheForTest,
 } = require("./worker-sessions-bridge.cjs");
@@ -56,6 +57,20 @@ describe("worker-sessions-bridge", () => {
       assert.equal(hasFreshWorkerSessionsSnapshot(), true);
       _resetWorkerSessionsBridgeCacheForTest();
       assert.equal(hasFreshWorkerSessionsSnapshot(), false);
+
+      await refreshWorkerSessionsSnapshot({
+        force: true,
+        fetcher: async () => ({
+          sessions: [{ id: "p-0133", name: "0133", headless: true }],
+          deferredAgentQueue: [{ profileId: "p-8000", code: "8000", reason: "user_interactive_session" }],
+          waitingHeadlessQueue: [{ profileId: "p-0134", code: "0134", sinceMs: Date.now(), reason: "Launching Headless (run-scheduler)" }],
+        }),
+      });
+      const queues = getCachedWorkerQueues({ triggerRefresh: false });
+      assert.equal(queues.deferredAgentQueue.length, 1);
+      assert.equal(queues.deferredAgentQueue[0].code, "8000");
+      assert.equal(queues.waitingHeadlessQueue.length, 1);
+      assert.equal(queues.waitingHeadlessQueue[0].code, "0134");
     } finally {
       if (prev === undefined) delete process.env.STEALTH_ENABLE_WORKER_SESSIONS_BRIDGE_IN_TEST;
       else process.env.STEALTH_ENABLE_WORKER_SESSIONS_BRIDGE_IN_TEST = prev;

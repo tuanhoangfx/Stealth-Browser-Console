@@ -315,6 +315,48 @@ function test(name, fn) {
     assert.strictEqual(okPayload.packagedRuntime.ok, true);
     assert.strictEqual(okPayload.packagedRuntime.cloakbrowserUnpacked, true);
     assert.ok(Array.isArray(okPayload.packagedRuntime.missing));
+    assert.strictEqual(typeof okPayload.vaultHealth?.ok, "boolean");
+    assert.strictEqual(typeof okPayload.vaultHealth?.walBytes, "number");
+    assert.strictEqual(typeof okPayload.vaultHealth?.mirrorTotalBytes, "number");
+    assert.strictEqual(typeof okPayload.vaultHealth?.staleTempFiles, "number");
+
+    const { getExtensionsStatus } = require("./lib/extensions-status.cjs");
+    const extStatus = getExtensionsStatus(require("node:os").tmpdir(), { forceRefresh: true });
+    assert.strictEqual(typeof extStatus.vaultHealth?.ok, "boolean");
+    assert.strictEqual(typeof extStatus.vaultHealth?.mirrorTotalBytes, "number");
+
+    const { buildRoutes } = require("./api-routes.cjs");
+    const built = buildRoutes({
+      sessionManager: { listRunning: () => [], getLaunchSchedulerStats: () => ({ queued: 0 }) },
+      profileService: {},
+      jobQueue: {},
+      userDataRoot: require("node:os").tmpdir(),
+      send: { json: (_r, code, d) => ({ code, d }) },
+    });
+    const sysHealthRoute = built.routes.find((r) => r.method === "GET" && r.pattern.test("/api/health"));
+    assert.ok(sysHealthRoute, "system.health GET /api/health route must be registered in buildRoutes");
+    const out = sysHealthRoute.handler({
+      res: {},
+      body: { ok: true, product: "P0003", seedTag: "hot-test" },
+      send: { json: (_r, code, d) => ({ code, d }) },
+    });
+    assert.strictEqual(out.code, 200);
+    assert.strictEqual(out.d.seedTag, "hot-test");
+    assert.strictEqual(typeof out.d.vaultHealth?.ok, "boolean");
+    assert.strictEqual(typeof out.d.runtimeTelemetry, "object");
+
+    const vaultMaintRoute = built.routes.find(
+      (r) => r.method === "POST" && r.pattern.test("/api/system/vault-maintenance"),
+    );
+    assert.ok(vaultMaintRoute, "system.vaultMaintenance POST /api/system/vault-maintenance must be registered");
+    const maintOut = vaultMaintRoute.handler({
+      res: {},
+      body: { minWalBytes: 999999999 },
+      send: { json: (_r, code, d) => ({ code, d }) },
+    });
+    assert.strictEqual(maintOut.code, 200);
+    assert.strictEqual(maintOut.d.ok, true);
+    assert.strictEqual(typeof maintOut.d.vaultHealth?.ok, "boolean");
 
     const degradedPayload = buildHealthPayload({
       apiPort: 6003,
@@ -422,6 +464,619 @@ function test(name, fn) {
     } finally {
       await new Promise((resolve) => srv.close(resolve));
       try { require("./lib/android-bridge-loader.cjs").invalidateAndroidStealthBridgeWorker(); } catch {}
+    }
+  });
+
+  console.log("catalog/profile stats 3-way parity & G1 auto-prune:");
+  await test("pruneAndReadG1SessionsFile prunes dead-PID and expired G1 sessions from disk", () => {
+    const fs = require("node:fs");
+    const os = require("node:os");
+    const path = require("node:path");
+    const { pruneAndReadG1SessionsFile } = require("./lib/waiting-agent-profiles.cjs");
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-g1-prune-"));
+    const fp = path.join(tmpDir, "g1-family-unlock-sessions.json");
+    const now = Date.UTC(2026, 11, 8, 15, 0, 0);
+    try {
+      fs.writeFileSync(
+        fp,
+        JSON.stringify(
+          {
+            updatedAt: new Date(now).toISOString(),
+            sessions: [
+              {
+                id: "daemon-services:g1-unlock:OD-LIVE:live@gmail.com",
+                orderId: "ord-live",
+                targetEmail: "live@gmail.com",
+                profileCode: "0031",
+                pid: 4242,
+                stage: "waiting_customer_verify",
+                status: "running",
+                updatedAt: new Date(now - 5 * 60_000).toISOString(),
+              },
+              {
+                id: "daemon-services:g1-unlock:OD-DEAD:dead@gmail.com",
+                orderId: "ord-dead",
+                targetEmail: "dead@gmail.com",
+                profileCode: "0087",
+                pid: 999999,
+                stage: "sent_opening",
+                status: "running",
+                updatedAt: new Date(now - 60 * 60_000).toISOString(),
+              },
+              {
+                id: "daemon-services:g1-unlock:OD-OLD:old@gmail.com",
+                orderId: "ord-old",
+                targetEmail: "old@gmail.com",
+                profileCode: "0078",
+                pid: 4242,
+                stage: "sent_opening",
+                status: "running",
+                updatedAt: new Date(now - 3 * 3600_000).toISOString(),
+              },
+              {
+                id: "daemon-services:g1-unlock:OD-DONE-OLD:done@gmail.com",
+                orderId: "ord-done-old",
+                targetEmail: "done@gmail.com",
+                profileCode: "0032",
+                pid: 999999,
+                stage: "completed",
+                status: "verified",
+                updatedAt: new Date(now - 7 * 3600_000).toISOString(),
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+
+      const kept = pruneAndReadG1SessionsFile(fp, {
+        now,
+        isPidAliveFn: (pid) => Number(pid) === 4242,
+      });
+      assert.strictEqual(kept.length, 1);
+      assert.strictEqual(kept[0].orderId, "ord-live");
+      const onDisk = JSON.parse(fs.readFileSync(fp, "utf8"));
+      assert.strictEqual(onDisk.sessions.length, 1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  await test("/api/profiles/stats and /api/catalog/stats keep 3-way parity with /api/sessions/running and status filters", async () => {
+    const fs = require("node:fs");
+    const os = require("node:os");
+    const path = require("node:path");
+    const { openDatabase, closeDatabase } = require("./db/init.cjs");
+    const profileService = require("./db/profile-service.cjs");
+    const { buildProfileRoutes } = require("./routes/profile-routes.cjs");
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-stats-parity-"));
+    const prevBridgeDisable = process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE;
+    process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE = "1";
+    try {
+      await openDatabase(tmpRoot);
+      const pHeaded = profileService.createProfile({ name: "7401", note: "headed" });
+      const pHeadless1 = profileService.createProfile({ name: "7402", note: "headless-1" });
+      const pWaiting = profileService.createProfile({ name: "7403", note: "waiting" });
+      const pHeadless2 = profileService.createProfile({ name: "9891", note: "headless-9xxx" });
+      profileService.createProfile({ name: "9892", note: "closed-9xxx" });
+
+      profileService.setProfileStatus(pHeaded.id, "running", { headless: false });
+      profileService.setProfileStatus(pHeadless1.id, "running", { headless: true });
+      profileService.setProfileStatus(pHeadless2.id, "running", { headless: true });
+
+      const mockSessions = [
+        { id: pHeaded.id, profileId: pHeaded.id, name: "7401", headless: false, shadowLane: false },
+        { id: pHeadless1.id, profileId: pHeadless1.id, name: "7402", headless: true, shadowLane: false, callerId: "agent:run-scheduler" },
+        { id: pHeadless2.id, profileId: pHeadless2.id, name: "9891", headless: true, shadowLane: false, callerId: "agent:smoke-client" },
+      ];
+      const mockSessionManager = {
+        listRunning: () => mockSessions,
+        isRunning: (id) => mockSessions.some((s) => s.id === id),
+        isUserInteractiveSession: (id) => id === pHeaded.id,
+        reconcileActiveStatuses: () => false,
+        listDeferredAgentTasks: () => [],
+      };
+      const mockJobQueue = {
+        list: () => [{ status: "queued", type: "open-url", payload: { profileId: pWaiting.id, workflowId: "parity-check" } }],
+      };
+
+      const routes = buildProfileRoutes({
+        sessionManager: mockSessionManager,
+        profileService,
+        jobQueue: mockJobQueue,
+        userDataRoot: tmpRoot,
+        send: {
+          json: (_res, code, body) => ({ code, body }),
+          rawJsonBuffer: (_res, code, buf) => ({ code, body: JSON.parse(buf.toString("utf8")) }),
+        },
+        lockGuards: { isCodePriorityLocked: () => false, readActivePriorityLockedCodes: () => [] },
+        runtimeHelpers: { patchProfileHandler: () => {} },
+      });
+
+      const matchAndInvoke = async (rawPath) => {
+        const u = new URL(`http://127.0.0.1:6003${rawPath}`);
+        for (const r of routes) {
+          if (r.method !== "GET") continue;
+          const m = u.pathname.match(r.pattern);
+          if (!m) continue;
+          return r.handler({ params: m, query: u.searchParams, res: {}, req: { headers: {} } });
+        }
+        throw new Error(`No GET route matched ${rawPath}`);
+      };
+
+      const catalogStatsRes = await matchAndInvoke("/api/catalog/stats");
+      const profileStatsRes = await matchAndInvoke("/api/profiles/stats");
+      assert.strictEqual(catalogStatsRes.code, 200);
+      assert.strictEqual(profileStatsRes.code, 200);
+      assert.strictEqual(profileStatsRes.body.ok, true);
+
+      const stats = profileStatsRes.body.stats;
+      const runningSessRes = await matchAndInvoke("/api/sessions/running?localOnly=1");
+      const filterRunningRes = await matchAndInvoke("/api/profiles?status=running&limit=100");
+      const filterHeadlessRes = await matchAndInvoke("/api/profiles?status=headless&limit=100");
+      const filterWaitingRes = await matchAndInvoke("/api/profiles?status=waiting&limit=100");
+
+      const sessList = runningSessRes.body.sessions || [];
+      const sessionsHeadedCount = sessList.filter((s) => !s.headless && !s.shadowLane).length;
+      const sessionsHeadlessCount = sessList.filter((s) => s.headless || s.shadowLane).length;
+
+      assert.strictEqual(stats.headedRunning, 1);
+      assert.strictEqual(stats.headedRunning, filterRunningRes.body.total);
+      assert.strictEqual(stats.headedRunning, sessionsHeadedCount);
+      assert.strictEqual(stats.headlessRunning, 2);
+      assert.strictEqual(stats.headlessRunning, filterHeadlessRes.body.total);
+      assert.strictEqual(stats.headlessRunning, sessionsHeadlessCount);
+      assert.strictEqual(stats.headlessRunning, stats.runningHeadlessIds.length);
+      assert.strictEqual(stats.headlessRunning, stats.runningHeadlessCodes.length);
+      assert.strictEqual(stats.deferred, 1);
+      assert.strictEqual(stats.deferred, filterWaitingRes.body.total);
+      assert.strictEqual(stats.deferred, stats.waitingCodes.length);
+      assert.strictEqual(stats.running, stats.headedRunning + stats.headlessRunning);
+      assert.strictEqual(stats.total, stats.closed + stats.opening + stats.running + stats.failed);
+      assert.deepStrictEqual(catalogStatsRes.body.stats.runningHeadlessCodes, stats.runningHeadlessCodes);
+    } finally {
+      closeDatabase();
+      if (prevBridgeDisable === undefined) delete process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE;
+      else process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE = prevBridgeDisable;
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  await test("POST /api/sessions/close-all with codes closes only matching headless sessions and protects headed & 8xxx", async () => {
+    const { buildProfileRoutes } = require("./routes/profile-routes.cjs");
+    const closedTargets = [];
+    let runningRows = [
+      { id: "id-7401", name: "7401", headless: false, shadowLane: false },
+      { id: "id-7402", name: "7402", headless: true, shadowLane: false },
+      { id: "id-9891", name: "9891", headless: true, shadowLane: false },
+      { id: "id-8001", name: "8001", headless: true, shadowLane: false },
+    ];
+    const routes = buildProfileRoutes({
+      sessionManager: {
+        listRunning: () => runningRows,
+        isRunning: (id) => runningRows.some((r) => r.id === id),
+        close: async (id, opts) => {
+          closedTargets.push({ id, opts });
+          runningRows = runningRows.filter((r) => r.id !== id);
+          return { ok: true, status: "closed", id };
+        },
+        closeAll: async () => {
+          throw new Error("should not call unfiltered closeAll when codes are specified");
+        },
+        reconcileActiveStatuses: () => false,
+      },
+      profileService: {
+        getProfile: () => null,
+        listProfilesLite: () => [],
+      },
+      jobQueue: new JobQueue(),
+      userDataRoot: "",
+      send: {
+        json: (_res, code, body) => ({ code, body }),
+      },
+      lockGuards: {
+        isCodePriorityLocked: () => false,
+        readActivePriorityLockedCodes: () => new Set(["7402"]),
+      },
+      runtimeHelpers: { patchProfileHandler: () => {} },
+    });
+    const closeAllRoute = routes.find((r) => r.id === "sessions.closeAll");
+    assert.ok(closeAllRoute, "missing sessions.closeAll route");
+    const out = await closeAllRoute.handler({
+      body: { codes: ["7402", "8001", "7401"], headlessOnly: true, forcePriority: true },
+      res: {},
+      req: { headers: {} },
+    });
+    assert.strictEqual(out.code, 200);
+    assert.strictEqual(out.body.ok, true);
+    assert.strictEqual(out.body.count, 1);
+    assert.deepStrictEqual(out.body.ids, ["id-7402"]);
+    assert.strictEqual(closedTargets.length, 1);
+    assert.strictEqual(closedTargets[0].id, "id-7402");
+    assert.strictEqual(closedTargets[0].opts.forcePriority, true);
+    assert.deepStrictEqual(
+      runningRows.map((r) => r.name),
+      ["7401", "9891", "8001"],
+    );
+  });
+
+  await test("/api/profiles/stats includes listWaitingHeadlessLaunches and filters phantom deferred tasks", async () => {
+    const fs = require("node:fs");
+    const os = require("node:os");
+    const path = require("node:path");
+    const { openDatabase, closeDatabase } = require("./db/init.cjs");
+    const profileService = require("./db/profile-service.cjs");
+    const { buildProfileRoutes } = require("./routes/profile-routes.cjs");
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-wait-queue-"));
+    const prevBridgeDisable = process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE;
+    process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE = "1";
+    try {
+      await openDatabase(tmpRoot);
+      const pWaitingSlot = profileService.createProfile({ name: "7411", note: "waiting-slot" });
+      const pPhantomHeaded = profileService.createProfile({ name: "7412", note: "phantom-not-headed" });
+      const pRealHeaded = profileService.createProfile({ name: "7413", note: "real-headed" });
+
+      profileService.setProfileStatus(pRealHeaded.id, "running", { headless: false });
+
+      const mockSessions = [
+        { id: pRealHeaded.id, profileId: pRealHeaded.id, name: "7413", headless: false, shadowLane: false },
+      ];
+      const nowMs = Date.now();
+      const mockSessionManager = {
+        listRunning: () => mockSessions,
+        isRunning: (id) => id === pRealHeaded.id,
+        isUserInteractiveSession: (id) => id === pRealHeaded.id,
+        reconcileActiveStatuses: () => false,
+        listWaitingHeadlessLaunches: () => [
+          {
+            profileId: pWaitingSlot.id,
+            code: "7411",
+            sinceMs: nowMs - 2000,
+            reason: "Launching Headless (run-muse-fleet)",
+            callerId: "agent:run-muse-fleet",
+          },
+        ],
+        listDeferredAgentTasks: () => [
+          { profileId: pPhantomHeaded.id, code: "7412", reason: "stale_phantom_not_headed" },
+          { profileId: pRealHeaded.id, code: "7413", reason: "user_interactive_session" },
+        ],
+      };
+
+      const routes = buildProfileRoutes({
+        sessionManager: mockSessionManager,
+        profileService,
+        jobQueue: { list: () => [] },
+        userDataRoot: tmpRoot,
+        send: {
+          json: (_res, code, body) => ({ code, body }),
+          rawJsonBuffer: (_res, code, buf) => ({ code, body: JSON.parse(buf.toString("utf8")) }),
+        },
+        lockGuards: { isCodePriorityLocked: () => false, readActivePriorityLockedCodes: () => [] },
+        runtimeHelpers: { patchProfileHandler: () => {} },
+      });
+
+      const matchAndInvoke = async (rawPath) => {
+        const u = new URL(`http://127.0.0.1:6003${rawPath}`);
+        for (const r of routes) {
+          if (r.method !== "GET") continue;
+          const m = u.pathname.match(r.pattern);
+          if (!m) continue;
+          return r.handler({ params: m, query: u.searchParams, res: {}, req: { headers: {} } });
+        }
+        throw new Error(`No GET route matched ${rawPath}`);
+      };
+
+      const runningRes = await matchAndInvoke("/api/sessions/running?localOnly=1");
+      assert.strictEqual(runningRes.code, 200);
+      assert.strictEqual(runningRes.body.waitingHeadlessQueue.length, 1);
+      assert.strictEqual(runningRes.body.waitingHeadlessQueue[0].code, "7411");
+
+      const statsRes = await matchAndInvoke("/api/profiles/stats?force=1");
+      const filterWaitingRes = await matchAndInvoke("/api/profiles?status=waiting&limit=100");
+      assert.strictEqual(statsRes.code, 200);
+      const stats = statsRes.body.stats;
+      assert.strictEqual(stats.headedRunning, 1);
+      assert.strictEqual(stats.headlessRunning, 0);
+      assert.strictEqual(stats.deferred, 2);
+      assert.strictEqual(stats.deferred, filterWaitingRes.body.total);
+      assert.strictEqual(stats.waitingCodes.includes("7411"), true);
+      assert.strictEqual(stats.waitingCodes.includes("7413"), true);
+      assert.strictEqual(stats.waitingCodes.includes("7412"), false);
+    } finally {
+      closeDatabase();
+      if (prevBridgeDisable === undefined) delete process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE;
+      else process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE = prevBridgeDisable;
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  await test("collectWaitingAgentHeadlessState & sessions.closeAll support 10001-10020 mirror and ext-pid-*", async () => {
+    const fs = require("node:fs");
+    const os = require("node:os");
+    const path = require("node:path");
+    const { openDatabase, closeDatabase } = require("./db/init.cjs");
+    const profileService = require("./db/profile-service.cjs");
+    const { buildProfileRoutes } = require("./routes/profile-routes.cjs");
+    const { collectWaitingAgentHeadlessState } = require("./lib/waiting-agent-profiles.cjs");
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-ext-mirror-"));
+    const prevBridgeDisable = process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE;
+    process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE = "1";
+    try {
+      await openDatabase(tmpRoot);
+      const p10012 = profileService.createProfile({ name: "10012", note: "mirror-0012" });
+      profileService.setProfileStatus(p10012.id, "running", { headless: true });
+
+      const nowMs = Date.now();
+      const closedList = [];
+      const killedPids = [];
+      const mockSessionManager = {
+        listRunning: () => [
+          {
+            id: p10012.id,
+            profileId: p10012.id,
+            name: "10012",
+            headless: true,
+            shadowLane: false,
+            pid: 44444,
+            launchedAt: nowMs - 12_000,
+          },
+        ],
+        isRunning: (id) => id === p10012.id,
+        isUserInteractiveSession: () => false,
+        reconcileActiveStatuses: () => false,
+        close: async (id) => {
+          closedList.push(id);
+          return { ok: true, id, status: "closed" };
+        },
+        closeAll: async () => ({ ok: true }),
+      };
+
+      const waitState = collectWaitingAgentHeadlessState({
+        force: true,
+        skipWorkerBridge: true,
+        skipDiskState: true,
+        sessionManager: mockSessionManager,
+        externalHeadlessRoots: [
+          {
+            pid: 57984,
+            ppid: 18516,
+            exe: "chrome-headless-shell.exe",
+            launchedAt: nowMs - 25_000,
+            callerLabel: "External Fleet (appeal-antigravity-tos-fleet)",
+          },
+        ],
+      });
+      assert.strictEqual(waitState.runningHeadlessCodes.includes("10012"), true);
+      assert.strictEqual(waitState.runningHeadlessCodes.includes("ext-pid-57984"), true);
+      assert.strictEqual(waitState.runningHeadlessIds.includes("ext-pid-57984"), false);
+      assert.strictEqual(
+        waitState.headlessReasons["10012"].startsWith("Personal Agent Mirror Pool (10001–10020)"),
+        true,
+      );
+      assert.strictEqual(
+        waitState.headlessReasons["ext-pid-57984"].startsWith("External Fleet (appeal-antigravity-tos-fleet)"),
+        true,
+      );
+
+      const routes = buildProfileRoutes({
+        sessionManager: mockSessionManager,
+        profileService,
+        jobQueue: { list: () => [] },
+        userDataRoot: tmpRoot,
+        send: {
+          json: (_res, code, body) => ({ code, body }),
+          rawJsonBuffer: (_res, code, buf) => ({ code, body: JSON.parse(buf.toString("utf8")) }),
+        },
+        lockGuards: { isCodePriorityLocked: () => false, readActivePriorityLockedCodes: () => new Set() },
+        runtimeHelpers: { patchProfileHandler: () => {} },
+        listExternalHeadlessRoots: () => [
+          {
+            pid: 57984,
+            ppid: 18516,
+            exe: "chrome-headless-shell.exe",
+            callerLabel: "External Fleet (appeal-antigravity-tos-fleet)",
+          },
+        ],
+        terminateProcessTree: (pids) => {
+          killedPids.push(...pids);
+          return pids.length;
+        },
+      });
+
+      const closeAllRoute = routes.find((r) => r.id === "sessions.closeAll");
+      assert.ok(closeAllRoute);
+      const res = await closeAllRoute.handler({
+        params: [],
+        query: new URLSearchParams(),
+        res: {},
+        req: { headers: { "x-stealth-agent-smoke": "1" } },
+        body: { headlessOnly: true, codes: ["0012", "ext-pid-57984"] },
+      });
+      assert.strictEqual(res.code, 200);
+      assert.strictEqual(closedList.includes(p10012.id), true);
+      assert.strictEqual(killedPids.includes(57984), true);
+      assert.strictEqual(res.body.ids.includes(p10012.id), true);
+      assert.strictEqual(res.body.ids.includes("ext-pid-57984"), true);
+
+      // Verify closed profiles drop stale piggyback waiting logs & stale DB 'running' run entries
+      const pClosed = profileService.createProfile({ name: "0002", note: "closed-stale" });
+      profileService.setProfileStatus(pClosed.id, "running", { headless: true });
+      profileService.insertRun({
+        id: "run-stale-0002",
+        profileId: pClosed.id,
+        workflow: "headless-launch",
+        targetUrl: "https://www.google.com/",
+        status: "running",
+        startedAt: new Date(nowMs - 600_000).toISOString(),
+        finishedAt: new Date(nowMs - 599_000).toISOString(),
+        durationMs: 1000,
+        logsJson: "[]",
+      });
+      global.__stealthPiggybackActivityLogs = {
+        "0002": {
+          code: "0002",
+          text: "⏳ Deferred: Ready for Headless retry after window close",
+          stage: "waiting",
+          source: "state-piggyback",
+          updatedAt: new Date(nowMs - 30_000).toISOString(),
+          history: [{ text: "⏳ Deferred: Ready for Headless retry after window close", at: new Date(nowMs - 30_000).toISOString() }],
+        },
+      };
+      const refreshedState = collectWaitingAgentHeadlessState({
+        force: true,
+        skipWorkerBridge: true,
+        skipDiskState: true,
+        sessionManager: { listRunning: () => [], isRunning: () => false, isUserInteractiveSession: () => false },
+      });
+      assert.strictEqual(Boolean(refreshedState.activityLogs["0002"]), false);
+      const runsAfter = profileService.listRuns(10);
+      const staleRun = runsAfter.find((r) => r.id === "run-stale-0002");
+      assert.strictEqual(staleRun?.status, "success");
+      assert.strictEqual(staleRun?.liveProfileStatus, "closed");
+    } finally {
+      closeDatabase();
+      if (prevBridgeDisable === undefined) delete process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE;
+      else process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE = prevBridgeDisable;
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  await test("waiting-batch route, boost queue-head promotion, headedReasons, and run-account-automation route", async () => {
+    const fs = require("node:fs");
+    const os = require("node:os");
+    const path = require("node:path");
+    const { openDatabase, closeDatabase } = require("./db/init.cjs");
+    const profileService = require("./db/profile-service.cjs");
+    const { buildProfileRoutes } = require("./routes/profile-routes.cjs");
+    const {
+      upsertAgentWaitingBatch,
+      boostWaitingAgentProfile,
+      collectWaitingAgentHeadlessState,
+    } = require("./lib/waiting-agent-profiles.cjs");
+
+    const p0002DataDir = "E:\\Dev\\Tool\\P0002-Social-Hub\\data";
+    const waitingFile = path.join(p0002DataDir, "agent-waiting-profiles.json");
+    const boostFile = path.join(p0002DataDir, "priority-boost-profiles.json");
+    const prevWaitingRaw = fs.existsSync(waitingFile) ? fs.readFileSync(waitingFile, "utf8") : null;
+    const prevBoostRaw = fs.existsSync(boostFile) ? fs.readFileSync(boostFile, "utf8") : null;
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-batch-route-"));
+    const prevBridgeDisable = process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE;
+    process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE = "1";
+
+    try {
+      await openDatabase(tmpRoot);
+      const p0135 = profileService.createProfile({ name: "0135", note: "headed-user" });
+      profileService.createProfile({ name: "7501", note: "q1" });
+      profileService.createProfile({ name: "7502", note: "q2" });
+      profileService.setProfileStatus(p0135.id, "running", { headless: false });
+
+      const routes = buildProfileRoutes({
+        jobQueue: { list: () => [] },
+        profileService,
+        userDataRoot: tmpRoot,
+        send: {
+          json: (_res, code, body) => ({ code, body }),
+          rawJsonBuffer: (_res, code, buf) => ({ code, body: JSON.parse(buf.toString("utf8")) }),
+        },
+        lockGuards: { isCodePriorityLocked: () => false, readActivePriorityLockedCodes: () => new Set() },
+        runtimeHelpers: { patchProfileHandler: () => {} },
+        sessionManager: {
+          listRunning: () => [
+            {
+              id: p0135.id,
+              profileId: p0135.id,
+              name: "0135",
+              headless: false,
+              shadowLane: false,
+              pid: 51234,
+              debugPort: 59135,
+              launchedAt: Date.now() - 45_000,
+            },
+          ],
+          isRunning: (id) => id === p0135.id,
+          isUserInteractiveSession: (id) => id === p0135.id,
+          reconcileActiveStatuses: () => false,
+          close: async () => ({ ok: true }),
+          closeAll: async () => ({ ok: true }),
+        },
+      });
+
+      const waitingBatchRoute = routes.find((r) => r.id === "profiles.waiting-batch");
+      const automationRoute = routes.find((r) => r.id === "profiles.run-account-automation");
+      assert.ok(waitingBatchRoute);
+      assert.ok(automationRoute);
+
+      const batchHttpRes = await waitingBatchRoute.handler({
+        params: [],
+        query: new URLSearchParams(),
+        res: {},
+        req: { headers: {} },
+        body: {
+          batchKey: "test-api-routes-waiting",
+          codes: ["7501", "7502"],
+          label: "⏳ Queue (test-api-routes-waiting)",
+          ttlMs: 300_000,
+        },
+      });
+      assert.strictEqual(batchHttpRes.code, 200);
+      assert.strictEqual(batchHttpRes.body.ok, true);
+      assert.deepStrictEqual(batchHttpRes.body.codes, ["7501", "7502"]);
+      assert.strictEqual(typeof upsertAgentWaitingBatch, "function");
+
+      const boostOut = boostWaitingAgentProfile("7502");
+      assert.strictEqual(boostOut.ok, true);
+      const afterBoostJson = JSON.parse(fs.readFileSync(waitingFile, "utf8"));
+      assert.strictEqual(afterBoostJson.batches["test-api-routes-waiting"].codes[0], "7502");
+
+      const stats = profileService.getCatalogStats({
+        force: true,
+        waitingState: collectWaitingAgentHeadlessState({
+          force: true,
+          skipWorkerBridge: true,
+          sessionManager: {
+            listRunning: () => [
+              {
+                id: p0135.id,
+                profileId: p0135.id,
+                name: "0135",
+                headless: false,
+                shadowLane: false,
+                pid: 51234,
+                debugPort: 59135,
+                launchedAt: Date.now() - 45_000,
+              },
+            ],
+            isRunning: (id) => id === p0135.id,
+            isUserInteractiveSession: (id) => id === p0135.id,
+            reconcileActiveStatuses: () => false,
+          },
+        }),
+      });
+      assert.strictEqual(stats.headedRunning, 1);
+      assert.strictEqual(stats.headedRunningCodes.includes("0135"), true);
+      assert.ok(String(stats.headedReasons["0135"] || "").includes("Port 59135"));
+      assert.strictEqual(stats.waitingCodes.includes("7502"), true);
+    } finally {
+      closeDatabase();
+      if (prevWaitingRaw === null) {
+        if (fs.existsSync(waitingFile)) fs.unlinkSync(waitingFile);
+      } else {
+        fs.writeFileSync(waitingFile, prevWaitingRaw, "utf8");
+      }
+      if (prevBoostRaw === null) {
+        if (fs.existsSync(boostFile)) fs.unlinkSync(boostFile);
+      } else {
+        fs.writeFileSync(boostFile, prevBoostRaw, "utf8");
+      }
+      if (prevBridgeDisable === undefined) delete process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE;
+      else process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE = prevBridgeDisable;
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 

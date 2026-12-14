@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /** Wrapper → Electron ABI seed for agent pool 9990–9999 (Stealth must be stopped). */
 import { spawnSync } from "node:child_process";
 import path from "node:path";

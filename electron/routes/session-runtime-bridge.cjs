@@ -161,6 +161,19 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
     /* ignore */
   }
 
+  // Ensure 10001-10020 headless mirror profiles for 0001-0020 exist & have cloned cookies on init
+  if (!sessionManager._personalMirrors100xxSyncedV1 && !process.env.NODE_TEST_CONTEXT) {
+    sessionManager._personalMirrors100xxSyncedV1 = true;
+    setImmediate(() => {
+      try {
+        const { syncAllPersonalMirrors10001To10020 } = require("../lib/agent-personal-mirror-100xx.cjs");
+        syncAllPersonalMirrors10001To10020({ profileService, userDataRoot: resolvedRoot });
+      } catch {
+        /* ignore startup mirror sync error */
+      }
+    });
+  }
+
   // Immediately drain & close any legacy `%TEMP%\p0003-agent-shadow` (`shadowLane: true`) sessions
   // still sitting in the boot-time SessionManager (syncing their cookies back to `D:\StealthBrowser\profiles\<id>`).
   if (!sessionManager._legacyShadowDrainedV1) {
@@ -345,8 +358,25 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
   };
 
   sessionManager.getCdpInfo = async function hotPatchedGetCdpInfo(profileId, opts = {}) {
-    const id = String(profileId || "");
+    let id = String(profileId || "");
     const isAgentCaller = Boolean(opts?.preferAgent || isAgentSmokeLaunch());
+    if (isAgentCaller && process.env.STEALTH_ALLOW_AGENT_ON_USER_HEADED !== "1") {
+      try {
+        const { resolveAgentPersonalMirrorProfile } = require("../lib/agent-personal-mirror-100xx.cjs");
+        const mirror = resolveAgentPersonalMirrorProfile({
+          profileService,
+          userDataRoot: resolvedRoot,
+          id,
+          name: id,
+          isAgentOrHeadless: true,
+        });
+        if (mirror?.redirected && mirror?.profile?.id) {
+          id = String(mirror.profile.id);
+        }
+      } catch {
+        /* ignore */
+      }
+    }
     if (hasLegacyHeadedSession(id)) {
       if (isAgentCaller && process.env.STEALTH_ALLOW_AGENT_ON_USER_HEADED !== "1") {
         sessionManager.enqueueDeferredAgentTask(id, { reason: "agent_cdp_while_user_headed" });
@@ -523,9 +553,26 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
     }
   };
 
-  sessionManager.launch = async function hotPatchedLaunch(profile, opts = {}) {
-    const id = String(profile?.id || "");
+  sessionManager.launch = async function hotPatchedLaunch(profileInput, opts = {}) {
+    let profile = profileInput;
     const isAgentOrHeadless = Boolean(isAgentSmokeLaunch() || profile?.headless === true);
+    if (isAgentOrHeadless && profile) {
+      try {
+        const { resolveAgentPersonalMirrorProfile } = require("../lib/agent-personal-mirror-100xx.cjs");
+        const mirror = resolveAgentPersonalMirrorProfile({
+          profileService,
+          userDataRoot: resolvedRoot,
+          profile,
+          isAgentOrHeadless: true,
+        });
+        if (mirror?.redirected && mirror?.profile) {
+          profile = mirror.profile;
+        }
+      } catch {
+        /* ignore mirror redirect error */
+      }
+    }
+    const id = String(profile?.id || "");
     const callerId = isAgentOrHeadless
       ? normalizeAgentCallerId(profile?.callerId || opts?.callerId || getAgentCallerId() || "agent:inline")
       : "";
@@ -567,6 +614,66 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
     }
     if (!isAgentOrHeadless && hasLegacyHeadedSession(id)) {
       return legacySm.launch(profile, opts);
+    }
+    if (!isAgentOrHeadless && id) {
+      // Preempt :6004 background headless worker holding this profile so User clicking Run
+      // always promotes cleanly to a visible Headed window instead of attaching CDP to headless.
+      if (process.env.STEALTH_AGENT_WORKER !== "1" && !process.env.NODE_TEST_CONTEXT) {
+        try {
+          const { DEFAULT_WORKER_PORT, getCachedWorkerSessions } = require("../lib/worker-sessions-bridge.cjs");
+          let workerMatch = getCachedWorkerSessions({ triggerRefresh: false }).find(
+            (s) => String(s?.id || s?.profileId || "") === id,
+          );
+          if (!workerMatch) {
+            const wResp = await fetch(
+              `http://127.0.0.1:${DEFAULT_WORKER_PORT}/api/sessions/running?localOnly=1`,
+              { signal: AbortSignal.timeout(700) },
+            ).catch(() => null);
+            if (wResp?.ok) {
+              const wJson = await wResp.json().catch(() => null);
+              const wRows = Array.isArray(wJson?.sessions) ? wJson.sessions : Array.isArray(wJson) ? wJson : [];
+              workerMatch = wRows.find((s) => String(s?.id || s?.profileId || "") === id) || null;
+            }
+          }
+          if (workerMatch && workerMatch.headless !== false) {
+            await fetch(
+              `http://127.0.0.1:${DEFAULT_WORKER_PORT}/api/profiles/${encodeURIComponent(id)}/close`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Stealth-Agent-Smoke": "1" },
+                body: JSON.stringify({ forcePriority: true, agentOnly: true }),
+                signal: AbortSignal.timeout(3000),
+              },
+            ).catch(() => null);
+            if (resolvedRoot) {
+              try {
+                const { resolveProfileUserDataDir } = require("../lib/profiles-location.cjs");
+                const { waitForProfileUnlock } = require("../lib/profile-user-data-repair.cjs");
+                const wDir = resolveProfileUserDataDir(resolvedRoot, id);
+                await waitForProfileUnlock(wDir, { timeoutMs: 1800 }).catch(() => false);
+              } catch {
+                /* ignore */
+              }
+            }
+          }
+        } catch {
+          /* non-fatal */
+        }
+      }
+      if (unifiedSm.isRunning(id) && resolvedRoot) {
+        try {
+          const { resolveProfileUserDataDir } = require("../lib/profiles-location.cjs");
+          const { findLiveHeadedBrowserPidNative } = require("../lib/profile-browser-orphan.cjs");
+          const { readSidecarPid } = require("../lib/profile-user-data-repair.cjs");
+          const uDir = resolveProfileUserDataDir(resolvedRoot, id);
+          const sc = readSidecarPid(uDir);
+          if (sc?.headless === true && findLiveHeadedBrowserPidNative(uDir, { forceFresh: true }) === 0) {
+            await unifiedSm.close(id, { force: true, forcePriority: true }).catch(() => undefined);
+          }
+        } catch {
+          /* ignore */
+        }
+      }
     }
     const alreadyRunning = Boolean(id && unifiedSm.isRunning(id));
     if (alreadyRunning) {
@@ -760,9 +867,26 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
     return res;
   };
 
-  sessionManager.ensureAutomationContext = function hotPatchedEnsureAutomationContext(profile, opts = {}) {
-    const id = String(profile?.id || "");
+  sessionManager.ensureAutomationContext = function hotPatchedEnsureAutomationContext(profileInput, opts = {}) {
+    let profile = profileInput;
     const isAgentOrHeadless = Boolean(isAgentSmokeLaunch() || profile?.headless === true || opts?.headless === true);
+    if (isAgentOrHeadless && profile) {
+      try {
+        const { resolveAgentPersonalMirrorProfile } = require("../lib/agent-personal-mirror-100xx.cjs");
+        const mirror = resolveAgentPersonalMirrorProfile({
+          profileService,
+          userDataRoot: resolvedRoot,
+          profile,
+          isAgentOrHeadless: true,
+        });
+        if (mirror?.redirected && mirror?.profile) {
+          profile = mirror.profile;
+        }
+      } catch {
+        /* ignore mirror redirect error */
+      }
+    }
+    const id = String(profile?.id || "");
     const cleanedProfile =
       process.env.STEALTH_FORCE_TEMP_SHADOW_DIR === "1"
         ? { ...profile, ...(isAgentOrHeadless ? { headless: true } : {}) }
@@ -773,8 +897,40 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
     return unifiedSm.ensureAutomationContext(cleanedProfile, opts);
   };
 
+  let _pwaIdCache = { at: 0, ids: new Set() };
+  const getLiveTaskbarPwaIdsCached = (force = false) => {
+    if (process.env.STEALTH_AGENT_WORKER === "1") return new Set();
+    const now = Date.now();
+    if (!force && now - _pwaIdCache.at < 5_000) return _pwaIdCache.ids;
+    try {
+      const { listLiveTaskbarPwaProfileIdsNative } = require("../lib/profile-browser-orphan.cjs");
+      const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
+      const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
+      const ids = listLiveTaskbarPwaProfileIdsNative(resolveProfilesRoot(root), { forceFresh: force });
+      _pwaIdCache = { at: now, ids: ids instanceof Set ? ids : new Set() };
+    } catch {
+      /* ignore */
+    }
+    return _pwaIdCache.ids;
+  };
+
+  const isExcludedTaskbarPwaSessionRow = (r, pwaIds) => {
+    if (!r || r.headless === true || r.shadowLane === true) return false;
+    const debugPort = Number(r.debugPort || r.port || 0);
+    if (debugPort > 0) return false;
+    const rid = String(r.id || r.profileId || "").trim();
+    if (!rid) return false;
+    if (pwaIds && pwaIds.has(rid)) return true;
+    if (r.callerId === "user:headed:taskbar") {
+      const code = extractProfileCode(r.name || r.profile?.name || "", rid) || "";
+      if (/^8\d{3}$/.test(code)) return true;
+    }
+    return false;
+  };
+
   sessionManager.listRunning = function hotPatchedListRunning() {
     const mergedById = new Map();
+    const pwaIds = getLiveTaskbarPwaIdsCached(false);
     try {
       for (const r of legacySm.listRunning() || []) {
         const pid = String(r.id || r.profileId || "");
@@ -782,6 +938,7 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
         if (r.shadowLane === true || (r.headless === true && String(r.userDataDir || "").includes("p0003-agent-shadow"))) {
           continue;
         }
+        if (isExcludedTaskbarPwaSessionRow(r, pwaIds)) continue;
         mergedById.set(pid, r);
       }
     } catch {
@@ -791,6 +948,7 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
       for (const r of unifiedSm.listRunning() || []) {
         const pid = String(r.id || r.profileId || "");
         if (!pid) continue;
+        if (isExcludedTaskbarPwaSessionRow(r, pwaIds)) continue;
         mergedById.set(pid, r);
       }
     } catch {
@@ -889,13 +1047,14 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
           for (const activeRow of profileService.listActiveProfileIds()) {
             const rid = String(activeRow?.id || "");
             if (!rid || aliveIds.has(rid) || workerAliveIds.has(rid)) continue;
-            if (sessionManager.isUserInteractiveSession(rid)) continue;
+            const isOnlyTaskbarPwa = pwaIds.has(rid);
+            if (!isOnlyTaskbarPwa && sessionManager.isUserInteractiveSession(rid)) continue;
             if (findLiveHeadedFresh && resolveProfileDirFn && resolvedRoot) {
               const rowDir = resolveProfileDirFn(resolvedRoot, rid);
               if (rowDir) {
                 const forceFresh = !didFreshHeadedScan;
                 didFreshHeadedScan = true;
-                if (findLiveHeadedFresh(rowDir, { forceFresh }) > 0) continue;
+                if (findLiveHeadedFresh(rowDir, { forceFresh, excludeTaskbarPwa: true }) > 0) continue;
               }
             }
             const updatedMs = activeRow.updatedAt ? Date.parse(activeRow.updatedAt) : 0;
@@ -917,6 +1076,13 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
     }
     return rows;
   };
+
+  if (typeof unifiedSm.getLaunchSchedulerStats === "function") {
+    sessionManager.getLaunchSchedulerStats = () => unifiedSm.getLaunchSchedulerStats();
+  }
+  if (typeof unifiedSm.listWaitingHeadlessLaunches === "function") {
+    sessionManager.listWaitingHeadlessLaunches = () => unifiedSm.listWaitingHeadlessLaunches();
+  }
 
   if (typeof sessionManager.getCdpEndpoint === "function") {
     const origGetCdpEndpoint =
@@ -1092,14 +1258,31 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
           typeof profileService.listActiveProfileIds === "function"
         ) {
           sessionManager._lastHotPatchedReconcileNativeAt = nowReconcile;
-          const { listLiveHeadedProfileDirsNative } = require("../lib/profile-browser-orphan.cjs");
+          const {
+            listLiveHeadedProfileDirsNative,
+            listLiveTaskbarPwaProfileIdsNative,
+          } = require("../lib/profile-browser-orphan.cjs");
           const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
           const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
           const profilesRoot = resolveProfilesRoot(root);
-          for (const item of listLiveHeadedProfileDirsNative(profilesRoot)) {
+          const nonPwaHeadedIds = new Set();
+          for (const item of listLiveHeadedProfileDirsNative(profilesRoot, { excludeTaskbarPwa: true })) {
+            if (item?.profileId) nonPwaHeadedIds.add(String(item.profileId));
             const prof = profileService.getProfile(item.profileId);
             if (prof && prof.status !== "running") {
               profileService.setProfileStatus(item.profileId, "running", { headless: false });
+              changed = true;
+            }
+          }
+          const pwaOnlyIds = listLiveTaskbarPwaProfileIdsNative(profilesRoot);
+          for (const pwaId of pwaOnlyIds) {
+            if (nonPwaHeadedIds.has(pwaId)) continue;
+            const prof = profileService.getProfile(pwaId);
+            if (prof && prof.status === "running" && !prof.headless) {
+              profileService.setProfileStatus(pwaId, "closed", {
+                reason: "taskbar-pwa-excluded",
+                headless: false,
+              });
               changed = true;
             }
           }

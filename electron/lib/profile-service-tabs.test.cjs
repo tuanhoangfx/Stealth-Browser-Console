@@ -8,10 +8,16 @@ const {
   parseServicesFromProfileNote,
 } = require("./profile-service-tabs.cjs");
 
-test("listProfileBoundServiceTabs merges vault, note, and cookie auth flags while skipping 8xxx", async () => {
-  const skipped = await listProfileBoundServiceTabs({ browserCode: "8012" });
-  assert.equal(skipped.skipped, "customer_8xxx");
-  assert.deepEqual(skipped.services, []);
+test("listProfileBoundServiceTabs merges vault, note, and cookie auth flags across normal and 8xxx profiles", async () => {
+  const buyerRes = await listProfileBoundServiceTabs({
+    browserCode: "8012",
+    queryVaultFn: async () => [
+      { id: "b1", service: "Google One", account: "buyer@gmail.com", status: "active", stealth_snapshot: { status: "logged_in" } },
+    ],
+  });
+  assert.equal(buyerRes.ok, true);
+  assert.equal(buyerRes.services.length > 0, true);
+  assert.equal(buyerRes.services.some((s) => s.key === "google_one" || s.key === "gmail"), true);
 
   const res = await listProfileBoundServiceTabs({
     browserCode: "0348",

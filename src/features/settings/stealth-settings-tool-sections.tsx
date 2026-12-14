@@ -175,7 +175,7 @@ const TARGET_MONITOR_OPTIONS = [
   { value: "cursor", label: "Cursor screen", color: "#94a3b8" },
 ];
 
-const MAX_HEADLESS_BASE_STEPS = [10, 15, 20, 25, 30, 40, 50] as const;
+const MAX_HEADLESS_BASE_STEPS = [10, 15, 20, 25, 30, 40, 50, 60, 75, 100] as const;
 
 const BOOLEAN_ENABLE_OPTIONS = [
   { value: "1", label: "Enabled", color: "#34d399" },
@@ -522,7 +522,7 @@ function BrowserDefaultsSectionBody() {
         {runtime?.headlessSessions && runtime.headlessSessions.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-slate-800/80 bg-slate-950/60 px-2.5 py-1.5">
             <span className="hub-analytics-caption font-mono text-slate-400">
-              Active Callers (Cap 3/caller):
+              Active Callers (Cap 8/caller · 4 bg):
             </span>
             {Object.entries(
               runtime.headlessSessions.reduce<

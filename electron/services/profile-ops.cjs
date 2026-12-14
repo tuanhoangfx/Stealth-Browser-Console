@@ -115,9 +115,19 @@ async function launchProfileOnce(
       throw new Error(deps.formatRuntimeError ? deps.formatRuntimeError(runtime) : "Packaged runtime check failed.");
     }
   }
-  const profile = deps.profileService.resolveProfileForLaunch({ id, name });
-  if (!profile) throw new Error("Profile not found.");
-  const stagedAgentProxy = takePendingAgentEphemeralProxy(profile.id);
+  const rawProfile = deps.profileService.resolveProfileForLaunch({ id, name });
+  if (!rawProfile) throw new Error("Profile not found.");
+  const { resolveAgentPersonalMirrorProfile } = require("../lib/agent-personal-mirror-100xx.cjs");
+  const mirrorResolved = resolveAgentPersonalMirrorProfile({
+    profileService: deps.profileService,
+    userDataRoot: resolveUserDataRoot(deps),
+    profile: rawProfile,
+    isAgentOrHeadless: Boolean(effectiveHeadless),
+  });
+  const profile = mirrorResolved.profile || rawProfile;
+  const stagedAgentProxy =
+    takePendingAgentEphemeralProxy(profile.id) ||
+    (mirrorResolved.redirected ? takePendingAgentEphemeralProxy(rawProfile.id) : null);
   const turnProxyInput = String(ephemeralProxy || proxy || stagedAgentProxy?.proxy || "").trim();
   const effectiveTzInput = String(timezone || stagedAgentProxy?.timezone || "").trim();
   const effectiveLocaleInput = String(locale || stagedAgentProxy?.locale || "").trim();
@@ -259,13 +269,18 @@ async function launchProfile(
   } = {},
 ) {
   const logger = createLaunchLogger();
-  const profile = deps.profileService.resolveProfileForLaunch({ id, name });
-  if (!profile) throw new Error("Profile not found.");
+  const rawProfile = deps.profileService.resolveProfileForLaunch({ id, name });
+  if (!rawProfile) throw new Error("Profile not found.");
   const { isAgentSmokeLaunch } = require("../lib/agent-smoke-mode.cjs");
-  const isAgentLaunchAttempt = Boolean(headless === true || shadowLane === true || isAgentSmokeLaunch() || agentReason);
-  if (isAgentLaunchAttempt && /^8\d{3}$/.test(String(profile.name || "").trim().replace(/^#/, ""))) {
-    throw new Error("Customer 8xxx profiles cannot be launched by automated agents.");
-  }
+  const isHeadlessOrAgent = Boolean(headless === true || shadowLane === true || isAgentSmokeLaunch());
+  const { resolveAgentPersonalMirrorProfile } = require("../lib/agent-personal-mirror-100xx.cjs");
+  const mirrorResolved = resolveAgentPersonalMirrorProfile({
+    profileService: deps.profileService,
+    userDataRoot: resolveUserDataRoot(deps),
+    profile: rawProfile,
+    isAgentOrHeadless: isHeadlessOrAgent,
+  });
+  const profile = mirrorResolved.profile || rawProfile;
   const startedMs = Date.now();
   const startedAt = new Date(startedMs).toISOString();
   const isHeadlessRun = Boolean(headless === true || shadowLane === true || profile.headless || isAgentSmokeLaunch());
@@ -425,11 +440,17 @@ function resetProfileToLocalIpIfUnpinned(profileService, profileIdOrName, opts =
 }
 
 async function closeProfile(deps, { id, name, forcePriority, explicitUserClose } = {}) {
-  const profile = deps.profileService.resolveProfileForLaunch({ id, name });
-  if (!profile) throw new Error("Profile not found.");
-  if (!explicitUserClose && /^8\d{3}$/.test(String(profile.name || "").trim().replace(/^#/, ""))) {
-    throw new Error("Customer 8xxx profiles cannot be closed by automated agents.");
-  }
+  const rawProfile = deps.profileService.resolveProfileForLaunch({ id, name });
+  if (!rawProfile) throw new Error("Profile not found.");
+  const { isAgentSmokeLaunch } = require("../lib/agent-smoke-mode.cjs");
+  const { resolveAgentPersonalMirrorProfile } = require("../lib/agent-personal-mirror-100xx.cjs");
+  const mirrorResolved = resolveAgentPersonalMirrorProfile({
+    profileService: deps.profileService,
+    userDataRoot: resolveUserDataRoot(deps),
+    profile: rawProfile,
+    isAgentOrHeadless: Boolean(!explicitUserClose && isAgentSmokeLaunch()),
+  });
+  const profile = mirrorResolved.profile || rawProfile;
   if (!forcePriority) {
     try {
       const fs = require("node:fs");
@@ -512,10 +533,6 @@ async function patchProfile(deps, profileId, body, { userDataRoot, isAgentReques
   let skippedProxyPersist = false;
   let skippedStartupUrlPersist = false;
   if (isAgent) {
-    const codeTrim = String(existing.name || "").trim().replace(/^#/, "");
-    if (/^8\d{3}$/.test(codeTrim)) {
-      throw new Error("Customer 8xxx profiles cannot be modified by automated agents.");
-    }
     if (patch.startupUrl !== undefined) {
       const { DEFAULT_BROWSER_HOME_URL } = require("../lib/browser-home.cjs");
       const rawStartup = String(patch.startupUrl ?? "").trim();
@@ -625,9 +642,6 @@ async function performOpenUrl(deps, safe, { profileName, emit } = {}) {
   const { isAgentSmokeLaunch } = require("../lib/agent-smoke-mode.cjs");
   const wasUserInteractive = deps.sessionManager.isUserInteractiveSession?.(profile.id) === true;
   const isAgentInvocation = Boolean(safe.agentTask || isAgentSmokeLaunch());
-  if (isAgentInvocation && /^8\d{3}$/.test(String(profile.name || "").trim().replace(/^#/, ""))) {
-    throw new Error("Customer 8xxx profiles cannot be automated by agents.");
-  }
   if (
     wasUserInteractive &&
     (isAgentInvocation || safe.headless === true) &&

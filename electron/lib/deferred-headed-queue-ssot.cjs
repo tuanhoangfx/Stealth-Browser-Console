@@ -84,6 +84,8 @@ function normalizeTaskType(rawReason, item = null) {
   if (!raw) return "unspecified";
   const lower = raw.toLowerCase();
   if (TRANSIENT_GUARD_TASK_TYPES.has(lower)) return lower;
+  if (lower === "ig-recaptcha-headed" || lower === "ig_recaptcha_headed") return "ig-recaptcha-headed";
+  if (lower === "fb-captcha-headed" || lower === "fb_captcha_headed") return "fb-captcha-headed";
   if (lower === "user_interactive_session" || lower === "user_interactive_session_active") {
     return "agent_launch_while_user_headed";
   }
@@ -360,8 +362,13 @@ function mergeCanonicalItems(existingItems, incomingItems) {
     }
     const mergedPayload = { ...(prev.payload || {}), ...(item.payload || {}) };
     const statusPriority = { claimed: 3, ready_for_retry: 2, pending_user_headed: 1 };
-    const nextStatus =
-      (statusPriority[item.status] || 0) >= (statusPriority[prev.status] || 0) ? item.status : prev.status;
+    const forcePendingAwaiting =
+      item.awaitingUserOpen === true && !item.sawUserHeadedOpen && prev.status !== "claimed";
+    const nextStatus = forcePendingAwaiting
+      ? "pending_user_headed"
+      : (statusPriority[item.status] || 0) >= (statusPriority[prev.status] || 0)
+        ? item.status
+        : prev.status;
     byKey.set(key, {
       ...prev,
       ...item,
@@ -373,7 +380,7 @@ function mergeCanonicalItems(existingItems, incomingItems) {
       readyForAgentRetry: nextStatus === "ready_for_retry",
       firstDeferredAt: Math.min(Number(prev.firstDeferredAt) || Date.now(), Number(item.firstDeferredAt) || Date.now()),
       lastDeferredAt: Math.max(Number(prev.lastDeferredAt) || 0, Number(item.lastDeferredAt) || 0),
-      windowClosedAt: item.windowClosedAt || prev.windowClosedAt || null,
+      windowClosedAt: forcePendingAwaiting ? null : item.windowClosedAt || prev.windowClosedAt || null,
       count: Math.max(Number(prev.count) || 1, Number(item.count) || 1),
       payload: mergedPayload,
       claim: item.claim || prev.claim || null,
@@ -577,21 +584,6 @@ function reconcileStoreInMemory(
       }
     }
 
-    // 1. Quarantine customer 8xxx immediately
-    if (isCustomer8xxxProfileCode(item.profileCode)) {
-      history = appendHistory(history, {
-        id: item.id,
-        dedupeKey: item.dedupeKey,
-        profileCode: item.profileCode,
-        taskType: item.taskType,
-        entityKey: item.entityKey,
-        outcome: "quarantined_customer_8xxx",
-        completedAt: new Date(now).toISOString(),
-      });
-      mutated = true;
-      continue;
-    }
-
     // 2. Expire stale claim lease
     if (item.status === "claimed" && item.claim && Number(item.claim.expiresAt || 0) <= now) {
       item.claim = null;
@@ -628,18 +620,41 @@ function reconcileStoreInMemory(
 
     // 4. Reconcile pending <-> ready transitions against live headed state
     if (hasLiveHeadedSnapshot) {
-      if (!isCurrentlyHeaded && item.status === "pending_user_headed") {
-        item.status = "ready_for_retry";
-        item.readyForAgentRetry = true;
-        item.windowClosedAt = Number(item.windowClosedAt) || now;
-        mutated = true;
-      } else if (isCurrentlyHeaded && item.status === "ready_for_retry") {
+      if (item?.payload?.awaitingUserOpen === true && item.awaitingUserOpen !== true && !item.sawUserHeadedOpen) {
+        item.awaitingUserOpen = true;
+        item.sawUserHeadedOpen = Boolean(isCurrentlyHeaded);
         item.status = "pending_user_headed";
         item.readyForAgentRetry = false;
-        item.claim = null;
-        item.nextRetryAt = null;
-        item.lastDeferredAt = now;
+        item.windowClosedAt = null;
         mutated = true;
+      }
+      if (!isCurrentlyHeaded && item.status === "pending_user_headed") {
+        if (item.awaitingUserOpen && !item.sawUserHeadedOpen) {
+          // Remain in pending_user_headed until the user opens and closes the Headed profile.
+        } else {
+          item.status = "ready_for_retry";
+          item.readyForAgentRetry = true;
+          item.awaitingUserOpen = false;
+          item.nextRetryAt = null;
+          if (item.payload && typeof item.payload === "object" && item.payload.awaitingUserOpen) {
+            item.payload = { ...item.payload, awaitingUserOpen: false };
+          }
+          item.windowClosedAt = Number(item.windowClosedAt) || now;
+          mutated = true;
+        }
+      } else if (isCurrentlyHeaded) {
+        if (item.awaitingUserOpen && !item.sawUserHeadedOpen) {
+          item.sawUserHeadedOpen = true;
+          mutated = true;
+        }
+        if (item.status === "ready_for_retry" || item.nextRetryAt) {
+          item.status = "pending_user_headed";
+          item.readyForAgentRetry = false;
+          item.claim = null;
+          item.nextRetryAt = null;
+          item.lastDeferredAt = now;
+          mutated = true;
+        }
       }
     }
 
@@ -702,21 +717,8 @@ function migrateLegacyQueuesOnce({
     for (const { entry, defaultStatus } of rawEntries) {
       const items = expandLegacyEntryToCanonicalItems(entry, { defaultStatus, resolveProfile });
       for (const it of items) {
-        if (isCustomer8xxxProfileCode(it.profileCode)) {
-          history = appendHistory(history, {
-            id: it.id,
-            dedupeKey: it.dedupeKey,
-            profileCode: it.profileCode,
-            taskType: it.taskType,
-            entityKey: it.entityKey,
-            outcome: "quarantined_customer_8xxx",
-            migratedFrom: legacy.id,
-            completedAt: new Date().toISOString(),
-          });
-        } else {
-          incoming.push(it);
-          expandedCount += 1;
-        }
+        incoming.push(it);
+        expandedCount += 1;
       }
     }
 
@@ -797,13 +799,13 @@ function enqueueDeferredItem(input = {}, opts = {}) {
       /* ignore */
     }
   }
-  if (!profileCode || isCustomer8xxxProfileCode(profileCode)) {
+  if (!profileCode) {
     return {
       ok: false,
-      skippedCustomer8xxx: isCustomer8xxxProfileCode(profileCode),
-      quarantined: isCustomer8xxxProfileCode(profileCode),
+      skippedCustomer8xxx: false,
+      quarantined: false,
       code: profileCode,
-      error: isCustomer8xxxProfileCode(profileCode) ? "customer_8xxx_forbidden" : "invalid_profile_code",
+      error: "invalid_profile_code",
     };
   }
 
@@ -820,11 +822,15 @@ function enqueueDeferredItem(input = {}, opts = {}) {
   });
   const dedupeKey = buildItemDedupeKey({ profileCode, taskType, entityKey });
   const id = makeStableItemId(dedupeKey);
-  const isHeaded = input.isHeaded !== undefined ? Boolean(input.isHeaded) : true;
-  const status = isHeaded ? "pending_user_headed" : "ready_for_retry";
+  const awaitingUserOpen = Boolean(input.awaitingUserOpen || input.payload?.awaitingUserOpen);
+  const isHeaded = input.isHeaded !== undefined ? Boolean(input.isHeaded) : !awaitingUserOpen;
+  const status = awaitingUserOpen || isHeaded ? "pending_user_headed" : "ready_for_retry";
 
   const store = readRawStore({ queuePath });
   const existing = (store.items || []).find((x) => x.dedupeKey === dedupeKey);
+  const sawUserHeadedOpen = Boolean(
+    awaitingUserOpen && (input.sawUserHeadedOpen || isHeaded || existing?.sawUserHeadedOpen),
+  );
   const nextItem = {
     id,
     dedupeKey,
@@ -835,9 +841,10 @@ function enqueueDeferredItem(input = {}, opts = {}) {
     ...(account ? { account } : {}),
     status: existing?.status === "claimed" ? "claimed" : status,
     readyForAgentRetry: status === "ready_for_retry" && existing?.status !== "claimed",
+    ...(awaitingUserOpen ? { awaitingUserOpen: true, sawUserHeadedOpen } : {}),
     firstDeferredAt: existing?.firstDeferredAt || now,
     lastDeferredAt: now,
-    windowClosedAt: isHeaded ? null : existing?.windowClosedAt || now,
+    windowClosedAt: awaitingUserOpen || isHeaded ? null : existing?.windowClosedAt || now,
     count: (Number(existing?.count) || 0) + 1,
     reason: String(input.reason || input.taskReason || existing?.reason || taskType),
     payload: {

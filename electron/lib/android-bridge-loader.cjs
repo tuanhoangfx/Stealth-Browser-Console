@@ -9,6 +9,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { resolveElectronLibScript } = require("./powershell-exec.cjs");
+const { resolveWorkspaceFilePath } = require("./workspace-module-resolve.cjs");
 
 const SHARED_KEY = "__p0003AndroidBridgeWorkerState_v1";
 
@@ -29,12 +30,9 @@ function getSharedState() {
 }
 
 function resolveBridgeFilePath(electronDir) {
-  const candidates = [
-    "E:/Dev/Tool/P0002-Social-Hub/server/android-stealth-bridge.mjs",
-    electronDir ? path.resolve(electronDir, "../../P0002-Social-Hub/server/android-stealth-bridge.mjs") : "",
-    path.resolve(__dirname, "../../../P0002-Social-Hub/server/android-stealth-bridge.mjs"),
-  ].filter(Boolean);
-  return candidates.find((p) => fs.existsSync(p)) || null;
+  return resolveWorkspaceFilePath(["P0002-Social-Hub", "server", "android-stealth-bridge.mjs"], {
+    extraRoots: electronDir ? [path.resolve(electronDir, "..", "..")] : [],
+  });
 }
 
 function computeAndroidBridgeVersion(bridgeFile) {

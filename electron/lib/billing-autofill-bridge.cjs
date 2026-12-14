@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { hasPlanDowngradeErrorLock } = require("./multiplatform-sync/p0020-snapshot-builder.cjs");
 
 const DEFAULT_VAULT_PATHS = [
   "D:\\StealthBrowser\\vault\\billing-cards.json",
@@ -1673,6 +1674,13 @@ async function syncChatGptPlusPlanByVerifiedEmail(payload = {}) {
       .join("\n")
       .trim();
 
+    const preserveErrorOnFree =
+      !hasPlus &&
+      (String(targetRow.status || "").trim().toLowerCase() === "error" ||
+        hasPlanDowngradeErrorLock(targetRow, targetRow.service));
+    if (preserveErrorOnFree) {
+      return { ok: true, skipped: "free_row_error_preserved" };
+    }
     const patchBody = hasPlus
       ? {
           status: "active",

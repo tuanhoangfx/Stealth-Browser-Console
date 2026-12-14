@@ -195,13 +195,18 @@ async function runAsyncTests() {
   );
   assert.equal(userUiPatch.startupUrl, "https://www.google.com/");
 
-  // Customer 8xxx profile rejects agent PATCH
+  // Buyer 8xxx profile is allowed for agent PATCH while enforcing google.com startupUrl protection
   dbRows.set("prof-8001", { id: "prof-8001", name: "8001", status: "closed", startupUrl: "https://www.google.com/" });
-  await assert.rejects(
-    () => patchProfile({ profileService: fakeProfileService }, "prof-8001", { note: "bad" }, { isAgentRequest: true }),
-    /8xxx/i,
+  const buyerPatch = await patchProfile(
+    { profileService: fakeProfileService },
+    "prof-8001",
+    { note: "[Google One] verified", startupUrl: "https://evil.example.com/" },
+    { isAgentRequest: true },
   );
-  console.log("ok patchProfile enforces google.com startupUrl and 8xxx protection on agent requests");
+  assert.equal(buyerPatch.note, "[Google One] verified");
+  assert.equal(buyerPatch.skippedStartupUrlPersist, true);
+  assert.equal(dbRows.get("prof-8001").startupUrl, "https://www.google.com/");
+  console.log("ok patchProfile enforces google.com startupUrl and allows headless buyer 8xxx metadata sync");
 
   if (process.exitCode) process.exit(process.exitCode);
 }

@@ -6,28 +6,19 @@
  * iPhone 6s MobiFone `ICCID 8984012601509001937`) via `android-adb-sim-bridge.mjs` and reads/updates
  * the shared 24/7 cache (`mobile-sim-otp-24x7.json`) + `public.twofa_accounts`.
  */
-const fs = require("node:fs");
-const path = require("node:path");
-const { pathToFileURL } = require("node:url");
+const { importWorkspaceModule } = require("../lib/workspace-module-resolve.cjs");
 
 async function defaultLoadSimBridgeModule() {
-  const candidates = [
-    path.resolve(__dirname, "../../../scripts/lib/android-adb-sim-bridge.mjs"),
-    "E:/Dev/Tool/scripts/lib/android-adb-sim-bridge.mjs",
-  ];
-  const filePath = candidates.find((p) => fs.existsSync(p));
-  if (!filePath) return null;
-  return import(pathToFileURL(filePath).href);
+  return importWorkspaceModule(["scripts", "lib", "android-adb-sim-bridge.mjs"]);
 }
 
 async function defaultLoadPhysicalSimSlice() {
-  const candidates = [
-    path.resolve(__dirname, "../../../P0002-Social-Hub/server/android-stealth-bridge-slices/03-physical-sim-and-otp.mjs"),
-    "E:/Dev/Tool/P0002-Social-Hub/server/android-stealth-bridge-slices/03-physical-sim-and-otp.mjs",
-  ];
-  const filePath = candidates.find((p) => fs.existsSync(p));
-  if (!filePath) return null;
-  return import(pathToFileURL(filePath).href);
+  return importWorkspaceModule([
+    "P0002-Social-Hub",
+    "server",
+    "android-stealth-bridge-slices",
+    "03-physical-sim-and-otp.mjs",
+  ]);
 }
 
 function normalizePhoneFilter(raw) {

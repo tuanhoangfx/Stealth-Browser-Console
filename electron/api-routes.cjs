@@ -93,8 +93,8 @@ function buildRoutes(services) {
 
   const coreRoutes = [
     ...buildSystemAndRuntimeRoutes(deps),
-    ...buildProfileRoutes(deps),
     ...buildCookieGuardRoutes(deps),
+    ...buildProfileRoutes(deps),
     ...buildMobileAndStealthSyncRoutes(deps),
     ...buildCdpProxyAndJobRoutes(deps),
     ...buildExtensionRoutes(deps),

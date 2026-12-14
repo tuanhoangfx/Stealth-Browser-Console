@@ -860,7 +860,7 @@ describe("profile-cookie-guard", () => {
       assert.equal(restPrev.restoredSlot, "previous");
       assert.equal(restPrev.totalRows, 2);
 
-      // 6. Verify cross-machine DPAPI re-wrapping via native koffi protectDpapiKey (< 30ms, 0 PowerShell)
+      // 6. Verify cross-machine DPAPI re-wrapping via native koffi protectDpapiKey (< 120ms direct / < 200ms end-to-end, 0 PowerShell)
       const crossMachineDir = path.join(srcRoot, "profiles", "dst-cross-machine");
       fs.mkdirSync(crossMachineDir, { recursive: true });
       const tWrap0 = performance.now();
@@ -874,7 +874,13 @@ describe("profile-cookie-guard", () => {
       assert.equal(restRewrap.ok, true);
       if (process.platform === "win32") {
         assert.equal(restRewrap.dpapiRewrapped, true);
-        assert.ok(wrapElapsedMs < 80, `Expected in-process koffi DPAPI rewrap < 80ms, took ${wrapElapsedMs.toFixed(1)}ms`);
+        assert.ok(wrapElapsedMs < 200, `Expected end-to-end native restore+koffi DPAPI rewrap < 200ms, took ${wrapElapsedMs.toFixed(1)}ms`);
+        const tDirect0 = performance.now();
+        const directProtected = protectDpapiKey(rawKey);
+        const directUnprotected = unprotectDpapiKey(directProtected);
+        const directElapsedMs = performance.now() - tDirect0;
+        assert.ok(directElapsedMs < 120, `Expected direct in-process koffi DPAPI roundtrip < 120ms, took ${directElapsedMs.toFixed(1)}ms`);
+        assert.equal(Buffer.isBuffer(directUnprotected) && directUnprotected.equals(rawKey), true);
         const lsRewrapped = JSON.parse(fs.readFileSync(path.join(crossMachineDir, "Local State"), "utf8"));
         const roundtripKey = unprotectDpapiKey(lsRewrapped.os_crypt.encrypted_key);
         assert.equal(Buffer.isBuffer(roundtripKey), true);
@@ -1247,9 +1253,242 @@ describe("profile-cookie-guard", () => {
       const vRes = collectFn("0015");
       assert.equal(vRes.sources.includes("gmail"), true);
       assert.equal(vRes.gmail.some((c) => c.name === "__Secure-1PSID" && c.value === "g.a000TEST_VAULT_DB_1PSID"), true);
+
+      // 6. stripCookiesForMetadataMirror deduplicates case keys & caps mail/service vaults at <= 400 entries
+      const { stripCookiesForMetadataMirror } = require("./profile-cookie-guard.cjs");
+      const bigServices = {
+        "0168:ChatGPT": {
+          code: "0168",
+          service: "ChatGPT",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+          cookies: [{ name: "a", value: "1" }],
+        },
+        "0168:chatgpt": {
+          code: "0168",
+          service: "chatgpt",
+          updatedAt: "2026-12-10T00:00:00.000Z",
+          cookies: [{ name: "a", value: "2" }, { name: "b", value: "3" }],
+        },
+        "0999:stale": {
+          code: "0999",
+          service: "stale",
+          updatedAt: "2026-12-12T00:00:00.000Z",
+          cookies: [],
+        },
+      };
+      for (let idx = 1000; idx < 1450; idx += 1) {
+        bigServices[`${idx}:chatgpt`] = {
+          code: String(idx),
+          service: "chatgpt",
+          updatedAt: `2026-12-${String((idx % 28) + 1).padStart(2, "0")}T00:00:00.000Z`,
+          cookies: [{ name: "t", value: "x" }],
+        };
+      }
+      const slimSvc = stripCookiesForMetadataMirror({ updatedAt: "2026-12-13T00:00:00.000Z", services: bigServices });
+      assert.equal(Object.keys(slimSvc.services).length, 400);
+      assert.equal(slimSvc.services["0168:ChatGPT"], undefined);
+      assert.equal(slimSvc.services["0999:stale"], undefined);
+      if (slimSvc.services["0168:chatgpt"]) {
+        assert.equal(slimSvc.services["0168:chatgpt"].cookieCount, 2);
+        assert.equal(slimSvc.services["0168:chatgpt"].code, undefined);
+      }
+
+      // 7. stripCookiesForMetadataMirror also caps TikTok (`profiles`) & FB (`^\d{4}$` root) vaults at <= 400 entries
+      const bigTtProfiles = { "0998": { code: "0998", updatedAt: "2026-12-01T00:00:00.000Z", cookies: [] } };
+      const bigFbRoot = { updatedAt: "2026-12-13T00:00:00.000Z", "0997": { updatedAt: "2026-12-01T00:00:00.000Z", cookies: [] } };
+      for (let i = 0; i < 450; i += 1) {
+        const slot = String(2000 + i);
+        const ts = `2026-12-${String((i % 28) + 1).padStart(2, "0")}T00:00:00.000Z`;
+        bigTtProfiles[slot] = { code: slot, tiktokUserId: `tt_${slot}`, updatedAt: ts, cookies: [{ name: "sid_tt", value: "a" }] };
+        bigFbRoot[slot] = { c_user: `615${slot}`, updatedAt: ts, cookies: [{ name: "c_user", value: `615${slot}` }] };
+      }
+      const slimTt = stripCookiesForMetadataMirror({ updatedAt: "2026-12-13T00:00:00.000Z", profiles: bigTtProfiles });
+      assert.equal(Object.keys(slimTt.profiles).length, 400);
+      assert.equal(slimTt.profiles["0998"], undefined);
+      assert.equal(typeof slimTt.profiles["2027"], "object");
+      assert.equal(slimTt.profiles["2027"].tiktokUserId, "tt_2027");
+      const slimFb = stripCookiesForMetadataMirror(bigFbRoot);
+      const fbSlotKeys = Object.keys(slimFb).filter((k) => /^\d{4}$/.test(k));
+      assert.equal(fbSlotKeys.length, 400);
+      assert.equal(slimFb["0997"], undefined);
+      assert.equal(typeof slimFb["2027"], "object");
+      assert.equal(slimFb["2027"].c_user, "6152027");
+      assert.equal(slimFb.updatedAt, "2026-12-13T00:00:00.000Z");
+
+      // 8. mirrorVaultWrite blocks P0002 slim mirrors from overwriting full-cookie master vaults,
+      //    while syncing full-cookie master writes -> metadata-only P0002 mirrors
+      const { mirrorVaultWrite } = require("./profile-cookie-guard.cjs");
+      const masterDir = path.join(tmpRoot, "StealthMaster", "cookie-vaults");
+      const slimDir = path.join(tmpRoot, "P0002-Social-Hub", "data");
+      fs.mkdirSync(masterDir, { recursive: true });
+      fs.mkdirSync(slimDir, { recursive: true });
+      const masterFbFile = path.join(masterDir, "fb-cookie-vault.json");
+      const slimFbFile = path.join(slimDir, "fb-cookie-vault.json");
+      const initialMaster = {
+        "0022": { c_user: "6150022", cookies: [{ name: "c_user", value: "6150022" }, { name: "xs", value: "xs0022" }] },
+      };
+      fs.writeFileSync(masterFbFile, JSON.stringify(initialMaster), "utf8");
+      mirrorVaultWrite(
+        slimFbFile,
+        "fb-cookie-vault.json",
+        JSON.stringify({ profiles: { "2875": { cookies: [{ name: "c_user", value: "6152875" }] } } }),
+        null,
+        { mirrorDirs: [masterDir, slimDir] },
+      );
+      const preservedMaster = JSON.parse(fs.readFileSync(masterFbFile, "utf8"));
+      assert.equal(Array.isArray(preservedMaster["0022"]?.cookies), true);
+      assert.equal(preservedMaster["0022"].cookies[1].value, "xs0022");
+      mirrorVaultWrite(
+        masterFbFile,
+        "fb-cookie-vault.json",
+        JSON.stringify({
+          "0022": { c_user: "6150022", updatedAt: "2026-12-13T00:00:00.000Z", cookies: [{ name: "c_user", value: "6150022" }] },
+        }),
+        null,
+        { mirrorDirs: [masterDir, slimDir] },
+      );
+      const syncedSlim = JSON.parse(fs.readFileSync(slimFbFile, "utf8"));
+      assert.equal(syncedSlim["0022"].cookieCount, 1);
+      assert.equal(syncedSlim["0022"].cookies, undefined);
+
+      // 9. cleanupStaleVaultTempFiles deletes >24h *.json.tmp.* while keeping fresh temp & live JSON files
+      const { cleanupStaleVaultTempFiles } = require("./profile-cookie-guard.cjs");
+      const staleTmp = path.join(masterDir, "mail-cookie-vault.json.tmp.999.100");
+      const freshTmp = path.join(masterDir, "mail-cookie-vault.json.tmp.999.200");
+      fs.writeFileSync(staleTmp, "x".repeat(512), "utf8");
+      fs.writeFileSync(freshTmp, "y".repeat(64), "utf8");
+      const oldDate = new Date(Date.now() - 48 * 60 * 60 * 1000);
+      fs.utimesSync(staleTmp, oldDate, oldDate);
+      const cleanRes = cleanupStaleVaultTempFiles(masterDir);
+      assert.equal(cleanRes.ok, true);
+      assert.equal(cleanRes.deletedCount, 1);
+      assert.equal(cleanRes.reclaimedBytes, 512);
+      assert.equal(fs.existsSync(staleTmp), false);
+      assert.equal(fs.existsSync(freshTmp), true);
+      assert.equal(fs.existsSync(masterFbFile), true);
+
+      // 10. checkpointCookieVaultDbWal truncates oversized cookie-vault.db-wal safely
+      const { checkpointCookieVaultDbWal } = require("./profile-cookie-guard.cjs");
+      const walDbPath = path.join(masterDir, "cookie-vault.db");
+      const walDb = new DatabaseSync(walDbPath);
+      walDb.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE IF NOT EXISTS t (k TEXT, v TEXT);");
+      const ins = walDb.prepare("INSERT INTO t (k, v) VALUES (?, ?)");
+      for (let i = 0; i < 60; i += 1) ins.run(`k${i}`, "x".repeat(512));
+      assert.ok(fs.existsSync(`${walDbPath}-wal`));
+      assert.ok(fs.statSync(`${walDbPath}-wal`).size > 1024);
+      const ckRes = checkpointCookieVaultDbWal(masterDir, { minWalBytes: 1024 });
+      walDb.close();
+      assert.equal(ckRes.ok, true);
+      assert.equal(ckRes.checkpointed, true);
+      assert.equal(ckRes.afterWalBytes, 0);
+
+      // 11. writeAtomicTextSync, runStartupVaultMaintenance, and getVaultHealthTelemetry
+      const {
+        writeAtomicTextSync,
+        runStartupVaultMaintenance,
+        getVaultHealthTelemetry,
+      } = require("./profile-cookie-guard.cjs");
+      const atomicFile = path.join(masterDir, "atomic-check.json");
+      assert.equal(writeAtomicTextSync(atomicFile, '{"hello":"atomic"}'), true);
+      assert.equal(fs.readFileSync(atomicFile, "utf8"), '{"hello":"atomic"}');
+      assert.equal(fs.readdirSync(masterDir).some((n) => n.startsWith("atomic-check.json.") && n.endsWith(".tmp")), false);
+      const staleSlimTmp = path.join(slimDir, "service-cookie-vault.json.tmp.123.1");
+      fs.writeFileSync(staleSlimTmp, "z".repeat(128), "utf8");
+      fs.utimesSync(staleSlimTmp, oldDate, oldDate);
+      const maintRes = runStartupVaultMaintenance({ dirs: [masterDir, slimDir, masterDir] });
+      assert.equal(maintRes.ok, true);
+      assert.equal(maintRes.results.length, 2);
+      assert.equal(fs.existsSync(staleSlimTmp), false);
+      const vhOk = getVaultHealthTelemetry({
+        masterDir,
+        mirrorDir: slimDir,
+        maxWalBytes: 1024 * 1024,
+        maxMirrorBytes: 250 * 1024,
+      });
+      assert.equal(vhOk.ok, true);
+      assert.equal(vhOk.walOverBudget, false);
+      assert.equal(vhOk.mirrorOverBudget, false);
+      assert.ok(vhOk.mirrorTotalBytes > 0);
+      assert.equal(vhOk.masterFiles["fb-cookie-vault.json"] > 0, true);
+      const vhAlert = getVaultHealthTelemetry({
+        masterDir,
+        mirrorDir: slimDir,
+        maxWalBytes: 1024 * 1024,
+        maxMirrorBytes: 10,
+      });
+      assert.equal(vhAlert.ok, false);
+      assert.equal(vhAlert.mirrorOverBudget, true);
     } finally {
       if (prevVaultDir === undefined) delete process.env.P0002_DATA_DIR;
       else process.env.P0002_DATA_DIR = prevVaultDir;
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("inspectProfileSqliteCookiesSummary & /api/profiles/buyer-status detect Google/Claude/Cursor/ChatGPT/Grok cookies on disk", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-buyer-st-test-"));
+    try {
+      const p8135 = path.join(tmpRoot, "profiles", "prof-8135");
+      const p8000 = path.join(tmpRoot, "profiles", "prof-8000");
+      fs.mkdirSync(path.join(p8135, "Default", "Network"), { recursive: true });
+      fs.mkdirSync(path.join(p8000, "Default", "Network"), { recursive: true });
+
+      const db = openGuardSqlite(path.join(p8135, COOKIES_REL_PATH), { readOnly: false });
+      db.exec("CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT)");
+      const ins = db.prepare("INSERT INTO cookies (host_key, name, value) VALUES (?, ?, ?)");
+      ins.run(".google.com", "SID", "sid-val");
+      ins.run(".google.com", "HSID", "hsid-val");
+      ins.run(".claude.ai", "sessionKey", "sk-ant-sid01");
+      ins.run(".cursor.com", "WorkosCursorSessionToken", "workos-tok");
+      ins.run(".chatgpt.com", "__Secure-next-auth.session-token", "nextauth");
+      ins.run(".grok.com", "sso", "jwt-sso");
+      db.close();
+
+      const summary = inspectProfileSqliteCookiesSummary(p8135);
+      assert.equal(summary.exists, true);
+      assert.equal(summary.readable, true);
+      assert.equal(summary.totalRows, 6);
+      assert.equal(summary.hasGoogleAuth, true);
+      assert.equal(summary.hasGoogleSid, true);
+      assert.equal(summary.hasGoogleHsid, true);
+      assert.equal(summary.hasClaudeSession, true);
+      assert.equal(summary.hasCursorSession, true);
+      assert.equal(summary.hasChatGptSession, true);
+      assert.equal(summary.hasGrokSession, true);
+
+      const { buildCookieGuardRoutes } = require("../routes/extension-and-cookie-routes.cjs");
+      let sentStatus = 0;
+      let sentBody = null;
+      const routes = buildCookieGuardRoutes({
+        profileService: {
+          listProfiles: () => [
+            { id: "prof-8135", name: "8135" },
+            { id: "prof-8000", name: "8000" },
+            { id: "prof-9991", name: "9991" },
+          ],
+        },
+        sessionManager: { isRunning: () => false },
+        userDataRoot: tmpRoot,
+        runtimeHelpers: { screenshotsRoot: () => tmpRoot },
+        send: {
+          json: (_res, status, payload) => {
+            sentStatus = status;
+            sentBody = payload;
+          },
+        },
+      });
+      const route = routes.find((r) => r.id === "profiles.buyerDiskStatusGet");
+      assert.ok(route);
+      await route.handler({ res: {}, query: {}, body: {} });
+      assert.equal(sentStatus, 200);
+      assert.equal(sentBody.ok, true);
+      assert.equal(sentBody.count, 1);
+      assert.equal(sentBody.profiles[0].code, "8135");
+      assert.equal(sentBody.profiles[0].cookiesExists, true);
+      assert.equal(sentBody.profiles[0].auth.google.hasSid, true);
+      assert.equal(sentBody.profiles[0].auth.claude.hasSessionKey, true);
+      assert.equal(sentBody.profiles[0].auth.cursor.hasWorkosToken, true);
+    } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });

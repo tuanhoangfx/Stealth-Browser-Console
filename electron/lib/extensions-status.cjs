@@ -239,12 +239,20 @@ function getExtensionsStatus(userDataRoot, options = {}) {
       reloadNonce: signal.reloadNonce,
     }),
   }));
+  let vaultHealth = null;
+  try {
+    const { getVaultHealthTelemetry } = require("./profile-cookie-guard.cjs");
+    vaultHealth = getVaultHealthTelemetry();
+  } catch {
+    /* non-fatal */
+  }
   const payload = {
     launchMode: extensionLaunchMode(),
     nativeMode: nativeExtensionsEnabled(),
     cached,
     cookieBridge,
     operatorExtension,
+    vaultHealth,
     reloadNonce: signal.reloadNonce,
     reloadTriggeredAt: signal.reloadTriggeredAt,
     webStoreInstallHint: "Paste any Chrome Web Store ID or URL.",

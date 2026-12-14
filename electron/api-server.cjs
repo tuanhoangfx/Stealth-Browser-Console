@@ -84,6 +84,7 @@ function buildHealthPayload({
     }
   }
   let runtimeTelemetry = null;
+  let vaultHealth = null;
   try {
     const { getCloakGeoipTelemetry } = require("./engine/cloak-browser-engine.cjs");
     const { getNativeScanTelemetry } = require("./lib/profile-browser-orphan.cjs");
@@ -91,6 +92,12 @@ function buildHealthPayload({
       geoip: typeof getCloakGeoipTelemetry === "function" ? getCloakGeoipTelemetry() : null,
       nativeScan: typeof getNativeScanTelemetry === "function" ? getNativeScanTelemetry() : null,
     };
+  } catch {
+    /* non-fatal */
+  }
+  try {
+    const { getVaultHealthTelemetry } = require("./lib/profile-cookie-guard.cjs");
+    vaultHealth = getVaultHealthTelemetry();
   } catch {
     /* non-fatal */
   }
@@ -105,6 +112,7 @@ function buildHealthPayload({
     features: ["cdp", "jobs", "plugins", "live-events"],
     packagedRuntime,
     ...(runtimeTelemetry ? { runtimeTelemetry } : {}),
+    ...(vaultHealth ? { vaultHealth } : {}),
   };
 }
 
@@ -258,6 +266,8 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
 
   let routes = [];
   let util = {};
+  let healthCache = { at: 0, buf: null };
+  const HEALTH_RESPONSE_CACHE_MS = 1_500;
   const services = {
     sessionManager,
     profileService,
@@ -331,6 +341,15 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
 
     // GET /api/health — delegate to hot-reloadable system.health route when available so hot-patches update /api/health zero-restart.
     if (req.method === "GET" && urlPath === "/api/health") {
+      const nowHealth = Date.now();
+      if (
+        !process.env.NODE_TEST_CONTEXT &&
+        process.env.STEALTH_AGENT_WORKER !== "1" &&
+        healthCache.buf &&
+        nowHealth - healthCache.at < HEALTH_RESPONSE_CACHE_MS
+      ) {
+        return sendRawJsonBuffer(res, 200, healthCache.buf);
+      }
       void getStealthBridge();
       let cursorPt = null;
       try {
@@ -350,17 +369,40 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
       };
       const healthRoute = routes.find((r) => r.method === "GET" && r.pattern.test("/api/health"));
       if (healthRoute && typeof healthRoute.handler === "function") {
-        return healthRoute.handler({
+        let capturedPayload = null;
+        const captureSend = {
+          ...send,
+          json(targetRes, statusCode, data) {
+            if (statusCode === 200 && data && typeof data === "object") capturedPayload = data;
+            return send.json(targetRes, statusCode, data);
+          },
+        };
+        const result = healthRoute.handler({
           req,
           res,
           urlPath,
           params: ["/api/health"],
           query,
           body: basePayload,
-          send,
+          send: captureSend,
           util,
           services,
         });
+        if (capturedPayload && !process.env.NODE_TEST_CONTEXT && process.env.STEALTH_AGENT_WORKER !== "1") {
+          try {
+            healthCache = { at: Date.now(), buf: Buffer.from(JSON.stringify(capturedPayload), "utf8") };
+          } catch {
+            /* ignore cache serialize error */
+          }
+        }
+        return result;
+      }
+      if (!process.env.NODE_TEST_CONTEXT && process.env.STEALTH_AGENT_WORKER !== "1") {
+        try {
+          healthCache = { at: Date.now(), buf: Buffer.from(JSON.stringify(basePayload), "utf8") };
+        } catch {
+          /* ignore */
+        }
       }
       return sendJson(res, 200, basePayload);
     }
@@ -712,6 +754,7 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
 
   let supervisorChild = null;
   let supervisorRestartTimer = null;
+  let vaultMaintenanceTimer = null;
   let supervisorDisposed = false;
 
   const spawnBackgroundSupervisorsChild = () => {
@@ -783,11 +826,25 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
     if (API_PORT === DEFAULT_API_PORT && !process.env.NODE_TEST_CONTEXT) {
       const bootTimer = setTimeout(spawnBackgroundSupervisorsChild, 2_500);
       if (typeof bootTimer.unref === "function") bootTimer.unref();
+      vaultMaintenanceTimer = setTimeout(() => {
+        vaultMaintenanceTimer = null;
+        try {
+          const { runStartupVaultMaintenance } = require("./lib/profile-cookie-guard.cjs");
+          runStartupVaultMaintenance();
+        } catch {
+          /* non-fatal */
+        }
+      }, 30_000);
+      if (typeof vaultMaintenanceTimer.unref === "function") vaultMaintenanceTimer.unref();
     }
   });
 
   server.on("close", () => {
     supervisorDisposed = true;
+    if (vaultMaintenanceTimer) {
+      clearTimeout(vaultMaintenanceTimer);
+      vaultMaintenanceTimer = null;
+    }
     if (supervisorRestartTimer) {
       clearTimeout(supervisorRestartTimer);
       supervisorRestartTimer = null;

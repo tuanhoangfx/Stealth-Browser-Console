@@ -260,20 +260,18 @@ const SERVICE_COOKIE_MATCHERS = {
   chatgpt: {
     family: "chatgpt",
     resultCode: "service_cookies",
-    match: (d, n, v) =>
+    domains: ["chatgpt.com", "openai.com"],
+    match: (d, n) =>
       (d.includes("chatgpt.com") || d.includes("openai.com")) &&
-      (n.includes("__Secure-next-auth.session-token") ||
-        n === "next-auth.session-token" ||
-        (v === undefined && (n === "_account" || n === "oai-did"))),
+      (n.includes("__Secure-next-auth.session-token") || n === "next-auth.session-token"),
   },
   "sora openai": {
     family: "chatgpt",
     resultCode: "service_cookies",
-    match: (d, n, v) =>
+    domains: ["sora.com", "chatgpt.com", "openai.com"],
+    match: (d, n) =>
       (d.includes("sora.com") || d.includes("chatgpt.com") || d.includes("openai.com")) &&
-      (n.includes("__Secure-next-auth.session-token") ||
-        n === "next-auth.session-token" ||
-        (v === undefined && (n === "_account" || n === "oai-did" || n === "_puid"))),
+      (n.includes("__Secure-next-auth.session-token") || n === "next-auth.session-token"),
   },
   claude: {
     family: "claude",

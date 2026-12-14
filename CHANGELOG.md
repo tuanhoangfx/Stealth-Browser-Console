@@ -1,5 +1,725 @@
 # Changelog
 
+## 2026-12-14 - Hot-patch awaitingUserOpen live queue migration and build NSIS installer
+
+- Version: `9.2.673`
+- Timestamp: 2026-12-14 23:05 (UTC+7)
+- Type: Patch
+- Status: Committed
+
+### Changes
+
+- Self-upgrade payload.awaitingUserOpen items into pending_user_headed on reconcile, clear payload.awaitingUserOpen and nextRetryAt on Headed window close, build NSIS Setup exe, and hot-patch live :6003
+
+### Verification
+
+- node --test deferred-headed-queue-ssot.test.cjs deferred-queue-drainer.test.cjs + release-desktop.ps1 -Fast + sync-hot-patch.cjs --release-prod
+
+---
+## 2026-12-14 - Support manual User-Headed CAPTCHA queue task types and Waiting badge surfacing
+
+- Version: `9.2.672`
+- Timestamp: 2026-12-14 19:10 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add ig-recaptcha-headed and fb-captcha-headed awaitingUserOpen state machine, Waiting badge reasons, and anti-CAPTCHA drainer dispatch
+
+### Verification
+
+- node --test deferred-headed-queue-ssot.test.cjs deferred-queue-drainer.test.cjs + live :6003 queue check
+
+---
+## 2026-12-14 - Guard Free/unhealthy error rows against cookie status promotion
+
+- Version: `9.2.671`
+- Timestamp: 2026-12-14 18:22 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add hasPlanDowngradeErrorLock across snapshot builder, multiplatform sync, vault bridge, and billing autofill bridge to prevent overwriting error status back to active on Free plan rows
+
+### Verification
+
+- 23/23 pass across p0020-snapshot-builder.test.cjs, billing-autofill-bridge.test.cjs, claude-login-cooldown-guard.test.mjs
+
+---
+## 2026-12-14 - Vault health UI card, maintenance route, and live hot-patch check
+
+- Version: `9.2.670`
+- Timestamp: 2026-12-14 17:16 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Surfaced vaultHealth badge and 1-click Clean Vault action in SystemRuntimeTelemetryCard, added POST /api/system/vault-maintenance, and added GET /api/health + /api/extensions probe to sync-hot-patch.cjs
+
+### Verification
+
+- node electron/api-routes.test.cjs && node electron/lib/profile-cookie-guard.test.cjs && pnpm run build && sync-hot-patch --release-prod --skip-build --no-reload-ui
+
+---
+## 2026-12-14 - Register hot-reloadable system.health GET /api/health route with vaultHealth
+
+- Version: `9.2.669`
+- Timestamp: 2026-12-14 16:07 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added system.health GET /api/health route in system-and-runtime-routes.cjs and updated patchedHealthEnd hook so sync-hot-patch refreshes /api/health vaultHealth and runtimeTelemetry with zero Electron restart.
+
+### Verification
+
+- profile-cookie-guard.test.cjs (18/18), api-routes.test.cjs, mobile-stealth-bridge.test.cjs (4/4), verify-credential-wal-ssot PASS; live :6003/api/health vaultHealth verified
+
+---
+## 2026-12-14 - Atomic mirrorVaultWrite, 30s startup vault maintenance, and vaultHealth telemetry
+
+- Version: `9.2.668`
+- Timestamp: 2026-12-14 12:40 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Hardened mirrorVaultWrite with writeAtomicTextSync (tmp+fsync+rename), scheduled 30s unref startup vault cleanup/WAL checkpoint in api-server.cjs, and added vaultHealth telemetry to /api/health and /api/extensions/status.
+
+### Verification
+
+- profile-cookie-guard.test.cjs (18/18), api-routes.test.cjs, mobile-stealth-bridge.test.cjs (4/4), verify-credential-wal-ssot PASS
+
+---
+## 2026-12-14 - Prune Stale needs_password_standardization in P0020 Snapshot Builder
+
+- Version: `9.2.667`
+- Timestamp: 2026-12-14 12:01 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Updated buildP0020RowSnapshotAndPatch in p0020-snapshot-builder.cjs to strip cached needs_password_standardization whenever a row is in a terminal status or already holds a canonical openXX@2 / openXX@22222 password.
+
+### Verification
+
+- node --test electron/lib/multiplatform-sync/p0020-snapshot-builder.test.cjs (16/16 PASS); verify-js-undeclared-identifiers P0003 OK
+
+---
+## 2026-12-14 - Add Claude /api/bootstrap fallback & strict alias guard in cookie verifier
+
+- Version: `9.2.666`
+- Timestamp: 2026-12-14 00:02 (UTC+7)
+- Type: Patch
+- Status: Done
+
+### Changes
+
+- Release v9.2.666.
+
+### Verification
+
+- passed
+
+---
+## 2026-12-13 - Order buyer-status route before dynamic profile id and whitelist in 8xxx guard
+
+- Version: `9.2.665`
+- Timestamp: 2026-12-13 23:24 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Register buildCookieGuardRoutes before buildProfileRoutes in api-routes.cjs so GET/POST /api/profiles/buyer-status is not swallowed by /api/profiles/:id, and mark profiles.buyerDiskStatusGet/Post readonly in customer-8xxx-http-guard.cjs.
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/api-routes.test.cjs Tool/P0003-Stealth-Browser-Console/electron/lib/customer-8xxx-http-guard.test.cjs Tool/P0003-Stealth-Browser-Console/electron/lib/profile-cookie-guard.test.cjs (21/21 pass)
+
+---
+## 2026-12-13 - SQLite Disk Buyer Status Endpoints & Service Auth Cookie Inspection
+
+- Version: `9.2.664`
+- Timestamp: 2026-12-13 19:56 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Extended inspectSqliteCookiesFile with Google/Claude/Cursor/ChatGPT/Grok disk auth flags and added GET/POST /api/profiles/buyer-status in extension-and-cookie-routes.cjs.
+
+### Verification
+
+- profile-cookie-guard.test.cjs 18/18 PASS, verify-js-undeclared-identifiers P0003 435/435 OK
+
+---
+## 2026-12-13 - Add checkpointCookieVaultDbWal and harden koffi DPAPI rewrap test
+
+- Version: `9.2.663`
+- Timestamp: 2026-12-13 19:55 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added checkpointCookieVaultDbWal TRUNCATE helper in profile-cookie-guard.cjs, tightened koffi DPAPI rewrap test (< 120ms direct / < 200ms end-to-end), and checkpointed live D:/StealthBrowser/data/cookie-vaults WAL (8.27 MB -> 0 B).
+
+### Verification
+
+- profile-cookie-guard.test.cjs (18/18) and mobile-stealth-bridge.test.cjs (4/4) PASS
+
+---
+## 2026-12-13 - Add cleanupStaleVaultTempFiles to profile-cookie-guard and prune >24h vault temps
+
+- Version: `9.2.662`
+- Timestamp: 2026-12-13 19:43 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added cleanupStaleVaultTempFiles helper in profile-cookie-guard.cjs with regression test and reclaimed 95.77 MB from 40 stale *.json.tmp.* files in D:/StealthBrowser/data/cookie-vaults.
+
+### Verification
+
+- profile-cookie-guard.test.cjs (17/17) and mobile-stealth-bridge.test.cjs (4/4) PASS
+
+---
+## 2026-12-13 - Export and unit-test one-way mirrorVaultWrite guard
+
+- Version: `9.2.661`
+- Timestamp: 2026-12-13 19:29 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Extracted module-level mirrorVaultWrite(primaryPath, fileName, jsonStr, rawObj, { mirrorDirs }) in profile-cookie-guard.cjs and added regression tests blocking slim P0002 mirrors from overwriting master Stealth vaults.
+
+### Verification
+
+- profile-cookie-guard.test.cjs (17/17) and mobile-stealth-bridge.test.cjs (4/4) PASS
+
+---
+## 2026-12-13 - Enforce 400-entry FB/TikTok vault cap and one-way mirrorVaultWrite guard
+
+- Version: `9.2.660`
+- Timestamp: 2026-12-13 18:47 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Capped FB and TikTok metadata mirrors at <= 400 recent active entries with verified (_k, v) identity transform and blocked slim P0002 mirrors from overwriting full-cookie D:/StealthBrowser master vaults.
+
+### Verification
+
+- profile-cookie-guard.test.cjs (17/17), mobile-stealth-bridge.test.cjs (4/4), P0002 background-polling-gate (6/6) PASS
+
+---
+## 2026-12-13 - Extend 400-entry metadata cap to fb-cookie-vault and tiktok-cookie-vault
+
+- Version: `9.2.659`
+- Timestamp: 2026-12-13 18:38 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Refactored capRankedMetadataEntries in stripCookiesForMetadataMirror (profile-cookie-guard.cjs) to cap FB and TikTok vaults at <= 400 recent active entries with verified (_k, v) identity transform and added regression assertions.
+
+### Verification
+
+- profile-cookie-guard.test.cjs (17/17), mobile-stealth-bridge.test.cjs (4/4) PASS
+
+---
+## 2026-12-13 - Allow direct headless 8xxx buyer profile automation
+
+- Version: `9.2.658`
+- Timestamp: 2026-12-13 18:33 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Removed 8xxx blanket blocks in customer-8xxx-http-guard, profile-ops, profile-service-tabs, twofa-vault-bridge, and deferred-headed-queue while retaining bulk ensure-agent-pool/reset-defaults and User Headed protections.
+
+### Verification
+
+- node --test customer-8xxx-http-guard, profile-service-tabs, deferred-headed-queue-ssot, api-routes (7/7 PASS) + profile-ops.test (PASS) + live headless #8135 launch & Google probe via :6004
+
+---
+## 2026-12-13 - Deduplicate and cap service-cookie-vault.json metadata mirror to 400 entries
+
+- Version: `9.2.657`
+- Timestamp: 2026-12-13 18:29 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Updated stripCookiesForMetadataMirror in profile-cookie-guard.cjs to deduplicate case-insensitive service keys, omit redundant code/service fields, cap at 400 recent active entries (shrinking P0002/data/service-cookie-vault.json from 99.3 KB to 36.5 KB), added regression test, and synced hot-patch (--release-prod --no-reload-ui).
+
+### Verification
+
+- profile-cookie-guard.test.cjs (18/18), mobile-stealth-bridge.test.cjs (4/4), sync-hot-patch PASS
+
+---
+## 2026-12-13 - Route mobile-stealth-bridge shared vault writes through stripCookiesForMetadataMirror
+
+- Version: `9.2.656`
+- Timestamp: 2026-12-13 17:26 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Pass P0002-Social-Hub/data vault objects in extractMobileCookiesToBrowserProfile through profile-cookie-guard stripCookiesForMetadataMirror and sync hot-patch (--release-prod --no-reload-ui) to :6003/:6004.
+
+### Verification
+
+- profile-cookie-guard.test.cjs, mobile-stealth-bridge.test.cjs, sync-hot-patch --release-prod --no-reload-ui PASS
+
+---
+## 2026-12-13 - Enforce verify-js-undeclared-identifiers in P0003 sync-hot-patch pre-release
+
+- Version: `9.2.655`
+- Timestamp: 2026-12-13 16:55 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Wired verify-js-undeclared-identifiers --code P0003 pre-build check inside sync-hot-patch.cjs (with --skip-js-check opt-out) alongside P0003 agent-verify-gate.
+
+### Verification
+
+- agent-verify-gate --code P0003 --intent light (js-undeclared-identifiers PASS, 435 files) + sync-hot-patch :6003/:6004 OK
+
+---
+## 2026-12-13 - Deduplicate stripCookiesForMetadataMirror across cookie-vault-sync and profile-cookie-guard
+
+- Version: `9.2.654`
+- Timestamp: 2026-12-13 16:31 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Hoist and export stripCookiesForMetadataMirror (400-entry cap + flat-key deduplication) in profile-cookie-guard.cjs and reuse it from cookie-vault-sync.cjs so mirror writes into P0002-Social-Hub/data stay < 250 KB.
+
+### Verification
+
+- node --test electron/lib/profile-cookie-guard.test.cjs (17/17); dev worker :6004 hot-reload ok
+
+---
+## 2026-12-13 - Fix verify-js-undeclared-identifiers errors in P0003 route and scripts
+
+- Version: `9.2.653`
+- Timestamp: 2026-12-13 16:27 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Replaced stale profilesCache reference in electron/routes/multiplatform-sync-routes.cjs with invalidateMobileProfilesCache() from android-bridge-loader and stripped UTF-8 BOM from 3 P0003 CLI scripts so verify-js-undeclared-identifiers --code P0003 passes 435/435.
+
+### Verification
+
+- verify-js-undeclared-identifiers --code P0003 (435/435 OK) + node --check + sync-hot-patch :6003/:6004 OK
+
+---
+## 2026-12-13 - Auto-close protected deferred queue items and pass multi-code CLI args
+
+- Version: `9.2.652`
+- Timestamp: 2026-12-13 16:19 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Automatically mark protected user profile deferred items (skipProtectedUserCodes domains) as protected_user_range_skipped on drain, pass --codes=... for expired_orders dispatch, and clear stale 0014 queue entry.
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/deferred-queue-drainer.test.cjs + live queue drain (0 active) + sync-hot-patch :6003/:6004 OK
+
+---
+## 2026-12-13 - Tighten P0002 mail cookie vault cap to 400 recent entries
+
+- Version: `9.2.651`
+- Timestamp: 2026-12-13 15:50 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Set stripCookiesForMetadataMirror mail-vault cap to 400 recent entries for comfortable < 250 KB headroom.
+
+### Verification
+
+- profile-cookie-guard.test.cjs 17/17; background-polling-gate.test.mjs pass
+
+---
+## 2026-12-13 - Slim P0002 mail cookie vault mirror in profile-cookie-guard
+
+- Version: `9.2.650`
+- Timestamp: 2026-12-13 15:48 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Deduplicated legacy CODE:provider flat keys and verifiedEmails in stripCookiesForMetadataMirror, capping P0002 metadata mirror to top 700 recent profiles so total vault stays < 250 KB.
+
+### Verification
+
+- profile-cookie-guard.test.cjs 17/17; background-polling-gate.test.mjs pass
+
+---
+## 2026-12-13 - Prevent Gmail auto-logout on 0001-0020 personal profiles
+
+- Version: `9.2.649`
+- Timestamp: 2026-12-13 15:34 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Strip Google rolling auth cookies from 10001-10020 mirror clones, skip protected user codes in deferred queue drainer, and restore 13 closed 00xx sessions from mirrors.
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/agent-personal-mirror-100xx.test.cjs Tool/P0003-Stealth-Browser-Console/electron/lib/deferred-queue-drainer.test.cjs Tool/P0003-Stealth-Browser-Console/electron/engine/launch-purity-gate.test.cjs
+
+---
+## 2026-12-11 - Isolate agent-worker-memory-guard unit tests from live disk locks
+
+- Version: `9.2.648`
+- Timestamp: 2026-12-11 11:10 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add skipDiskState and crossProcessLockDirs options to runWorkerGuardSweep so P0003 --fast unit suite passes 100% (75/75 steps) without reading or mutating live P0002 lock files.
+
+### Verification
+
+- P0003 run-unit-tests.mjs --fast 75/75 PASS
+
+---
+## 2026-12-10 - Add packaged hot-patch fallback test for workspace-module-resolve
+
+- Version: `9.2.647`
+- Timestamp: 2026-12-10 20:43 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add workspace-module-resolve.test.cjs simulating packaged resources/hot-patch/electron/lib path resolution and mtime cache busting, and register it in run-unit-tests.mjs.
+
+### Verification
+
+- node --test electron/lib/workspace-module-resolve.test.cjs electron/api-routes.test.cjs (3/3 passed)
+
+---
+## 2026-12-10 - Extract shared workspace module resolver and isolate waiting-state test
+
+- Version: `9.2.646`
+- Timestamp: 2026-12-10 13:47 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Extract shared electron/lib/workspace-module-resolve.cjs across profile-routes, mobile-sim-routes, recaptcha-vision-solver, and android-bridge-loader, and isolate collectWaitingAgentHeadlessState disk state in api-routes tests.
+
+### Verification
+
+- node --test electron/api-routes.test.cjs electron/lib/mobile-stealth-bridge.test.cjs (pass 5/5), live :6003 hot-reload & GET /api/mobile-sim/fleet 200
+
+---
+## 2026-12-10 - Resolve workspace automation module path on packaged runtime
+
+- Version: `9.2.645`
+- Timestamp: 2026-12-10 13:35 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Resolve P0002 04-firebase-idp-and-automation-task.mjs cleanly from hot-patch/packaged Electron runtime and reload on mtime changes.
+
+### Verification
+
+- live POST http://127.0.0.1:6003/api/stealth/profiles/run-account-automation on #0122 (200 ok)
+
+---
+## 2026-12-09 - fix(P0003): verify ChatGPT /backend-api/accounts/mfa_info to reject token_revoked cached sessions
+
+- Version: `9.2.644`
+- Timestamp: 2026-12-09 19:19 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Probe /backend-api/accounts/mfa_info with Bearer accessToken in p0020-row-verifier.cjs so 401 token_revoked or account_deactivated ChatGPT NextAuth cookies demote cleanly instead of false-promoting to logged_in
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/multiplatform-sync/p0020-snapshot-builder.test.cjs
+
+---
+## 2026-12-09 - Enforce domain-scoped ChatGPT cookie matchers and live/disk verifier truth
+
+- Version: `9.2.643`
+- Timestamp: 2026-12-09 14:00 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Require chatgpt.com/openai.com domain on session-token cookies, remove presence-only _account/oai-did matchers, and prevent p0020-row-verifier from falling back to DB cookies when auditing live or disk SQLite
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/profile-cookie-guard.test.cjs (17/17 pass)
+
+---
+## 2026-12-09 - Visual KPI Popovers, Queue-Head Boost Sync, Waiting Batch & Account Automation Bridge
+
+- Version: `9.2.642`
+- Timestamp: 2026-12-09 02:28 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Upgrade KPI popovers with count badges, monospace #XXXX chips, Running headed window hint, and 1-click Waiting Boost; promote boosted profiles to queue index 0; expose POST /api/profiles/waiting-batch and POST /api/profiles/run-account-automation
+
+### Verification
+
+- pnpm --dir packages/hub-ui test; node Tool/P0002-Social-Hub/server/stealth-cdp/00-core/04-firebase-idp-and-automation-task.test.mjs; node Tool/P0003-Stealth-Browser-Console/electron/api-routes.test.cjs; pnpm --dir Tool/P0003-Stealth-Browser-Console exec vitest run; node Tool/scripts/gate.mjs --code P0003 --stage post
+
+---
+## 2026-12-09 - Exclude Taskbar PWA shortcuts from RUNNING count and auto-prune daemon WAITING queues
+
+- Version: `9.2.641`
+- Timestamp: 2026-12-09 01:52 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Deduplicate listLiveHeadedProfileDirsNative and filter Taskbar PWA shortcuts (--source-shortcut/--app-id without --stealth-profile-id) out of RUNNING count while preserving Zero-Kill guards; auto-prune agent-waiting-profiles.json as queued profiles enter HEADLESS.
+
+### Verification
+
+- unit-tests, profile-browser-orphan, api-routes, gate:post
+
+---
+## 2026-12-09 - Dynamic worker soft-watermark and exact profile status, log, and history parity
+
+- Version: `9.2.640`
+- Timestamp: 2026-12-09 01:16 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Scale agent-worker-memory-guard softWatermark dynamically to 85% of getMaxHeadlessSessions(), strip stale state-piggyback waiting/headless logs from closed profiles, sync listRuns live status with collectWaitingAgentHeadlessState, keep runningHeadlessIds 1:1 with SQLite status=headless rows, and replace stale running hourglass emojis.
+
+### Verification
+
+- unit-tests, api-routes, appeal-g1, gate:post
+
+---
+## 2026-12-08 - Expand Max Headless Settings dropdown options up to 100
+
+- Version: `9.2.639`
+- Timestamp: 2026-12-08 18:40 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add 60, 75, and 100 options to MAX_HEADLESS_BASE_STEPS in Stealth Settings UI and align caller cap badge label to 8/caller (4 bg).
+
+### Verification
+
+- pnpm typecheck, gate:post
+
+---
+## 2026-12-08 - Exclude P0003-tagged worker browsers from External Fleet and close legacy 0001-0020 headless fallback
+
+- Version: `9.2.638`
+- Timestamp: 2026-12-08 18:13 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Ignore chrome-headless instances carrying --stealth-profile-id/--stealth-user-data-tag or parented by stealth-agent-worker-daemon in listExternalHeadlessBrowserRootsNative, and close any remaining legacy headless 0001-0020 fallback alongside its 10001-10020 mirror during agent close requests.
+
+### Verification
+
+- pnpm --dir Tool/P0003-Stealth-Browser-Console test, gate:post
+
+---
+## 2026-12-08 - Track/stop external headless fleets, align SSOT cap=40, and isolate 0001-0020 agents onto 10001-10020 mirrors
+
+- Version: `9.2.637`
+- Timestamp: 2026-12-08 18:02 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Discover external standalone chrome-headless-shell/headless Chrome roots (ext-pid-*) in KPI stats & allow stopping via close-all; align HeadlessLaunchScheduler and SessionManager ceilings dynamically to getMaxHeadlessSessions() (40 total / 34 background); redirect agent/headless launches & closes on personal profiles 0001-0020 to dedicated mirrors 10001-10020 with automatic Cookie/LocalStorage/IndexedDB cloning and full 5-digit support.
+
+### Verification
+
+- unit-tests, api-routes, agent-personal-mirror-100xx, headless-launch-scheduler, gate:post
+
+---
+## 2026-12-08 - Fix headless-to-headed Run spoof (#0139)
+
+- Version: `9.2.636`
+- Timestamp: 2026-12-08 17:32 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Prevent #tryAttachOrFocusOrphan CDP attach and hotPatchedLaunch from claiming :6004/headless sessions as userInteractiveHeaded without a real Chrome window; preempt :6004 worker on Run.
+
+### Verification
+
+- session-dead-sidecar-prune 5/5 + api-routes/ops 12/12 + gate post 42/42
+
+---
+## 2026-12-08 - Headless idle-TTL reaping, scheduler concurrency queue & cross-port focusOnly guard
+
+- Version: `9.2.635`
+- Timestamp: 2026-12-08 17:17 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Stop page.on(response) from resetting session idle timers, honor g1-sender-quarantine and launchedAt ceiling in support-chat protection, prevent cross-port headless processes from keeping focusOnly headed sessions alive, gate HeadlessLaunchScheduler by active concurrency, and bridge worker waiting queues to /api/profiles/stats.
+
+### Verification
+
+- node Tool/scripts/gate.mjs --code P0003 --stage post
+
+---
+## 2026-12-08 - Per-Daemon Stop Headless Action in KPI Popover & Directory Toolbar
+
+- Version: `9.2.634`
+- Timestamp: 2026-12-08 16:37 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add 1-click per-daemon Stop Headless action in Active Headless Sessions KPI popover and filtered headless toolbar Close support across :6003 and :6004.
+
+### Verification
+
+- api-routes.test.cjs + profile-kpi-items.test.ts + tsc + gate --stage post PASS
+
+---
+## 2026-12-08 - Add /api/profiles/stats alias, G1 session read-prune, and 3-way parity test
+
+- Version: `9.2.633`
+- Timestamp: 2026-12-08 15:53 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added /api/profiles/stats alias, pruneAndReadG1SessionsFile on g1-family-unlock-sessions.json, SQLite-scoped runningHeadlessCodes filtering, forced stats refresh, and automated 3-way parity test in api-routes.test.cjs.
+
+### Verification
+
+- node electron/api-routes.test.cjs + gate post
+
+---
+## 2026-12-08 - Unify Running/Headless/Waiting profile counts & reap stale support-chat headless sessions
+
+- Version: `9.2.632`
+- Timestamp: 2026-12-08 15:24 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Fixed isSupportChatProtectedSession idle reset & stale G1 session guard, unified headlessReasons/runningHeadlessIds across KPI strip, popover, Status filter, and table Action cell, and added multi-code search for daemon popover filtering.
+
+### Verification
+
+- vitest (57 files/235 tests) + node tests + gate post
+
+---
+## 2026-12-08 - Protect User-Headed & Microsoft step-up tabs (#1092)
+
+- Version: `9.2.631`
+- Timestamp: 2026-12-08 15:22 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Guard autoHealCompletedMicrosoftChallengeTabs against isUserHeaded sessions and /proofs/Verify, /interrupt/credentialaction, and wreply=account.live.com step-up URLs
+
+### Verification
+
+- google-session-detect.test.cjs 25/25 pass; sync-hot-patch dev :6004 ok
+
+---
+## 2026-12-08 - Auth gate update + diagnostics + safe autoInstallOnAppQuit
+
+- Version: `9.2.630`
+- Timestamp: 2026-12-08 12:24 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Surface version/update CTA and Run Network Diagnostics inside HubAuthGateModal, add hubAuth:diagnose IPC in hub-desktop-host-kit, and enable safe canAutoInstallOnQuit on quit when no headed profiles are active.
+
+### Verification
+
+- hub-ui 20/20 + hub-desktop-host-kit 12/12 + P0003 build/smoke-packaged-auth + Electron live gate tools PASS + gate --stage post PASS
+
+---
+## 2026-12-08 - Consolidate hub-auth-relay into @dev/hub-desktop-host-kit SSOT
+
+- Version: `9.2.629`
+- Timestamp: 2026-12-08 00:54 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Sync canonical hub-auth-relay.cjs and desktop-host-kit.cjs IPC auto-registration across desktop tools and drop duplicate hubAuth:fetch IPC registration in P0003 main.cjs.
+
+### Verification
+
+- sync-electron-shared-libs --verify OK; tsc --noEmit PASS; hub-auth-relay.test.cjs 6/6 PASS; verify-desktop-exe-ssot PASS
+
+---
 ## 2026-12-08 - Fix Hub login network/mirror/DoH failover & bake Zero-Popup V2 guard into NSIS release
 
 - Version: `9.2.628`

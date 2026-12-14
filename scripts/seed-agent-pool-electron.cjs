@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 "use strict";
 /**
  * Ensure agent pool profiles 9990–9999 exist (idempotent).

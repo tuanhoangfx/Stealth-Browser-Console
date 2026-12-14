@@ -266,6 +266,12 @@ export const STEALTH_API_CHANNELS: StealthApiChannelRow[] = [
     "web": "stub"
   },
   {
+    "method": "hubAuthDiagnose",
+    "channel": "hubAuth:diagnose",
+    "kind": "invoke",
+    "web": "stub"
+  },
+  {
     "method": "openDataFolder",
     "channel": "app:openDataFolder",
     "kind": "invoke",

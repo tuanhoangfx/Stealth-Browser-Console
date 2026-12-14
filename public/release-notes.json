@@ -1,184 +1,184 @@
 {
-  "generatedAt": "2026-12-07T17:22:57.888Z",
+  "generatedAt": "2026-12-14T16:06:19.720Z",
   "entries": [
     {
-      "version": "9.2.628",
-      "date": "2026-12-08",
-      "at": "2026-12-08T00:08:00+07:00",
-      "title": "Fix Hub login network/mirror/DoH failover & bake Zero-Popup V2 guard into NSIS release",
+      "version": "9.2.673",
+      "date": "2026-12-14",
+      "at": "2026-12-14T23:05:00+07:00",
+      "title": "Hot-patch awaitingUserOpen live queue migration and build NSIS installer",
       "bullets": [
-        "Harden infi-mirror-failover (HTTP 530, auth POSTs, timeout aborts), add multi-host/mirror fallback in resolve-login and GoTrue password grant, add Electron main-process hubAuth:fetch relay with IPv4 + DoH (1.1.1.1/8.8.8.8), keep desktop auto-updater active on the Sign In gate, and bundle line-1 Zero-Popup V2 guard (preload-windows-hide.cjs + hot-patch-loader.cjs + desktop-host-kit.cjs) directly into app.asar and resources/scripts/lib."
-      ],
-      "kind": "fix",
-      "userTitle": "Fix Hub login network mirror Do H failover & bake Zero-Popup V2 guard…",
-      "userSummary": "",
-      "userHighlights": [
-        "Harden infi-mirror-failover , add multi-host mirror fallback in resolve-login and Go True passwor…"
-      ]
-    },
-    {
-      "version": "9.2.627",
-      "date": "2026-12-07",
-      "at": "2026-12-07T23:47:00+07:00",
-      "title": "Priority-aware headless launch scheduler + GUI-parent zero-popup guard",
-      "bullets": [
-        "Add HeadlessLaunchScheduler (Tier 0 critical/order/Flow/inline, Tier 1 normal, Tier 2 background cap=4 + 90s idle + 26-session soft watermark), wire into SessionManager & agent-worker-memory-guard + runtimeTelemetry, extend verify-zero-popup-runtime with nodew GUI-parent cloak-browser-engine probe, and harden verify-zero-popup-spawn-ssot + watchdog sync."
+        "Self-upgrade payload.awaitingUserOpen items into pending_user_headed on reconcile, clear payload.awaitingUserOpen and nextRetryAt on Headed window close, build NSIS Setup exe, and hot-patch live :6003"
       ],
       "kind": "improve",
-      "userTitle": "Priority-aware headless launch scheduler + GUI-parent zero-popup guard",
+      "userTitle": "Hot-patch awaiting User Open live queue migration and build NSIS inst…",
       "userSummary": "",
       "userHighlights": [
-        "Add Headless Launch Scheduler , wire into Session Manager & agent-worker-memory-guard + runtime T…"
+        "Self-upgrade payload.awaiting User Open items into pending user headed on reconcile, clear payloa…"
       ]
     },
     {
-      "version": "9.2.626",
-      "date": "2026-12-07",
-      "at": "2026-12-07T22:09:00+07:00",
-      "title": "Sync Zero-Kill hot-patch & eliminate background WMI/console spawn leaks",
+      "version": "9.2.672",
+      "date": "2026-12-14",
+      "at": "2026-12-14T19:10:00+07:00",
+      "title": "Support manual User-Headed CAPTCHA queue task types and Waiting badge surfacing",
       "bullets": [
-        "Unify preload-windows-hide V2 across ensure-packaged-module-paths, stealth-background-supervisors, android-bridge-loader, agent-worker-memory-guard, read-env-file, and ensure-hidden-console; eliminate explorer/WMI PowerShell spawn storms and detach WMI SW_HIDE consoles immediately."
+        "Add ig-recaptcha-headed and fb-captcha-headed awaitingUserOpen state machine, Waiting badge reasons, and anti-CAPTCHA drainer dispatch"
       ],
       "kind": "improve",
-      "userTitle": "Sync Zero-Kill hot-patch & eliminate background WMI console spawn leaks",
+      "userTitle": "Support manual User-Headed CAPTCHA queue task types and Waiting badge…",
       "userSummary": "",
       "userHighlights": [
-        "Unify preload-windows-hide V2 across ensure-packaged-module-paths, stealth-background-supervisors…"
+        "Add ig-recaptcha-headed and fb-captcha-headed awaiting User Open state machine, Waiting badge rea…"
       ]
     },
     {
-      "version": "9.2.625",
-      "date": "2026-12-07",
-      "at": "2026-12-07T21:52:00+07:00",
-      "title": "Fix headless Chromium detached=true conhost popup spam",
+      "version": "9.2.671",
+      "date": "2026-12-14",
+      "at": "2026-12-14T18:22:00+07:00",
+      "title": "Guard Free/unhealthy error rows against cookie status promotion",
       "bullets": [
-        "Force detached=false and windowsHide=true (CREATE_NO_WINDOW) for chrome-headless/chrome-headless-shell/headless_shell across preload-windows-hide, cloak-browser-engine, win-hidden-detach-runner, and win-shell-env; wrap async spawn/execFile/exec/fork before Node normalizeSpawnArguments."
-      ],
-      "kind": "fix",
-      "userTitle": "Fix headless Chromium detached=true conhost popup spam",
-      "userSummary": "",
-      "userHighlights": [
-        "Force detached=false and windows Hide=true for chrome-headless chrome-headless-shell headless she…"
-      ]
-    },
-    {
-      "version": "9.2.624",
-      "date": "2026-12-07",
-      "at": "2026-12-07T16:50:00+07:00",
-      "title": "Isolate deferred-queue-drainer unit test from host daemon PID",
-      "bullets": [
-        "Added skipHostPidFile option to drainReadyDeferredQueue so isolated unit tests do not flake when host background workers are running"
+        "Add hasPlanDowngradeErrorLock across snapshot builder, multiplatform sync, vault bridge, and billing autofill bridge to prevent overwriting error status back to active on Free plan rows"
       ],
       "kind": "improve",
-      "userTitle": "Isolate deferred-queue-drainer unit test from host daemon PID",
+      "userTitle": "Guard Free unhealthy error rows against cookie status promotion",
       "userSummary": "",
       "userHighlights": [
-        "Added skip Host Pid File option to drain Ready Deferred Queue so isolated unit tests do not flake…"
+        "Add has Plan Downgrade Error Lock across snapshot builder, multiplatform sync, vault bridge, and…"
       ]
     },
     {
-      "version": "9.2.623",
-      "date": "2026-12-07",
-      "at": "2026-12-07T16:42:00+07:00",
-      "title": "Allow czpgo worker mirror in packaged CSP and fix focusProfileBrowserWindow",
+      "version": "9.2.670",
+      "date": "2026-12-14",
+      "at": "2026-12-14T17:16:00+07:00",
+      "title": "Vault health UI card, maintenance route, and live hot-patch check",
       "bullets": [
-        "Added https://*.czpgo.workers.dev to packaged-csp.cjs connect-src for Hub auth failover and fixed fallbackWorkArea ref in profile-browser-orphan.cjs"
+        "Surfaced vaultHealth badge and 1-click Clean Vault action in SystemRuntimeTelemetryCard, added POST /api/system/vault-maintenance, and added GET /api/health + /api/extensions probe to sync-hot-patch.cjs"
       ],
       "kind": "improve",
-      "userTitle": "Allow czpgo worker mirror in packaged CSP and fix focus Profile Brows…",
+      "userTitle": "Vault health UI card, maintenance route, and live hot-patch check",
       "userSummary": "",
       "userHighlights": [
-        "Added https: *.czpgo.workers.dev to connect-src for Hub auth failover and fixed fallback Work Are…"
+        "Surfaced vault Health badge and 1-click Clean Vault action in System Runtime Telemetry Card, adde…"
       ]
     },
     {
-      "version": "9.2.622",
-      "date": "2026-12-07",
-      "at": "2026-12-07T13:46:00+07:00",
-      "title": "Mobile detail modal SSOT standardization & PNG brand icon conversion",
+      "version": "9.2.669",
+      "date": "2026-12-14",
+      "at": "2026-12-14T16:07:00+07:00",
+      "title": "Register hot-reloadable system.health GET /api/health route with vaultHealth",
       "bullets": [
-        "Synced hub-mobile.css compact/split/scroll modal SSOT, cleaned per-tool modal overrides and custom overlays, and ensured all 803 mirrored brand-icons are genuine PNG bytes."
+        "Added system.health GET /api/health route in system-and-runtime-routes.cjs and updated patchedHealthEnd hook so sync-hot-patch refreshes /api/health vaultHealth and runtimeTelemetry with zero Electron restart."
       ],
       "kind": "improve",
-      "userTitle": "Mobile detail modal shared UI standardization & PNG brand icon conver…",
+      "userTitle": "Register hot-reloadable system.health GET api health route with vault…",
       "userSummary": "",
       "userHighlights": [
-        "Synced compact split scroll modal shared UI, cleaned per-tool modal overrides and custom overlays…"
+        "Added system.health GET api health route in and updated patched Health End hook so sync-hot-patch…"
       ]
     },
     {
-      "version": "9.2.621",
-      "date": "2026-12-05",
-      "at": "2026-12-05T15:29:00+07:00",
-      "title": "Eliminate conhost.exe on headless browser and wireproxy spawns",
+      "version": "9.2.668",
+      "date": "2026-12-14",
+      "at": "2026-12-14T12:40:00+07:00",
+      "title": "Atomic mirrorVaultWrite, 30s startup vault maintenance, and vaultHealth telemetry",
       "bullets": [
-        "Set detached:true alongside windowsHide:true for leaf CUI binaries (chrome-headless.exe, chrome-headless-shell.exe, headless_shell.exe, wireproxy.exe) in cloak-browser-engine.cjs so Windows allocates 0 conhost.exe."
+        "Hardened mirrorVaultWrite with writeAtomicTextSync (tmp+fsync+rename), scheduled 30s unref startup vault cleanup/WAL checkpoint in api-server.cjs, and added vaultHealth telemetry to /api/health and /api/extensions/status."
       ],
       "kind": "improve",
-      "userTitle": "Eliminate conhost.exe on headless browser and wireproxy spawns",
+      "userTitle": "Atomic mirror Vault Write, 30s startup vault maintenance, and vault H…",
       "userSummary": "",
       "userHighlights": [
-        "Set detached:true alongside windows Hide:true for leaf CUI binaries in so Windows allocates 0 con…"
+        "Hardened mirror Vault Write with write Atomic Text Sync , scheduled 30s unref startup vault clean…"
       ]
     },
     {
-      "version": "9.2.620",
-      "date": "2026-12-05",
-      "at": "2026-12-05T15:00:00+07:00",
-      "title": "Disambiguate vault card lookups by row id and BIN6-last4",
+      "version": "9.2.667",
+      "date": "2026-12-14",
+      "at": "2026-12-14T12:01:00+07:00",
+      "title": "Prune Stale needs_password_standardization in P0020 Snapshot Builder",
       "bullets": [
-        "Eliminated bare last4 collision bleed across duplicate last4 card rows (2114 MB Bank vs SCB, 0516 MSB vs Cake) in syncP0020CardsToLocalCache, resolveBillingCardFromVault, resolveCandidateBillingCardsFromVault, and recordCardStripeOutcome"
+        "Updated buildP0020RowSnapshotAndPatch in p0020-snapshot-builder.cjs to strip cached needs_password_standardization whenever a row is in a terminal status or already holds a canonical openXX@2 / openXX@22222 password."
       ],
       "kind": "improve",
-      "userTitle": "Disambiguate vault card lookups by row id and BIN6-last4",
+      "userTitle": "Prune Stale needs password standardization in P0020 Snapshot Builder",
       "userSummary": "",
       "userHighlights": [
-        "Eliminated bare last4 collision bleed across duplicate last4 card rows in sync P0020 Cards To Loc…"
+        "Updated build P0020 Row Snapshot And Patch in to strip cached needs password standardization when…"
       ]
     },
     {
-      "version": "9.2.619",
-      "date": "2026-12-05",
-      "at": "2026-12-05T13:41:00+07:00",
-      "title": "Classify OpenAI checkout promo_removed and mark synced ChatGPT Plus ready/Pro",
+      "version": "9.2.665",
+      "date": "2026-12-13",
+      "at": "2026-12-13T23:24:00+07:00",
+      "title": "Order buyer-status route before dynamic profile id and whitelist in 8xxx guard",
       "bullets": [
-        "Updated classifyOpenAiCheckoutConfirmPayload to flag promo_removed=true as ok:false/promoRemoved:true and updated syncChatGptPlusPlanByVerifiedEmail to stamp ownership=ready and plan_tier=Pro"
+        "Register buildCookieGuardRoutes before buildProfileRoutes in api-routes.cjs so GET/POST /api/profiles/buyer-status is not swallowed by /api/profiles/:id, and mark profiles.buyerDiskStatusGet/Post readonly in customer-8xxx-http-guard.cjs."
       ],
       "kind": "improve",
-      "userTitle": "Classify Open AI checkout promo removed and mark synced Chat GPT Plus…",
+      "userTitle": "Order buyer-status route before dynamic profile id and whitelist in 8…",
       "userSummary": "",
       "userHighlights": [
-        "Updated classify Open Ai Checkout Confirm Payload to flag promo removed=true as ok:false promo Re…"
+        "Register build Cookie Guard Routes before build Profile Routes in so GET POST api profiles buyer-…"
       ]
     },
     {
-      "version": "9.2.618",
-      "date": "2026-12-05",
-      "at": "2026-12-05T13:26:00+07:00",
-      "title": "Dynamic hot-reloadable /api/health, System Runtime Telemetry card, and cross-process slow-proxy skipGeoip",
+      "version": "9.2.664",
+      "date": "2026-12-13",
+      "at": "2026-12-13T19:56:00+07:00",
+      "title": "SQLite Disk Buyer Status Endpoints & Service Auth Cookie Inspection",
       "bullets": [
-        "Delegated /api/health through hot-reloadable system-and-runtime-routes with zero-restart HTTP server patch; aggregated worker :6004 telemetry and mounted SystemRuntimeTelemetryCard in System Extensions/Backup rails; added cross-process slow-proxy persistence in stealth-browser-client threading skipGeoip into cloak-browser-engine."
+        "Extended inspectSqliteCookiesFile with Google/Claude/Cursor/ChatGPT/Grok disk auth flags and added GET/POST /api/profiles/buyer-status in extension-and-cookie-routes.cjs."
       ],
       "kind": "improve",
-      "userTitle": "Dynamic hot-reloadable api health, System Runtime Telemetry card, and…",
+      "userTitle": "SQLite Disk Buyer Status Endpoints & Service Auth Cookie Inspection",
       "userSummary": "",
       "userHighlights": [
-        "Delegated api health through hot-reloadable system-and-runtime-routes with zero-restart HTTP serv…"
+        "Extended inspect Sqlite Cookies File with Google Claude Cursor Chat GPT Grok disk auth flags and…"
       ]
     },
     {
-      "version": "9.2.617",
-      "date": "2026-12-05",
-      "at": "2026-12-05T13:08:00+07:00",
-      "title": "Add GeoIP & native Win32 scan telemetry, SWR /api/profiles cache, and zero-PowerShell keepalive idle probe",
+      "version": "9.2.663",
+      "date": "2026-12-13",
+      "at": "2026-12-13T19:55:00+07:00",
+      "title": "Add checkpointCookieVaultDbWal and harden koffi DPAPI rewrap test",
       "bullets": [
-        "Exposed live GeoIP lookup/cache/timeout telemetry and native Win32 Chrome scan telemetry on /api/health; added SWR worker-session merge and 5s Buffer cache for first-page /api/profiles queries; switched keepalive idle probe to O(running) /api/profiles?running=1."
+        "Added checkpointCookieVaultDbWal TRUNCATE helper in profile-cookie-guard.cjs, tightened koffi DPAPI rewrap test (< 120ms direct / < 200ms end-to-end), and checkpointed live D:/StealthBrowser/data/cookie-vaults WAL (8.27 MB -> 0 B)."
       ],
       "kind": "improve",
-      "userTitle": "Add Geo IP & native Win32 scan telemetry, SWR api profiles cache, and…",
+      "userTitle": "Add checkpoint Cookie Vault Db Wal and harden koffi DPAPI rewrap test",
       "userSummary": "",
       "userHighlights": [
-        "Exposed live Geo IP lookup cache timeout telemetry and native Win32 Chrome scan telemetry on api…"
+        "Added checkpoint Cookie Vault Db Wal TRUNCATE helper in , tightened koffi DPAPI rewrap test , and…"
+      ]
+    },
+    {
+      "version": "9.2.662",
+      "date": "2026-12-13",
+      "at": "2026-12-13T19:43:00+07:00",
+      "title": "Add cleanupStaleVaultTempFiles to profile-cookie-guard and prune >24h vault temps",
+      "bullets": [
+        "Added cleanupStaleVaultTempFiles helper in profile-cookie-guard.cjs with regression test and reclaimed 95.77 MB from 40 stale *.json.tmp.* files in D:/StealthBrowser/data/cookie-vaults."
+      ],
+      "kind": "improve",
+      "userTitle": "Add cleanup Stale Vault Temp Files to profile-cookie-guard and prune…",
+      "userSummary": "",
+      "userHighlights": [
+        "Added cleanup Stale Vault Temp Files helper in with regression test and reclaimed 95.77 MB from 4…"
+      ]
+    },
+    {
+      "version": "9.2.661",
+      "date": "2026-12-13",
+      "at": "2026-12-13T19:29:00+07:00",
+      "title": "Export and unit-test one-way mirrorVaultWrite guard",
+      "bullets": [
+        "Extracted module-level mirrorVaultWrite(primaryPath, fileName, jsonStr, rawObj, { mirrorDirs }) in profile-cookie-guard.cjs and added regression tests blocking slim P0002 mirrors from overwriting master Stealth vaults."
+      ],
+      "kind": "improve",
+      "userTitle": "Export and unit-test one-way mirror Vault Write guard",
+      "userSummary": "",
+      "userHighlights": [
+        "Extracted module-level mirror Vault Write in and added regression tests blocking slim P0002 mirro…"
       ]
     }
   ]

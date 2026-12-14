@@ -1751,7 +1751,9 @@ async function handleGoogleQrChallengeViaCdp(
 
   let bridgeStatus = null;
   try {
-    const bridgeMod = await import("../../../P0002-Social-Hub/server/android-stealth-bridge.mjs");
+    const { importWorkspaceModule } = require("../lib/workspace-module-resolve.cjs");
+    const bridgeMod = await importWorkspaceModule(["P0002-Social-Hub", "server", "android-stealth-bridge.mjs"]);
+    if (!bridgeMod) throw new Error("android-stealth-bridge.mjs not found in workspace");
     const nodeInfo = await bridgeMod.inspectAndProvisionMobileStealthNode({ provision: false });
     const identity = bridgeMod.generateAndroidAntidetectIdentity(code);
     let adbDispatch = {
@@ -2252,7 +2254,9 @@ async function handleGoogleUplevelingSmsAppealViaCdp(
   let simHelpers = customSimHelpers;
   if (!simHelpers) {
     try {
-      simHelpers = await import("../../../P0002-Social-Hub/server/stealth-cdp-client.mjs");
+      const { importWorkspaceModule } = require("../lib/workspace-module-resolve.cjs");
+      simHelpers = await importWorkspaceModule(["P0002-Social-Hub", "server", "stealth-cdp-client.mjs"]);
+      if (!simHelpers) throw new Error("stealth-cdp-client.mjs not found in workspace");
     } catch (err) {
       return { ok: false, solved: false, reason: `sim_helper_import_failed:${err?.message || err}` };
     }

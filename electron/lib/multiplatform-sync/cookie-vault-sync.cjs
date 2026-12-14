@@ -44,32 +44,6 @@ function isP0002MetadataVaultPath(targetPath) {
   return /P0002-Social-Hub[\\/]data/i.test(String(targetPath || ""));
 }
 
-function stripCookiesForMetadataMirror(rawObj) {
-  if (!rawObj || typeof rawObj !== "object") return rawObj;
-  const walk = (node) => {
-    if (!node || typeof node !== "object") return node;
-    if (Array.isArray(node)) return node.map(walk);
-    const out = {};
-    for (const [k, v] of Object.entries(node)) {
-      if (k === "cookies" && Array.isArray(v)) {
-        out.cookieCount = v.length;
-        out.hasCookies = v.length > 0;
-        continue;
-      }
-      if (k === "cookieHeader" && typeof v === "string") {
-        continue;
-      }
-      if (k === "spaStorage" && v && typeof v === "object") {
-        out.hasSpaStorage = true;
-        continue;
-      }
-      out[k] = walk(v);
-    }
-    return out;
-  };
-  return walk(rawObj);
-}
-
 function readVaultJsonCached(filePath, fallbackFactory) {
   const key = path.resolve(String(filePath));
   const baseName = path.basename(key);
@@ -163,7 +137,7 @@ function scheduleDebouncedVaultJsonWrite(filePath, payload) {
 
   const serializeForTarget = (targetPath, obj, fullJsonText) =>
     isP0002MetadataVaultPath(targetPath)
-      ? JSON.stringify(stripCookiesForMetadataMirror(obj))
+      ? JSON.stringify(_cookieGuardMod.stripCookiesForMetadataMirror(obj))
       : fullJsonText;
 
   const mirrorVaultFileSync = (fullJsonText, obj) => {

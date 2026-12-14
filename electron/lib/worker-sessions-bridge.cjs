@@ -13,6 +13,8 @@ const REQUEST_TIMEOUT_MS = 450;
 
 let _cache = {
   sessions: [],
+  deferredAgentQueue: [],
+  waitingHeadlessQueue: [],
   fetchedAt: 0,
   inFlight: null,
 };
@@ -43,24 +45,28 @@ function fetchWorkerSessionsHttp(port = DEFAULT_WORKER_PORT, timeoutMs = REQUEST
         });
         res.on("end", () => {
           if (res.statusCode !== 200) {
-            resolve([]);
+            resolve({ sessions: [], deferredAgentQueue: [], waitingHeadlessQueue: [] });
             return;
           }
           try {
             const parsed = JSON.parse(raw);
-            resolve(Array.isArray(parsed?.sessions) ? parsed.sessions : []);
+            resolve({
+              sessions: Array.isArray(parsed?.sessions) ? parsed.sessions : [],
+              deferredAgentQueue: Array.isArray(parsed?.deferredAgentQueue) ? parsed.deferredAgentQueue : [],
+              waitingHeadlessQueue: Array.isArray(parsed?.waitingHeadlessQueue) ? parsed.waitingHeadlessQueue : [],
+            });
           } catch {
-            resolve([]);
+            resolve({ sessions: [], deferredAgentQueue: [], waitingHeadlessQueue: [] });
           }
         });
       },
     );
     req.on("timeout", () => {
       req.destroy();
-      resolve([]);
+      resolve({ sessions: [], deferredAgentQueue: [], waitingHeadlessQueue: [] });
     });
     req.on("error", () => {
-      resolve([]);
+      resolve({ sessions: [], deferredAgentQueue: [], waitingHeadlessQueue: [] });
     });
     req.end();
   });
@@ -80,11 +86,20 @@ async function refreshWorkerSessionsSnapshot({ force = false, port = DEFAULT_WOR
   const runFetch = typeof fetcher === "function" ? fetcher : () => fetchWorkerSessionsHttp(port);
   _cache.inFlight = Promise.resolve()
     .then(() => runFetch())
-    .then((rows) => {
-      const normalized = Array.isArray(rows)
-        ? rows.map((row) => ({ ...row, workerPort: port, remoteWorker: true }))
-        : [];
+    .then((payload) => {
+      const rawRows = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload?.sessions)
+          ? payload.sessions
+          : [];
+      const normalized = rawRows.map((row) => ({ ...row, workerPort: port, remoteWorker: true }));
       _cache.sessions = normalized;
+      _cache.deferredAgentQueue = Array.isArray(payload?.deferredAgentQueue)
+        ? payload.deferredAgentQueue.map((item) => ({ ...item, workerPort: port, remoteWorker: true }))
+        : [];
+      _cache.waitingHeadlessQueue = Array.isArray(payload?.waitingHeadlessQueue)
+        ? payload.waitingHeadlessQueue.map((item) => ({ ...item, workerPort: port, remoteWorker: true }))
+        : [];
       _cache.fetchedAt = Date.now();
       return normalized;
     })
@@ -105,6 +120,23 @@ function getCachedWorkerSessions({ triggerRefresh = true, port = DEFAULT_WORKER_
     return _cache.sessions;
   }
   return [];
+}
+
+function getCachedWorkerQueues({ triggerRefresh = true, port = DEFAULT_WORKER_PORT } = {}) {
+  if (!isWorkerSessionsBridgeEnabled()) {
+    return { deferredAgentQueue: [], waitingHeadlessQueue: [] };
+  }
+  const now = Date.now();
+  if (triggerRefresh && now - _cache.fetchedAt >= CACHE_TTL_MS && !_cache.inFlight) {
+    void refreshWorkerSessionsSnapshot({ port });
+  }
+  if (_cache.fetchedAt > 0 && now - _cache.fetchedAt <= STALE_EXPIRE_MS) {
+    return {
+      deferredAgentQueue: _cache.deferredAgentQueue || [],
+      waitingHeadlessQueue: _cache.waitingHeadlessQueue || [],
+    };
+  }
+  return { deferredAgentQueue: [], waitingHeadlessQueue: [] };
 }
 
 function hasFreshWorkerSessionsSnapshot() {
@@ -137,7 +169,7 @@ function mergeLocalAndWorkerSessions(localSessions = [], workerSessions = []) {
 }
 
 function _resetWorkerSessionsBridgeCacheForTest() {
-  _cache = { sessions: [], fetchedAt: 0, inFlight: null };
+  _cache = { sessions: [], deferredAgentQueue: [], waitingHeadlessQueue: [], fetchedAt: 0, inFlight: null };
 }
 
 module.exports = {
@@ -145,6 +177,7 @@ module.exports = {
   isWorkerSessionsBridgeEnabled,
   refreshWorkerSessionsSnapshot,
   getCachedWorkerSessions,
+  getCachedWorkerQueues,
   hasFreshWorkerSessionsSnapshot,
   mergeLocalAndWorkerSessions,
   _resetWorkerSessionsBridgeCacheForTest,

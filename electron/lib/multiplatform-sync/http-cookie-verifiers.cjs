@@ -1102,7 +1102,30 @@ async function verifyClaudeCookiesLiveViaHttp(cookies = [], timeoutMs = 4500, fe
       const orgUuid = String(data[0]?.uuid || "").trim();
       const orgName = String(data[0]?.name || "").trim();
       const orgEmailMatch = orgName.match(/\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b/);
-      const claudeVerifiedEmail = orgEmailMatch ? normalizeComparableEmail(orgEmailMatch[1]) : "";
+      let claudeVerifiedEmail = orgEmailMatch ? normalizeComparableEmail(orgEmailMatch[1]) : "";
+      if (orgUuid && !claudeVerifiedEmail) {
+        try {
+          const bootRes = await fetchFn("https://claude.ai/api/bootstrap", {
+            method: "GET",
+            headers: {
+              cookie: cookieHeader,
+              accept: "application/json",
+              "user-agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            },
+            signal: AbortSignal.timeout(Math.min(timeoutMs, 3000)),
+          });
+          if (bootRes?.ok || bootRes?.status === 200) {
+            const bootData = await bootRes.json().catch(() => null);
+            const bootEmail = String(bootData?.account?.email_address || bootData?.email_address || "").trim();
+            if (bootEmail && bootEmail.includes("@")) {
+              claudeVerifiedEmail = normalizeComparableEmail(bootEmail);
+            }
+          }
+        } catch {
+          /* best-effort identity email lookup */
+        }
+      }
       if (orgUuid) {
         return {
           ok: true,

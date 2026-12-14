@@ -155,6 +155,35 @@ function isFacebookRowInCheckpointOrDisabled(row) {
   return false;
 }
 
+function hasPlanDowngradeErrorLock(row, svcLower = "") {
+  const rowStatus = String(row?.status || "").trim().toLowerCase();
+  if (rowStatus !== "error") return false;
+  const qSnap = row?.quota_snapshot && typeof row.quota_snapshot === "object" ? row.quota_snapshot : {};
+  if (qSnap.liveProbeHealthy === false) return true;
+  if (/(?:downgraded_free|free_plan|plan_removed)/i.test(String(qSnap.liveProbeReason || ""))) return true;
+  if (/Auto-Care Live Probe[^\n]*(?:downgraded_free|free_plan)/i.test(String(row?.note || ""))) {
+    return true;
+  }
+  const cleanSvc = String(svcLower || row?.service || "").trim().toLowerCase();
+  const isPaidAiSvc = /^(?:claude|chatgpt|sora\s*openai|cursor|grok|muse|elevenlabs|capcut|heygen|perplexity)$/.test(
+    cleanSvc,
+  );
+  if (isPaidAiSvc && !String(row?.plan_package || "").trim()) {
+    const qPlanStatus = String(qSnap.planStatus || "").trim().toLowerCase();
+    const orgPlan = String(qSnap?.raw?.organization?.analyticsSubscriptionPlan || "").trim().toLowerCase();
+    const snapPlan = String(row?.stealth_snapshot?.ai_workspace?.plan || "").trim().toLowerCase();
+    if (
+      qPlanStatus === "free" ||
+      orgPlan === "claude_free" ||
+      snapPlan === "free" ||
+      qSnap?.raw?.organization?.billingType === "none"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function shouldPreserveChallengedState(
   row,
   loggedIn,
@@ -196,6 +225,9 @@ function shouldPreserveChallengedState(
   const fbAuthVerified = Boolean(hasVerifiedFacebookAuth);
 
   if (isUnconfirmedFacebookRegRow(row)) {
+    return true;
+  }
+  if (hasPlanDowngradeErrorLock(row, svcLower)) {
     return true;
   }
   if (svcLower === "facebook" && fbAuthVerified && loggedIn) {
@@ -823,7 +855,7 @@ function buildP0020RowSnapshotAndPatch({
           patchBody.note = `${dd}/${mm}/${yy} : 📷 [CHỜ QUÉT QR] Tài khoản dính Checkpoint QR điện thoại (/challenge/iap/qrcode)`;
         }
       }
-    } else if (needsRowStatusPromotion && row.status !== "active") {
+    } else if (needsRowStatusPromotion && !hasPlanDowngradeErrorLock(row, svcLower) && row.status !== "active") {
       patchBody.status = "active";
       if (String(row.mail_checking || "").trim() === "❌ Skipped") {
         const isMailService = new Set([
@@ -935,7 +967,7 @@ function buildP0020RowSnapshotAndPatch({
     }
 
     // If user solved challenge / logged in manually on P0003, promote row status back to active
-    if (needsRowStatusPromotion) {
+    if (needsRowStatusPromotion && !hasPlanDowngradeErrorLock(row, svcLower)) {
       patchBody.status = "active";
     }
     if (needsBrowserAssignmentUpdate) {
@@ -1013,6 +1045,28 @@ function buildP0020RowSnapshotAndPatch({
           patchBody.mail_create_date = `${dd}/${mm}/${yy}`;
         }
       }
+    }
+
+    const effectiveStatusLower = String(patchBody.status || rowStatusLower || "").trim().toLowerCase();
+    const rowPwStr = String(row?.password || "").trim();
+    const rowHasStandardizedPassword =
+      svcLower === "chatgpt"
+        ? /^open[A-Za-z0-9]{2}@22222$/.test(rowPwStr)
+        : /^open[A-Z]{2}@2$/.test(rowPwStr);
+    const hasTerminalStandardizationStatus = new Set([
+      "disable",
+      "banned",
+      "checkpoint_282",
+      "wrong_2fa",
+      "appeal",
+      "suspended",
+      "checkpoint_qr",
+    ]).has(effectiveStatusLower);
+    if (
+      "needs_password_standardization" in nextSnap &&
+      (rowHasStandardizedPassword || hasTerminalStandardizationStatus)
+    ) {
+      delete nextSnap.needs_password_standardization;
     }
 
   return { nextSnap, patchBody };
@@ -1255,6 +1309,7 @@ module.exports = {
   NON_OVERRIDABLE_RESTRICTED_RESULT_CODES,
   getDiskCheckpointCodeForProfile,
   isFacebookRowInCheckpointOrDisabled,
+  hasPlanDowngradeErrorLock,
   shouldPreserveChallengedState,
   normalizeFacebookDobToDdMmYyyy,
   extractFacebookBirthdayFromAboutText,

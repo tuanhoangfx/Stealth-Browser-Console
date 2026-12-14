@@ -294,7 +294,7 @@ function buildProfileFilter({ search, groupId, groupIds, status, statuses, proxy
           statusConds.push("1 = 0");
         }
       } else if (st === "running") {
-        if (agentState && !resolvedStatuses.includes("headless")) {
+        if (agentState) {
           const headedIds = agentState.headedRunningIds || [];
           if (headedIds.length > 0) {
             statusConds.push(`p.id IN (${headedIds.map(() => "?").join(", ")})`);
@@ -432,10 +432,24 @@ function enrichProfilesWithActivityLog(profiles) {
     };
 
     const customUpdatedMs = customEntry?.updatedAt ? Date.parse(customEntry.updatedAt) : 0;
-    const customFresh = Boolean(customEntry?.text && (!customUpdatedMs || nowMs - customUpdatedMs < 4 * 3600_000));
+    const isTransientActivityText = (txt) =>
+      /^(?:👻|⏳\s*(?:Deferred|Launching|Waiting|Queued|Priority|Gmail|AI Agent)|⚙️\s*(?:Active Agent Lock|Priority|Worker))/iu.test(
+        String(txt || "").trim(),
+      );
+    const isCurrentlyActive = Boolean(hReason || wReason);
+    const customIsTransient = Boolean(
+      customEntry && (customEntry.source === "state-piggyback" || isTransientActivityText(customEntry.text)),
+    );
+    const customFresh = Boolean(
+      customEntry?.text &&
+        (!customUpdatedMs || nowMs - customUpdatedMs < 4 * 3600_000) &&
+        (isCurrentlyActive || !customIsTransient),
+    );
     if (customFresh && Array.isArray(customEntry.history)) {
       for (const h of customEntry.history) {
-        if (h?.text) pushHist(h.text, h.at || customEntry.updatedAt);
+        if (h?.text && (isCurrentlyActive || !isTransientActivityText(h.text))) {
+          pushHist(h.text, h.at || customEntry.updatedAt);
+        }
       }
     } else if (customFresh && customEntry?.text) {
       pushHist(customEntry.text, customEntry.updatedAt);
@@ -449,6 +463,7 @@ function enrichProfilesWithActivityLog(profiles) {
 
     for (const ev of recentEvents) {
       if (history.length >= 5) break;
+      if (!isCurrentlyActive && isTransientActivityText(ev.message)) continue;
       pushHist(ev.message, ev.created_at);
     }
 
@@ -463,7 +478,7 @@ function enrichProfilesWithActivityLog(profiles) {
       primaryLog = history[0]?.text || "🟢 Browser session active";
     } else if (history.length > 0) {
       primaryLog = history[0].text;
-    } else if (p.lastChangeSummary) {
+    } else if (p.lastChangeSummary && (isCurrentlyActive || !isTransientActivityText(p.lastChangeSummary))) {
       primaryLog = p.lastChangeSummary;
     }
 
@@ -2045,6 +2060,17 @@ function listRuns(limit = 100) {
     }
   }
 
+  let liveRunningSet = null;
+  try {
+    const waitingState = require("../lib/waiting-agent-profiles.cjs").collectWaitingAgentHeadlessState();
+    liveRunningSet = new Set([
+      ...(Array.isArray(waitingState?.headedRunningIds) ? waitingState.headedRunningIds : []),
+      ...(Array.isArray(waitingState?.runningHeadlessIds) ? waitingState.runningHeadlessIds : []),
+    ].map(String));
+  } catch {
+    liveRunningSet = null;
+  }
+
   const consolidated = [];
   const bySessionKey = new Map();
   for (const row of rows) {
@@ -2067,16 +2093,21 @@ function listRuns(limit = 100) {
       }
     })();
     const launchLogCount = parsedLogs.filter((l) => /launched/i.test(String(l?.message || ""))).length;
-    const liveProfileStatus = String(row.profile_status || "closed");
+    const rawDbStatus = String(row.profile_status || "closed");
+    const isActuallyLive = liveRunningSet
+      ? Boolean(row.profile_id && liveRunningSet.has(String(row.profile_id)))
+      : rawDbStatus === "running" || rawDbStatus === "opening";
+    const liveProfileStatus = isActuallyLive ? "running" : rawDbStatus === "failed" ? "failed" : "closed";
     const item = {
       id: row.id,
       profileId: row.profile_id,
       profileName: row.profile_name || "Profile",
       workflow: wf,
       targetUrl: row.target_url,
-      status:
-        liveProfileStatus === "running" || liveProfileStatus === "opening"
-          ? "running"
+      status: isActuallyLive
+        ? "running"
+        : row.status === "running" || row.status === "opening"
+          ? "success"
           : row.status,
       liveProfileStatus,
       sessionCount: Math.max(1, launchLogCount),
@@ -2360,11 +2391,11 @@ function cloneProfilesBatch(sourceIds, copiesPerProfile = 1, overrides = {}) {
   };
 }
 
-function getCatalogStats() {
+function getCatalogStats({ force = false, waitingState: externalWaitingState = null } = {}) {
   ensureProfilePerformanceIndexes();
   const db = getDb();
   const nowMs = Date.now();
-  if (_catalogStatsCache.value && _catalogStatsCache.db === db && nowMs - _catalogStatsCache.at < CATALOG_STATS_TTL_MS) {
+  if (!force && !externalWaitingState && _catalogStatsCache.value && _catalogStatsCache.db === db && nowMs - _catalogStatsCache.at < CATALOG_STATS_TTL_MS) {
     return _catalogStatsCache.value;
   }
   let deferredCount = 0;
@@ -2373,16 +2404,20 @@ function getCatalogStats() {
   let headlessReasons = {};
   let runningHeadlessIds = [];
   let runningHeadlessCodes = [];
+  let headedReasons = {};
+  let headedRunningCodes = [];
   let activityLogs = {};
   let headedRunning = undefined;
   let headlessRunning = undefined;
   try {
     const { collectWaitingAgentHeadlessState } = require("../lib/waiting-agent-profiles.cjs");
-    const waitingState = collectWaitingAgentHeadlessState();
+    const waitingState = externalWaitingState || collectWaitingAgentHeadlessState({ force });
     deferredCount = waitingState.waitingCount;
     waitingCodes = waitingState.waitingCodes;
     waitingReasons = waitingState.waitingReasons || {};
     headlessReasons = waitingState.headlessReasons || {};
+    headedReasons = waitingState.headedReasons || {};
+    headedRunningCodes = waitingState.headedRunningCodes || [];
     runningHeadlessIds = waitingState.runningHeadlessIds || [];
     runningHeadlessCodes = waitingState.runningHeadlessCodes || [];
     activityLogs = waitingState.activityLogs || {};
@@ -2448,6 +2483,8 @@ function getCatalogStats() {
     running: 0,
     failed: 0,
     headedRunning,
+    headedRunningCodes,
+    headedReasons,
     headlessRunning,
     runningHeadlessIds,
     runningHeadlessCodes,
@@ -2475,6 +2512,9 @@ function getCatalogStats() {
     else if (key === "opening") stats.opening = count;
     else if (key === "running") stats.running = count;
     else if (key === "failed") stats.failed = count;
+  }
+  if (headedRunning !== undefined && headlessRunning !== undefined) {
+    stats.running = headedRunning + headlessRunning;
   }
   const accounted = stats.closed + stats.opening + stats.running + stats.failed;
   if (accounted < total) stats.closed += total - accounted;

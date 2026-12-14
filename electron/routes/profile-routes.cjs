@@ -10,6 +10,7 @@ const {
 const { extractProfileCode } = require("../lib/profile-code.cjs");
 const { isAgentSmokeLaunch } = require("../lib/agent-smoke-mode.cjs");
 const {
+  DEFAULT_WORKER_PORT,
   refreshWorkerSessionsSnapshot,
   getCachedWorkerSessions,
   hasFreshWorkerSessionsSnapshot,
@@ -21,13 +22,29 @@ const {
   runWithAgentSmokeRequest,
   getAgentCallerId,
 } = require("../lib/agent-smoke-context.cjs");
-const { listLiveHeadedProfileDirsNative } = require("../lib/profile-browser-orphan.cjs");
+const {
+  listLiveHeadedProfileDirsNative,
+  listExternalHeadlessBrowserRootsNative,
+  terminateProcessTreeNative,
+} = require("../lib/profile-browser-orphan.cjs");
+const {
+  toPersonalMirrorCode100xx,
+} = require("../lib/agent-personal-mirror-100xx.cjs");
 const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
 
-const LIVE_HEADED_SCAN_CACHE_TTL_MS = 2_500;
+function normalizeProfileCodeToken(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.length >= 5) return digits.slice(0, 5);
+  return digits.padStart(4, "0");
+}
+
+const LIVE_HEADED_SCAN_CACHE_TTL_MS = 4_000;
+const LIVE_HEADED_SCAN_STALE_MS = 15_000;
 const RECONCILE_THROTTLE_MS = 1_500;
 const PROFILES_BUFFER_CACHE_TTL_MS = 5_000;
 let _liveHeadedScanCache = { atMs: 0, root: "", rows: [] };
+let _liveHeadedBgRefreshQueued = false;
 let _lastReconcileAtMs = 0;
 const _serializedProfilesListCache = new Map();
 
@@ -84,10 +101,33 @@ function buildProfileRoutes(deps) {
       const profilesRoot = resolveProfilesRoot(root);
       const now = Date.now();
       let liveHeaded;
-      if (_liveHeadedScanCache.root === profilesRoot && now - _liveHeadedScanCache.atMs < LIVE_HEADED_SCAN_CACHE_TTL_MS) {
+      const cacheAge = now - _liveHeadedScanCache.atMs;
+      if (_liveHeadedScanCache.root === profilesRoot && cacheAge < LIVE_HEADED_SCAN_CACHE_TTL_MS) {
         liveHeaded = _liveHeadedScanCache.rows;
+      } else if (
+        !process.env.NODE_TEST_CONTEXT &&
+        _liveHeadedScanCache.root === profilesRoot &&
+        cacheAge < LIVE_HEADED_SCAN_STALE_MS
+      ) {
+        liveHeaded = _liveHeadedScanCache.rows;
+        if (!_liveHeadedBgRefreshQueued) {
+          _liveHeadedBgRefreshQueued = true;
+          setImmediate(() => {
+            _liveHeadedBgRefreshQueued = false;
+            try {
+              const refreshed = listLiveHeadedProfileDirsNative(profilesRoot, { excludeTaskbarPwa: true });
+              _liveHeadedScanCache = {
+                atMs: Date.now(),
+                root: profilesRoot,
+                rows: Array.isArray(refreshed) ? refreshed : [],
+              };
+            } catch {
+              /* ignore background headed scan error */
+            }
+          });
+        }
       } else {
-        liveHeaded = listLiveHeadedProfileDirsNative(profilesRoot);
+        liveHeaded = listLiveHeadedProfileDirsNative(profilesRoot, { excludeTaskbarPwa: true });
         _liveHeadedScanCache = {
           atMs: now,
           root: profilesRoot,
@@ -197,19 +237,26 @@ function buildProfileRoutes(deps) {
     {
       id: "catalog.stats",
       method: "GET",
-      pattern: /^\/api\/catalog\/stats$/,
+      pattern: /^\/api\/(?:catalog|profiles)\/stats$/,
       async handler(ctx) {
+        const force = ctx.query?.get?.("force") === "1" || ctx.query?.get?.("reconcile") === "1";
         try {
-          sessionManager.reconcileActiveStatuses();
+          sessionManager.reconcileActiveStatuses({ force });
         } catch {
           /* ignore */
         }
-        await refreshWorkerSessionsSnapshot();
+        await refreshWorkerSessionsSnapshot({ force });
         const { collectWaitingAgentHeadlessState } = require("../lib/waiting-agent-profiles.cjs");
+        const waiting = collectWaitingAgentHeadlessState({
+          sessionManager,
+          profileService,
+          jobQueue,
+          force: true,
+        });
         return send.json(ctx.res, 200, {
           ok: true,
-          stats: profileService.getCatalogStats(),
-          waiting: collectWaitingAgentHeadlessState({ sessionManager, profileService, jobQueue }),
+          stats: profileService.getCatalogStats({ force: true, waitingState: waiting }),
+          waiting,
         });
       },
     },
@@ -222,6 +269,46 @@ function buildProfileRoutes(deps) {
         const { boostWaitingAgentProfile } = require("../lib/waiting-agent-profiles.cjs");
         const result = boostWaitingAgentProfile(profileId);
         return send.json(ctx.res, result.ok ? 200 : 400, result);
+      },
+    },
+    {
+      id: "profiles.waiting-batch",
+      method: "POST",
+      pattern: /^\/api\/profiles\/waiting-batch$/,
+      handler(ctx) {
+        const { upsertAgentWaitingBatch } = require("../lib/waiting-agent-profiles.cjs");
+        const result = upsertAgentWaitingBatch(ctx.body || {});
+        return send.json(ctx.res, result.ok ? 200 : 400, result);
+      },
+    },
+    {
+      id: "profiles.run-account-automation",
+      method: "POST",
+      pattern: /^\/api\/(?:stealth\/)?profiles\/run-account-automation$/,
+      async handler(ctx) {
+        try {
+          const { importWorkspaceModule } = require("../lib/workspace-module-resolve.cjs");
+          const mod = await importWorkspaceModule([
+            "P0002-Social-Hub",
+            "server",
+            "stealth-cdp",
+            "00-core",
+            "04-firebase-idp-and-automation-task.mjs",
+          ]);
+          if (!mod || typeof mod.runSingleAccountAutomationTask !== "function") {
+            return send.json(ctx.res, 500, {
+              ok: false,
+              error: "04-firebase-idp-and-automation-task.mjs not found in workspace",
+            });
+          }
+          const out = await mod.runSingleAccountAutomationTask(ctx.body || {});
+          return send.json(ctx.res, 200, out);
+        } catch (err) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       },
     },
     {
@@ -329,7 +416,7 @@ function buildProfileRoutes(deps) {
         if (queryCodeOrName && !hasFilter && typeof profileService.findProfilesByName === "function") {
           const tokens = [queryCodeOrName];
           if (/^\d{1,5}$/.test(queryCodeOrName)) {
-            const padded = queryCodeOrName.padStart(4, "0");
+            const padded = queryCodeOrName.length >= 5 ? queryCodeOrName.slice(0, 5) : queryCodeOrName.padStart(4, "0");
             if (padded !== queryCodeOrName) tokens.push(padded);
           }
           const matchedMap = new Map();
@@ -405,6 +492,19 @@ function buildProfileRoutes(deps) {
           const safeOffset = Math.max(0, Number(q.get("offset") ?? 0) || 0);
           const dirParam = q.get("dir") ?? "desc";
           const buildPagedPayload = () => {
+            if (q.has("status")) {
+              try {
+                const { collectWaitingAgentHeadlessState } = require("../lib/waiting-agent-profiles.cjs");
+                collectWaitingAgentHeadlessState({
+                  sessionManager,
+                  profileService,
+                  jobQueue,
+                  force: true,
+                });
+              } catch {
+                /* ignore */
+              }
+            }
             const page = profileService.listProfilesPage({
               limit: safeLimit,
               offset: safeOffset,
@@ -527,10 +627,11 @@ function buildProfileRoutes(deps) {
             reqCallerId,
           );
           if (result.ok) {
-            const profile = profileService.getProfile(profileId);
+            const launchedId = String(result?.profile?.id || profileId);
+            const profile = profileService.getProfile(launchedId) || profileService.getProfile(profileId);
             const effectiveHeadless = reqHeadless ?? (Boolean(profile?.headless) || isAgentSmokeLaunch());
             if (!effectiveHeadless && ctx.body?.keepVisible !== true) {
-              await sessionManager.minimizeProfile(profileId).catch(() => undefined);
+              await sessionManager.minimizeProfile(launchedId).catch(() => undefined);
               // CDP minimize can race the first badge stamp — force re-apply after.
               try {
                 const { scheduleProfileTaskbarBadgeApply, formatProfileWindowLabel } = require("../lib/profile-window-title.cjs");
@@ -581,10 +682,26 @@ function buildProfileRoutes(deps) {
         }
         const callerPid = Number(ctx.body?.callerPid || 0);
         let resolvedId = rawTarget;
+        let legacyHeadlessFallbackId = "";
         try {
-          const prof =
+          let prof =
             profileService.getProfile(rawTarget) ||
             profileService.resolveProfileForLaunch?.({ id: rawTarget, name: rawTarget });
+          const agentCloseOnly = Boolean(ctx.body?.agentOnly || isAgentSmokeLaunch());
+          if (agentCloseOnly && prof) {
+            const mirrorCode = toPersonalMirrorCode100xx(prof?.name || rawTarget);
+            if (mirrorCode) {
+              const mirrorProf =
+                (typeof profileService.findProfileByName === "function"
+                  ? profileService.findProfileByName(mirrorCode)
+                  : null) ||
+                profileService.resolveProfileForLaunch?.({ id: mirrorCode, name: mirrorCode });
+              if (mirrorProf?.id && String(mirrorProf.id) !== String(prof.id)) {
+                legacyHeadlessFallbackId = String(prof.id);
+                prof = mirrorProf;
+              }
+            }
+          }
           if (prof?.id) resolvedId = String(prof.id);
           if (
             globalThis.__stealthActiveOpenUrlProfiles?.has(rawTarget) ||
@@ -594,21 +711,85 @@ function buildProfileRoutes(deps) {
           }
           const pCode =
             extractProfileCode(prof?.name || "", resolvedId) ||
-            String(prof?.name || rawTarget || "").trim().padStart(4, "0");
-          if (!ctx.body?.forcePriority && isCodePriorityLocked(/^\d{4}$/.test(pCode) ? pCode : "", callerPid, resolvedId)) {
+            normalizeProfileCodeToken(prof?.name || rawTarget);
+          if (!ctx.body?.forcePriority && isCodePriorityLocked(/^\d{4,5}$/.test(pCode) ? pCode : "", callerPid, resolvedId)) {
             return send.json(ctx.res, 200, { ok: true, skipped: "priority_agent_lock", code: pCode });
           }
         } catch {
           /* ignore lock read error */
         }
-        const result = await sessionManager.close(resolvedId, {
+        const wasRunningLocal = Boolean(sessionManager.isRunning?.(resolvedId));
+        let result = await sessionManager.close(resolvedId, {
           force: Boolean(ctx.body?.forcePriority || ctx.body?.force),
           forcePriority: Boolean(ctx.body?.forcePriority),
           callerPid,
           agentOnly: Boolean(ctx.body?.agentOnly || isAgentSmokeLaunch()),
         });
+        if (
+          !wasRunningLocal &&
+          process.env.STEALTH_AGENT_WORKER !== "1" &&
+          !process.env.NODE_TEST_CONTEXT &&
+          !sessionManager.isRunning?.(resolvedId)
+        ) {
+          try {
+            const resp = await fetch(
+              `http://127.0.0.1:${DEFAULT_WORKER_PORT}/api/profiles/${encodeURIComponent(resolvedId)}/close`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Stealth-Agent-Smoke": "1" },
+                body: JSON.stringify({
+                  force: Boolean(ctx.body?.forcePriority || ctx.body?.force),
+                  forcePriority: Boolean(ctx.body?.forcePriority),
+                  callerPid,
+                  agentOnly: true,
+                }),
+                signal: AbortSignal.timeout(5000),
+              },
+            ).catch(() => null);
+            if (resp?.ok) {
+              const remoteRes = await resp.json().catch(() => null);
+              if (remoteRes) result = remoteRes;
+              await refreshWorkerSessionsSnapshot({ force: true }).catch(() => null);
+            }
+          } catch {
+            /* ignore remote close error */
+          }
+        }
         if (result?.status === "closed" && result?.skipped !== "user_interactive_session") {
           resetProfileToLocalIpIfUnpinned(profileService, resolvedId);
+        }
+        if (legacyHeadlessFallbackId && !sessionManager.isUserInteractiveSession?.(legacyHeadlessFallbackId)) {
+          if (sessionManager.isRunning?.(legacyHeadlessFallbackId)) {
+            await sessionManager
+              .close(legacyHeadlessFallbackId, {
+                force: Boolean(ctx.body?.forcePriority || ctx.body?.force),
+                forcePriority: Boolean(ctx.body?.forcePriority),
+                callerPid,
+                agentOnly: true,
+              })
+              .catch(() => undefined);
+          } else if (
+            process.env.STEALTH_AGENT_WORKER !== "1" &&
+            !process.env.NODE_TEST_CONTEXT &&
+            getCachedWorkerSessions({ triggerRefresh: false }).some(
+              (w) => String(w?.id || w?.profileId || "") === legacyHeadlessFallbackId && w?.headless === true,
+            )
+          ) {
+            await fetch(
+              `http://127.0.0.1:${DEFAULT_WORKER_PORT}/api/profiles/${encodeURIComponent(legacyHeadlessFallbackId)}/close`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Stealth-Agent-Smoke": "1" },
+                body: JSON.stringify({
+                  force: Boolean(ctx.body?.forcePriority || ctx.body?.force),
+                  forcePriority: Boolean(ctx.body?.forcePriority),
+                  callerPid,
+                  agentOnly: true,
+                }),
+                signal: AbortSignal.timeout(4000),
+              },
+            ).catch(() => null);
+          }
         }
         return send.json(ctx.res, 200, result);
       },
@@ -619,26 +800,195 @@ function buildProfileRoutes(deps) {
       pattern: /^\/api\/sessions\/close-all$/,
       async handler(ctx) {
         const headlessOnly = ctx.body?.headlessOnly === false && !isAgentSmokeLaunch() ? false : true;
-        const priorityLockedCodes = readActivePriorityLockedCodes();
+        const forcePriority = Boolean(ctx.body?.forcePriority || ctx.body?.force);
+        const rawCodes = Array.isArray(ctx.body?.codes)
+          ? ctx.body.codes
+          : typeof ctx.body?.codes === "string"
+            ? ctx.body.codes.trim().split(/[\s,;]+/)
+            : [];
+        const requestedExtPids = new Set();
+        const requestedCodes = new Set();
+        for (const entry of rawCodes) {
+          const raw = String(entry || "").trim();
+          if (!raw) continue;
+          const extMatch = raw.match(/^ext-pid-(\d+)$/i);
+          if (extMatch) {
+            const pNum = Number(extMatch[1]);
+            if (Number.isInteger(pNum) && pNum > 0) requestedExtPids.add(pNum);
+            continue;
+          }
+          const norm = normalizeProfileCodeToken(raw);
+          if (/^\d{4,5}$/.test(norm) && !/^8\d{3}$/.test(norm)) {
+            requestedCodes.add(norm);
+            if (headlessOnly) {
+              const mirrorCode = toPersonalMirrorCode100xx(norm);
+              if (mirrorCode) requestedCodes.add(mirrorCode);
+            }
+          }
+        }
+        const rawIds = Array.isArray(ctx.body?.ids) ? ctx.body.ids : [];
+        const requestedIds = new Set();
+        for (const id of rawIds) {
+          const clean = String(id || "").trim();
+          if (!clean) continue;
+          const extMatch = clean.match(/^ext-pid-(\d+)$/i);
+          if (extMatch) {
+            const pNum = Number(extMatch[1]);
+            if (Number.isInteger(pNum) && pNum > 0) requestedExtPids.add(pNum);
+            continue;
+          }
+          requestedIds.add(clean);
+        }
+        for (const p of Array.isArray(ctx.body?.pids) ? ctx.body.pids : []) {
+          const pNum = Number(p);
+          if (Number.isInteger(pNum) && pNum > 0) requestedExtPids.add(pNum);
+        }
+        const hasExplicitTargets = requestedCodes.size > 0 || requestedIds.size > 0 || requestedExtPids.size > 0;
+
+        const priorityLockedCodes = forcePriority ? new Set() : readActivePriorityLockedCodes();
         const allRunning = sessionManager.listRunning();
         let skippedProtectedOr8xxx = false;
         const sessions = allRunning.filter((row) => {
           if (headlessOnly && !row.headless) return false;
-          const code = String(row.name || "").trim().padStart(4, "0");
-          if (/^8\d{3}$/.test(code) || priorityLockedCodes.has(code)) {
+          const rowId = String(row.id || row.profileId || "").trim();
+          const code =
+            extractProfileCode(row.name || "", rowId) ||
+            normalizeProfileCodeToken(row.name || "");
+          if (/^8\d{3}$/.test(code) || (!forcePriority && priorityLockedCodes.has(code))) {
             skippedProtectedOr8xxx = true;
             return false;
           }
+          if (hasExplicitTargets) {
+            return requestedIds.has(rowId) || (/^\d{4,5}$/.test(code) && requestedCodes.has(code));
+          }
           return true;
         });
-        if (skippedProtectedOr8xxx || priorityLockedCodes.size > 0) {
+
+        const closedIds = new Set();
+        if (hasExplicitTargets || skippedProtectedOr8xxx || priorityLockedCodes.size > 0 || forcePriority) {
           for (const row of sessions) {
-            await sessionManager.close(row.id).catch(() => null);
+            const closeRes = await sessionManager
+              .close(row.id, {
+                force: forcePriority,
+                forcePriority,
+                agentOnly: headlessOnly,
+              })
+              .catch(() => null);
+            if (closeRes?.status === "closed" || closeRes?.ok) {
+              closedIds.add(String(row.id));
+              if (closeRes?.skipped !== "user_interactive_session") {
+                resetProfileToLocalIpIfUnpinned(profileService, row.id);
+              }
+            }
           }
         } else {
           await sessionManager.closeAll({ headlessOnly });
+          for (const row of sessions) {
+            closedIds.add(String(row.id));
+          }
         }
-        return send.json(ctx.res, 200, { ok: true, count: sessions.length, ids: sessions.map((row) => row.id) });
+
+        if (process.env.STEALTH_AGENT_WORKER !== "1" && !process.env.NODE_TEST_CONTEXT) {
+          try {
+            const resp = await fetch(`http://127.0.0.1:${DEFAULT_WORKER_PORT}/api/sessions/close-all`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-Stealth-Agent-Smoke": "1" },
+              body: JSON.stringify({
+                headlessOnly,
+                forcePriority,
+                ...(requestedCodes.size > 0 ? { codes: [...requestedCodes] } : {}),
+                ...(requestedIds.size > 0 ? { ids: [...requestedIds] } : {}),
+              }),
+              signal: AbortSignal.timeout(8000),
+            }).catch(() => null);
+            if (resp?.ok) {
+              const remoteData = await resp.json().catch(() => null);
+              const remoteIds = Array.isArray(remoteData?.ids) ? remoteData.ids : [];
+              for (const rid of remoteIds) {
+                const cleanRid = String(rid || "").trim();
+                if (!cleanRid) continue;
+                closedIds.add(cleanRid);
+                if (!sessionManager.isUserInteractiveSession?.(cleanRid)) {
+                  try {
+                    profileService.setProfileStatus?.(cleanRid, "closed", {
+                      reason: "profile_close",
+                      headless: true,
+                    });
+                  } catch {
+                    /* ignore */
+                  }
+                  resetProfileToLocalIpIfUnpinned(profileService, cleanRid);
+                }
+              }
+              await refreshWorkerSessionsSnapshot({ force: true }).catch(() => null);
+            }
+          } catch {
+            /* ignore remote close-all error */
+          }
+        }
+
+        const shouldStopExternalFleet =
+          process.env.STEALTH_AGENT_WORKER !== "1" &&
+          (requestedExtPids.size > 0 || (!hasExplicitTargets && headlessOnly));
+        const allowNativeExternal =
+          !process.env.NODE_TEST_CONTEXT &&
+          process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE !== "1" &&
+          process.env.STEALTH_DISABLE_EXTERNAL_HEADLESS_SCAN !== "1";
+        const scanExternalHeadless =
+          typeof deps?.listExternalHeadlessRoots === "function"
+            ? deps.listExternalHeadlessRoots
+            : allowNativeExternal
+              ? listExternalHeadlessBrowserRootsNative
+              : null;
+        const killExternalTree =
+          typeof deps?.terminateProcessTree === "function"
+            ? deps.terminateProcessTree
+            : allowNativeExternal
+              ? terminateProcessTreeNative
+              : null;
+        if (shouldStopExternalFleet && typeof scanExternalHeadless === "function" && typeof killExternalTree === "function") {
+          try {
+            const workerRows =
+              !process.env.NODE_TEST_CONTEXT ? getCachedWorkerSessions({ triggerRefresh: false }) : [];
+            const combinedTracked = [...allRunning, ...(Array.isArray(workerRows) ? workerRows : [])];
+            const trackedPids = combinedTracked.map((r) => Number(r?.pid || 0)).filter((n) => n > 0);
+            const trackedPorts = combinedTracked
+              .map((r) => Number(r?.debugPort || r?.port || 0))
+              .filter((n) => n > 0);
+            const trackedDirs = combinedTracked.map((r) => String(r?.userDataDir || "").trim()).filter(Boolean);
+            const extRoots = scanExternalHeadless({
+              trackedPids,
+              trackedPorts,
+              trackedDirs,
+              forceFresh: true,
+            });
+            for (const ext of Array.isArray(extRoots) ? extRoots : []) {
+              const extPid = Number(ext?.pid || 0);
+              if (!Number.isInteger(extPid) || extPid <= 0) continue;
+              if (requestedExtPids.size > 0 && !requestedExtPids.has(extPid)) continue;
+              const killedCount = Number(
+                killExternalTree([extPid], {
+                  allowKillHeadedUser: false,
+                  allowTaskbarPwa: false,
+                  source: "sessions.closeAll:external",
+                }) || 0,
+              );
+              if (killedCount > 0) {
+                closedIds.add(`ext-pid-${extPid}`);
+              }
+            }
+          } catch {
+            /* ignore external headless close error */
+          }
+        }
+
+        reconcileActiveStatusesThrottled(true);
+        return send.json(ctx.res, 200, {
+          ok: true,
+          count: closedIds.size,
+          ids: [...closedIds],
+          ...(requestedCodes.size > 0 ? { codes: [...requestedCodes] } : {}),
+        });
       },
     },
     {
@@ -653,6 +1003,7 @@ function buildProfileRoutes(deps) {
           ok: true,
           sessions: mergeTaskbarHeadedRows(mergeLocalAndWorkerSessions(localSessions, workerSessions)),
           deferredAgentQueue: sessionManager.listDeferredAgentTasks?.() || [],
+          waitingHeadlessQueue: sessionManager.listWaitingHeadlessLaunches?.() || [],
         });
       },
     },

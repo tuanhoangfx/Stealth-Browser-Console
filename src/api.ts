@@ -120,7 +120,19 @@ function formatWorkerElapsed(launchedAt?: number): string {
   return rem > 0 ? ` · Elapsed: ${min}m ${rem}s` : ` · Elapsed: ${min}m`;
 }
 
-function mergeWorkerSessionsIntoStats(
+function formatWorkerCallerLabel(callerId?: string): string {
+  const rawCaller = String(callerId || "").trim().replace(/^agent:/, "");
+  if (!rawCaller || rawCaller === "inline" || rawCaller === "smoke-client") {
+    return "AI Agent Headless Session";
+  }
+  const pidMatch = rawCaller.match(/^(?:pid|inline)-(\d+)$/i);
+  if (pidMatch) {
+    return `Active Agent Lock (PID ${pidMatch[1]})`;
+  }
+  return `Worker (${rawCaller})`;
+}
+
+export function mergeWorkerSessionsIntoStats(
   stats: ProfileCatalogStats,
   workerSessions: RunningProfileSessionRow[],
 ): ProfileCatalogStats {
@@ -128,18 +140,20 @@ function mergeWorkerSessionsIntoStats(
   if (!remoteHeadless.length) return stats;
   const headlessReasons = { ...(stats.headlessReasons ?? {}) };
   const waitingReasons = { ...(stats.waitingReasons ?? {}) };
+  const mergedHeadlessIds = new Set<string>(stats.runningHeadlessIds ?? []);
+  const mergedHeadlessCodes = new Set<string>(stats.runningHeadlessCodes ?? []);
   const activeRemoteCodes = new Set<string>();
   const activeRemoteIds = new Set<string>();
 
   for (const s of remoteHeadless) {
     activeRemoteIds.add(s.id);
+    mergedHeadlessIds.add(s.id);
     const code = String(s.name || "").trim();
-    if (/^\d{4}$/.test(code)) activeRemoteCodes.add(code);
-    const rawCaller = String(s.callerId || "").trim().replace(/^agent:/, "");
-    const baseLabel =
-      rawCaller && rawCaller !== "inline" && rawCaller !== "smoke-client"
-        ? `Worker (${rawCaller})`
-        : "AI Agent Headless Session";
+    if (/^\d{4,5}$/.test(code)) {
+      activeRemoteCodes.add(code);
+      mergedHeadlessCodes.add(code);
+    }
+    const baseLabel = formatWorkerCallerLabel(s.callerId);
     const desc = `${baseLabel}${formatWorkerElapsed(s.launchedAt)}`;
     if (!headlessReasons[s.id]) headlessReasons[s.id] = desc;
     if (code && !headlessReasons[code]) headlessReasons[code] = desc;
@@ -154,10 +168,19 @@ function mergeWorkerSessionsIntoStats(
     stats.waitingCodes !== undefined
       ? waitingCodes.length
       : Math.max(0, (stats.deferred ?? 0) - activeRemoteIds.size);
+  const profileCodeCount = [...mergedHeadlessCodes].filter((c) => /^\d{4,5}$/.test(c)).length;
+  const codeKeysInReasons = Object.keys(headlessReasons).filter((k) => /^\d{4,5}$/.test(k));
+  const headlessRunning = Math.max(
+    mergedHeadlessIds.size,
+    profileCodeCount,
+    codeKeysInReasons.length,
+  );
 
   return {
     ...stats,
-    headlessRunning: Math.max(stats.headlessRunning ?? 0, activeRemoteIds.size),
+    headlessRunning,
+    runningHeadlessIds: [...mergedHeadlessIds],
+    runningHeadlessCodes: [...mergedHeadlessCodes],
     headlessReasons,
     waitingReasons,
     waitingCodes,
@@ -467,9 +490,21 @@ export async function boostWaitingProfile(idOrCode: string): Promise<{ ok: boole
   return { ok: false, error: "Unable to boost waiting profile priority." };
 }
 
-export async function closeAllRunningProfiles() {
-  const viaHttp = await closeAllRunningViaHttp();
+export type CloseRunningProfilesOptions = {
+  codes?: string[];
+  ids?: string[];
+  forcePriority?: boolean;
+  headlessOnly?: boolean;
+};
+
+export async function closeAllRunningProfiles(options?: CloseRunningProfilesOptions) {
+  const hasExplicitTargets = Boolean(options?.codes?.length || options?.ids?.length);
+  const viaHttp = await closeAllRunningViaHttp(options);
   if (viaHttp) return viaHttp;
+
+  if (hasExplicitTargets) {
+    return { count: 0, ids: [] as string[] };
+  }
 
   const bridge = api();
   const closeAll = bridge.closeAllProfiles;
@@ -495,10 +530,39 @@ export async function closeAllRunningProfiles() {
   throw new Error("Unable to close running profiles. Restart Stealth Browser Console (Ctrl+Shift+R).");
 }
 
-async function closeAllRunningViaHttp(): Promise<{ count: number; ids: string[] } | null> {
-  for (const base of ["http://127.0.0.1:6004", "http://127.0.0.1:6003"]) {
+export async function closeHeadlessProfilesByCodes(
+  codes: string[],
+  options?: { forcePriority?: boolean },
+) {
+  const normalized = codes
+    .map((c) => {
+      const raw = String(c || "").trim();
+      const extMatch = raw.match(/^ext-pid-(\d+)$/i);
+      if (extMatch) return `ext-pid-${extMatch[1]}`;
+      const digits = raw.replace(/\D/g, "");
+      if (!digits) return "";
+      return digits.length <= 4 ? digits.padStart(4, "0") : digits.slice(0, 5);
+    })
+    .filter((c) => (/^ext-pid-\d+$/i.test(c) || (/^\d{4,5}$/.test(c) && !/^8\d{3}$/.test(c))));
+  if (normalized.length === 0) return { count: 0, ids: [] as string[] };
+  return closeAllRunningProfiles({
+    codes: normalized,
+    headlessOnly: true,
+    forcePriority: options?.forcePriority ?? true,
+  });
+}
+
+async function closeAllRunningViaHttp(
+  options?: CloseRunningProfilesOptions,
+): Promise<{ count: number; ids: string[] } | null> {
+  const hasExplicitTargets = Boolean(options?.codes?.length || options?.ids?.length);
+  const body = options ? JSON.stringify(options) : undefined;
+  for (const base of ["http://127.0.0.1:6003", "http://127.0.0.1:6004"]) {
     try {
-      const res = await fetch(`${base}/api/sessions/close-all`, { method: "POST" });
+      const res = await fetch(`${base}/api/sessions/close-all`, {
+        method: "POST",
+        ...(body ? { headers: { "Content-Type": "application/json" }, body } : {}),
+      });
       if (!res.ok) continue;
       const data = (await res.json()) as { ok?: boolean; count?: number; ids?: string[] };
       if (data.ok) return { count: data.count ?? 0, ids: data.ids ?? [] };
@@ -507,7 +571,9 @@ async function closeAllRunningViaHttp(): Promise<{ count: number; ids: string[] 
     }
   }
 
-  for (const base of ["http://127.0.0.1:6004", "http://127.0.0.1:6003"]) {
+  if (hasExplicitTargets) return null;
+
+  for (const base of ["http://127.0.0.1:6003", "http://127.0.0.1:6004"]) {
     try {
       const listRes = await fetch(`${base}/api/sessions/running`);
       if (!listRes.ok) continue;
@@ -1522,6 +1588,28 @@ export async function fetchStealthStabilitySummary(): Promise<StealthStabilitySu
     }
   }
   return null;
+}
+
+export async function runVaultMaintenance(): Promise<{
+  ok: boolean;
+  vaultHealth?: import("./types").VaultHealthTelemetry | null;
+  maintenance?: { ok: boolean; results?: Array<{ dir: string; cleaned: unknown; checkpointed: unknown }> };
+} | null> {
+  try {
+    const res = await fetch("http://127.0.0.1:6003/api/system/vault-maintenance", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ minWalBytes: 0 }),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      ok: boolean;
+      vaultHealth?: import("./types").VaultHealthTelemetry | null;
+      maintenance?: { ok: boolean; results?: Array<{ dir: string; cleaned: unknown; checkpointed: unknown }> };
+    };
+  } catch {
+    return null;
+  }
 }
 
 

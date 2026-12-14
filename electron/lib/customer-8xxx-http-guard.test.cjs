@@ -33,14 +33,14 @@ test("isCustomer8xxxCode and resolveCustomer8xxxCodeFromToken detect 8000-8999 a
   assert.equal(resolveCustomer8xxxCodeFromToken("reset-defaults", fakeProfileService), "");
 });
 
-test("detectCustomer8xxxHttpViolation blocks launch, close, cdp, open-url, patch, jobs, and range overlaps on 8xxx", () => {
+test("detectCustomer8xxxHttpViolation allows targeted 8xxx HTTP automation while blocking destructive pool/reset sweeps", () => {
   assert.equal(
     detectCustomer8xxxHttpViolation(
       { id: "profiles.launch" },
       { urlPath: "/api/profiles/uuid-8109/launch", params: [null, "uuid-8109"], body: {} },
       fakeProfileService,
     ),
-    "8109",
+    "",
   );
   assert.equal(
     detectCustomer8xxxHttpViolation(
@@ -48,7 +48,7 @@ test("detectCustomer8xxxHttpViolation blocks launch, close, cdp, open-url, patch
       { urlPath: "/api/profiles/8005/cdp", params: [null, "8005"], body: {} },
       fakeProfileService,
     ),
-    "8005",
+    "",
   );
   assert.equal(
     detectCustomer8xxxHttpViolation(
@@ -56,7 +56,23 @@ test("detectCustomer8xxxHttpViolation blocks launch, close, cdp, open-url, patch
       { pathname: "/api/automation/open-url", body: { profileId: "uuid-8109", targetUrl: "https://google.com" } },
       fakeProfileService,
     ),
-    "8109",
+    "",
+  );
+  assert.equal(
+    detectCustomer8xxxHttpViolation(
+      { id: "jobs.enqueue" },
+      { pathname: "/api/jobs", body: { type: "open-url", payload: { profile_name: "8250" } } },
+      fakeProfileService,
+    ),
+    "",
+  );
+  assert.equal(
+    detectCustomer8xxxHttpViolation(
+      { id: "profiles.list" },
+      { pathname: "/api/profiles", query: new URLSearchParams("code=8109") },
+      fakeProfileService,
+    ),
+    "",
   );
   assert.equal(
     detectCustomer8xxxHttpViolation(
@@ -68,27 +84,11 @@ test("detectCustomer8xxxHttpViolation blocks launch, close, cdp, open-url, patch
   );
   assert.equal(
     detectCustomer8xxxHttpViolation(
-      { id: "jobs.enqueue" },
-      { pathname: "/api/jobs", body: { type: "open-url", payload: { profile_name: "8250" } } },
-      fakeProfileService,
-    ),
-    "8250",
-  );
-  assert.equal(
-    detectCustomer8xxxHttpViolation(
       { id: "profiles.ensure-agent-pool" },
       { pathname: "/api/profiles/ensure-agent-pool", body: { rangeStart: 7990, rangeEnd: 8010 } },
       fakeProfileService,
     ),
     "8000-8010",
-  );
-  assert.equal(
-    detectCustomer8xxxHttpViolation(
-      { id: "profiles.list" },
-      { pathname: "/api/profiles", query: new URLSearchParams("code=8109") },
-      fakeProfileService,
-    ),
-    "8109",
   );
 
   // Non-8xxx profiles and global list endpoints pass cleanly

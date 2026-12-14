@@ -1463,6 +1463,20 @@ async function extractMobileCookiesToBrowserProfile(
   };
 
   const isMetadataVaultDir = /P0002-Social-Hub[\\/]data/i.test(String(dataDir || ""));
+  const writeSharedVaultJson = (targetPath, obj) => {
+    let payload = obj;
+    if (isMetadataVaultDir) {
+      try {
+        const { stripCookiesForMetadataMirror } = require("./profile-cookie-guard.cjs");
+        if (typeof stripCookiesForMetadataMirror === "function") {
+          payload = stripCookiesForMetadataMirror(obj);
+        }
+      } catch {
+        /* ignore guard load error */
+      }
+    }
+    fs.writeFileSync(targetPath, JSON.stringify(payload, null, isMetadataVaultDir ? 0 : 2), "utf8");
+  };
   const withCookiePayload = (arr) =>
     isMetadataVaultDir
       ? { cookieCount: arr.length, hasCookies: arr.length > 0 }
@@ -1498,7 +1512,7 @@ async function extractMobileCookiesToBrowserProfile(
       servicesUpdated.push("Outlook");
     }
     mailRaw.updatedAt = nowIso;
-    fs.writeFileSync(mailPath, JSON.stringify(mailRaw, null, isMetadataVaultDir ? 0 : 2), "utf8");
+    writeSharedVaultJson(mailPath, mailRaw);
   }
 
   const fbCookies = cookies.filter((c) => c.domain.includes("facebook.com"));
@@ -1513,7 +1527,7 @@ async function extractMobileCookiesToBrowserProfile(
       source: "mobile_vault_adb_extract",
       ...withCookiePayload(fbCookies),
     };
-    fs.writeFileSync(fbPath, JSON.stringify(fbVault, null, isMetadataVaultDir ? 0 : 2), "utf8");
+    writeSharedVaultJson(fbPath, fbVault);
     servicesUpdated.push("Facebook");
   }
 
@@ -1529,7 +1543,7 @@ async function extractMobileCookiesToBrowserProfile(
       ...withCookiePayload(ttCookies),
     };
     ttRaw.updatedAt = nowIso;
-    fs.writeFileSync(ttPath, JSON.stringify(ttRaw, null, isMetadataVaultDir ? 0 : 2), "utf8");
+    writeSharedVaultJson(ttPath, ttRaw);
     servicesUpdated.push("TikTok");
   }
 

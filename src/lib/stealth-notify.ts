@@ -1,4 +1,9 @@
-import { buildHubDesktopAuthNotifyAlert, type HubNotifyPanelProps } from "@tool-workspace/hub-ui";
+import {
+  buildHubDesktopAuthNotifyAlert,
+  buildHubStagedAsarNotifyAlert,
+  type HubNotifyPanelProps,
+} from "@tool-workspace/hub-ui";
+import type { StagedAsarPromotionStatus } from "../components/StealthStagedAsarChip";
 
 export function buildStealthNotifyPanelProps(input: {
   engineStatus: "checking" | "ready" | "offline";
@@ -6,6 +11,7 @@ export function buildStealthNotifyPanelProps(input: {
   profileFailed: number;
   profileRunning: number;
   runHistoryFailed: number;
+  stagedAsar?: StagedAsarPromotionStatus | null;
 }): HubNotifyPanelProps {
   const alerts: HubNotifyPanelProps["alerts"] = [];
 
@@ -59,6 +65,10 @@ export function buildStealthNotifyPanelProps(input: {
       detail: `${input.runHistoryFailed} recent automation run(s) failed.`
     });
   }
+  const stagedAlert = buildHubStagedAsarNotifyAlert(input.stagedAsar, {
+    busyUnitLabel: "open profile(s)",
+  });
+  if (stagedAlert) alerts.push(stagedAlert);
 
   const authAlert = buildHubDesktopAuthNotifyAlert(null, "P0003");
   if (authAlert) alerts.push(authAlert);

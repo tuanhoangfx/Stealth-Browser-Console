@@ -237,10 +237,13 @@ function isPidAliveFast(pid) {
 }
 
 const NATIVE_SCAN_CACHE_TTL_MS = 4000;
-const NATIVE_FORCE_FRESH_COALESCE_MS = 800;
+const NATIVE_FORCE_FRESH_COALESCE_MS =
+  !process.env.NODE_TEST_CONTEXT && process.env.STEALTH_AGENT_WORKER !== "1" ? 1500 : 800;
 let _nativeChromeScanCache = { at: 0, rows: null };
 let _chromeCmdByPidKey = new Map();
 const _healedSidecarByPid = new Map();
+let _sidecarHealPendingRows = null;
+let _sidecarHealScheduled = false;
 const _nativeScanTelemetry = {
   totalScans: 0,
   cacheHits: 0,
@@ -371,7 +374,20 @@ function scanChromeProcessesNative({ forceFresh = false } = {}) {
     _nativeScanTelemetry.pidCmdCacheHits += localCmdCacheHits;
     _nativeScanTelemetry.lastScanMs = Math.max(0, finishedAt - now);
     _nativeScanTelemetry.lastRowCount = rows.length;
-    healSidecarPidsFromScanRows(rows);
+    if (process.env.NODE_TEST_CONTEXT) {
+      healSidecarPidsFromScanRows(rows);
+    } else {
+      _sidecarHealPendingRows = rows;
+      if (!_sidecarHealScheduled) {
+        _sidecarHealScheduled = true;
+        setImmediate(() => {
+          _sidecarHealScheduled = false;
+          const batchRows = _sidecarHealPendingRows;
+          _sidecarHealPendingRows = null;
+          if (batchRows) healSidecarPidsFromScanRows(batchRows);
+        });
+      }
+    }
     return rows;
   } finally {
     api.CloseHandle(snap);
@@ -727,48 +743,6 @@ function getProcessCreatedEpochMs(api, hProc, ftBuf) {
 }
 
 /**
- * List live non-headless root Chrome processes whose `--user-data-dir` resides directly
- * under `profilesRoot` (e.g. Taskbar PWAs `--source-shortcut=... --app-id=...`).
- * Zero PowerShell spawns (<2ms via Toolhelp32Snapshot + NtQueryInformationProcess).
- * @param {string} profilesRoot
- * @param {{ rows?: Array<{ pid: number, cmd?: string, cmdLower?: string }> }} [opts]
- * @returns {Array<{ profileId: string, pid: number, userDataDir: string, debugPort: number }>}
- */
-function listLiveHeadedProfileDirsNative(profilesRoot, opts = {}) {
-  if (!profilesRoot || (process.platform !== "win32" && !Array.isArray(opts?.rows))) return [];
-  const rows = Array.isArray(opts?.rows) ? opts.rows : scanChromeProcessesNative();
-  if (!Array.isArray(rows) || rows.length === 0) return [];
-  const rootResolved = path.resolve(String(profilesRoot));
-  const rootPrefixWin = rootResolved.toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "") + "\\";
-  const byId = new Map();
-  for (const r of rows) {
-    const cmd = String(r?.cmd || "");
-    const cmdLow = String(r?.cmdLower || cmd.toLowerCase());
-    if (!cmdLow || cmdLow.includes("--type=") || cmdLow.includes("--headless")) continue;
-    const mDir = cmd.match(/--user-data-dir=(?:"([^"]+)"|([^\s]+))/i);
-    const rawDir = String(mDir?.[1] || mDir?.[2] || "").trim();
-    if (!rawDir) continue;
-    const normWin = path.resolve(rawDir).toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
-    if (!normWin.startsWith(rootPrefixWin)) continue;
-    const rel = normWin.slice(rootPrefixWin.length);
-    if (!rel || rel.includes("\\")) continue;
-    const pid = Number(r?.pid || 0);
-    if (!Number.isInteger(pid) || pid <= 0) continue;
-    const portMatch = cmd.match(/--remote-debugging-port=(\d+)/i);
-    const debugPort = portMatch ? Number(portMatch[1]) || 0 : 0;
-    if (!byId.has(rel)) {
-      byId.set(rel, {
-        profileId: rel,
-        pid,
-        userDataDir: path.join(rootResolved, rel),
-        debugPort,
-      });
-    }
-  }
-  return [...byId.values()];
-}
-
-/**
  * Reaps orphaned `adb.exe ... com.genymobile.scrcpy.Server` streaming processes,
  * stuck `powershell.exe` children (> 90s under IDE / console or deprecated WMI/RestartManager scans),
  * bare `node.exe` REPL processes, and idle Vite dev servers (> 30m without product edits) in <5ms via Win32 native snapshot.
@@ -1045,12 +1019,18 @@ function reapDuplicateTaskbarPwaProcessesNative() {
   return { scanned: 0, killed: 0, pids: [], disabled: true };
 }
 
+function isTaskbarPwaShortcutCmd(cmdLower) {
+  const c = String(cmdLower || "").toLowerCase();
+  return (c.includes("--source-shortcut=") || c.includes("--app-id=")) && !c.includes("--stealth-profile-id=");
+}
+
 /**
  * Find a live non-headless main Chrome PID holding `userDataDir` (including Taskbar PWA `--source-shortcut=` / `--app-id=` windows)
  * and heal `stealth-pid.json` (`headless: false`) if missing or stale.
  */
 function findLiveHeadedBrowserPidNative(userDataDir, options = {}) {
   if (!userDataDir || process.platform !== "win32") return 0;
+  const excludeTaskbarPwa = options?.excludeTaskbarPwa === true;
   try {
     const { profileDirNeedles } = require("./chrome-process-query.cjs");
     const needlesLower = (profileDirNeedles(userDataDir).needles || [])
@@ -1064,34 +1044,37 @@ function findLiveHeadedBrowserPidNative(userDataDir, options = {}) {
     for (const r of rows) {
       const cmd = String(r.cmdLower || "");
       if (!cmd || cmd.includes("--type=") || cmd.includes("--headless")) continue;
+      if (excludeTaskbarPwa && isTaskbarPwaShortcutCmd(cmd)) continue;
       if (needlesLower.some((n) => cmd.includes(n))) {
         const pid = Number(r.pid) || 0;
         if (pid > 0) {
-          try {
-            const sidecarFile = path.join(path.resolve(String(userDataDir)), "stealth-pid.json");
-            let prev = null;
-            if (fs.existsSync(sidecarFile)) {
-              try {
-                prev = JSON.parse(fs.readFileSync(sidecarFile, "utf8"));
-              } catch {
-                prev = null;
+          if (!isTaskbarPwaShortcutCmd(cmd)) {
+            try {
+              const sidecarFile = path.join(path.resolve(String(userDataDir)), "stealth-pid.json");
+              let prev = null;
+              if (fs.existsSync(sidecarFile)) {
+                try {
+                  prev = JSON.parse(fs.readFileSync(sidecarFile, "utf8"));
+                } catch {
+                  prev = null;
+                }
               }
+              if (!prev || Number(prev.pid) !== pid || prev.headless !== false) {
+                const portMatch = cmd.match(/--remote-debugging-port=(\d+)/i);
+                const debugPort = portMatch ? Number(portMatch[1]) || 0 : Number(prev?.debugPort) || 0;
+                fs.writeFileSync(
+                  sidecarFile,
+                  JSON.stringify({
+                    pid,
+                    debugPort,
+                    launchedAt: Number(prev?.launchedAt) || Date.now(),
+                    headless: false,
+                  }),
+                );
+              }
+            } catch {
+              /* ignore sidecar heal error */
             }
-            if (!prev || Number(prev.pid) !== pid || prev.headless !== false) {
-              const portMatch = cmd.match(/--remote-debugging-port=(\d+)/i);
-              const debugPort = portMatch ? Number(portMatch[1]) || 0 : Number(prev?.debugPort) || 0;
-              fs.writeFileSync(
-                sidecarFile,
-                JSON.stringify({
-                  pid,
-                  debugPort,
-                  launchedAt: Number(prev?.launchedAt) || Date.now(),
-                  headless: false,
-                }),
-              );
-            }
-          } catch {
-            /* ignore sidecar heal error */
           }
           return pid;
         }
@@ -1104,15 +1087,47 @@ function findLiveHeadedBrowserPidNative(userDataDir, options = {}) {
 }
 
 /**
+ * List profileId UUIDs currently open solely as Windows Taskbar PWA shortcuts (`--source-shortcut=` / `--app-id=`,
+ * without `--stealth-profile-id=`), so P0003 RUNNING counts Stealth Browser profile windows while Zero-Kill still protects PWAs.
+ * @param {string} profilesRoot
+ * @param {{ rows?: Array<{ pid: number, cmd?: string, cmdLower?: string }>, forceFresh?: boolean }} [opts]
+ * @returns {Set<string>}
+ */
+function listLiveTaskbarPwaProfileIdsNative(profilesRoot, opts = {}) {
+  const out = new Set();
+  if (!profilesRoot || (process.platform !== "win32" && !Array.isArray(opts?.rows))) return out;
+  const rows = Array.isArray(opts?.rows)
+    ? opts.rows
+    : scanChromeProcessesNative({ forceFresh: Boolean(opts?.forceFresh) });
+  if (!Array.isArray(rows) || rows.length === 0) return out;
+  const rootPrefixWin = path.resolve(String(profilesRoot)).toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "") + "\\";
+  for (const r of rows) {
+    const cmd = String(r?.cmd || "");
+    const cmdLow = String(r?.cmdLower || cmd.toLowerCase());
+    if (!cmdLow || cmdLow.includes("--type=") || cmdLow.includes("--headless")) continue;
+    if (!isTaskbarPwaShortcutCmd(cmdLow)) continue;
+    const mDir = cmd.match(/--user-data-dir=(?:"([^"]+)"|([^\s]+))/i);
+    const rawDir = String(mDir?.[1] || mDir?.[2] || "").trim();
+    if (!rawDir) continue;
+    const normWin = path.resolve(rawDir).toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
+    if (!normWin.startsWith(rootPrefixWin)) continue;
+    const rel = normWin.slice(rootPrefixWin.length);
+    if (rel && !rel.includes("\\")) out.add(rel);
+  }
+  return out;
+}
+
+/**
  * List live non-headless root Chrome processes whose `--user-data-dir` resides directly
  * under `profilesRoot` (e.g. Taskbar PWAs `--source-shortcut=... --app-id=...`).
  * Zero PowerShell spawns (<2ms via Toolhelp32Snapshot + NtQueryInformationProcess).
  * @param {string} profilesRoot
- * @param {{ rows?: Array<{ pid: number, cmd?: string, cmdLower?: string }> }} [opts]
+ * @param {{ rows?: Array<{ pid: number, cmd?: string, cmdLower?: string }>, excludeTaskbarPwa?: boolean }} [opts]
  * @returns {Array<{ profileId: string, pid: number, userDataDir: string, debugPort: number }>}
  */
 function listLiveHeadedProfileDirsNative(profilesRoot, opts = {}) {
   if (!profilesRoot || (process.platform !== "win32" && !Array.isArray(opts?.rows))) return [];
+  const excludeTaskbarPwa = opts?.excludeTaskbarPwa === true;
   const rows = Array.isArray(opts?.rows) ? opts.rows : scanChromeProcessesNative();
   if (!Array.isArray(rows) || rows.length === 0) return [];
   const rootResolved = path.resolve(String(profilesRoot));
@@ -1122,6 +1137,7 @@ function listLiveHeadedProfileDirsNative(profilesRoot, opts = {}) {
     const cmd = String(r?.cmd || "");
     const cmdLow = String(r?.cmdLower || cmd.toLowerCase());
     if (!cmdLow || cmdLow.includes("--type=") || cmdLow.includes("--headless")) continue;
+    if (excludeTaskbarPwa && isTaskbarPwaShortcutCmd(cmdLow)) continue;
     const mDir = cmd.match(/--user-data-dir=(?:"([^"]+)"|([^\s]+))/i);
     const rawDir = String(mDir?.[1] || mDir?.[2] || "").trim();
     if (!rawDir) continue;
@@ -1894,48 +1910,6 @@ function resolveHeadlessSessionRootPid(session, alivePidSet = null, scanRows = n
 }
 
 /**
- * List live non-headless root Chrome processes whose `--user-data-dir` resides directly
- * under `profilesRoot` (e.g. Taskbar PWAs `--source-shortcut=... --app-id=...`).
- * Zero PowerShell spawns (<2ms via Toolhelp32Snapshot + NtQueryInformationProcess).
- * @param {string} profilesRoot
- * @param {{ rows?: Array<{ pid: number, cmd?: string, cmdLower?: string }> }} [opts]
- * @returns {Array<{ profileId: string, pid: number, userDataDir: string, debugPort: number }>}
- */
-function listLiveHeadedProfileDirsNative(profilesRoot, opts = {}) {
-  if (!profilesRoot || (process.platform !== "win32" && !Array.isArray(opts?.rows))) return [];
-  const rows = Array.isArray(opts?.rows) ? opts.rows : scanChromeProcessesNative();
-  if (!Array.isArray(rows) || rows.length === 0) return [];
-  const rootResolved = path.resolve(String(profilesRoot));
-  const rootPrefixWin = rootResolved.toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "") + "\\";
-  const byId = new Map();
-  for (const r of rows) {
-    const cmd = String(r?.cmd || "");
-    const cmdLow = String(r?.cmdLower || cmd.toLowerCase());
-    if (!cmdLow || cmdLow.includes("--type=") || cmdLow.includes("--headless")) continue;
-    const mDir = cmd.match(/--user-data-dir=(?:"([^"]+)"|([^\s]+))/i);
-    const rawDir = String(mDir?.[1] || mDir?.[2] || "").trim();
-    if (!rawDir) continue;
-    const normWin = path.resolve(rawDir).toLowerCase().replace(/\//g, "\\").replace(/\\+$/, "");
-    if (!normWin.startsWith(rootPrefixWin)) continue;
-    const rel = normWin.slice(rootPrefixWin.length);
-    if (!rel || rel.includes("\\")) continue;
-    const pid = Number(r?.pid || 0);
-    if (!Number.isInteger(pid) || pid <= 0) continue;
-    const portMatch = cmd.match(/--remote-debugging-port=(\d+)/i);
-    const debugPort = portMatch ? Number(portMatch[1]) || 0 : 0;
-    if (!byId.has(rel)) {
-      byId.set(rel, {
-        profileId: rel,
-        pid,
-        userDataDir: path.join(rootResolved, rel),
-        debugPort,
-      });
-    }
-  }
-  return [...byId.values()];
-}
-
-/**
  * Measures real per-session process tree WorkingSet RAM (MB) for each running headless session
  * in a single native Toolhelp32Snapshot + K32GetProcessMemoryInfo pass (<5ms).
  * Resolves root PIDs via `session.pid`, `<userDataDir>/stealth-pid.json`, or command-line scan.
@@ -2059,6 +2033,198 @@ function measureHeadlessChromeSessionTreesMbNative(sessions = []) {
   };
 }
 
+let _externalHeadlessRootsCache = { ts: 0, sig: "", items: [] };
+const EXTERNAL_HEADLESS_CACHE_TTL_MS = 3000;
+
+function extractScriptNameFromCmdLine(cmd) {
+  const s = String(cmd || "").trim();
+  if (!s) return "";
+  const matches = [...s.matchAll(/([^\s"'\\/]+\.(?:mjs|cjs|js|ts|py|ps1))\b/gi)].map((m) => String(m[1] || ""));
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const base = matches[i];
+    const lower = base.toLowerCase();
+    if (lower === "cli.js" || lower === "index.js" || lower === "pnpm.cjs" || lower === "npm-cli.js") {
+      continue;
+    }
+    return base.replace(/\.(?:mjs|cjs|js|ts|py|ps1)$/i, "");
+  }
+  return matches[0] ? matches[0].replace(/\.(?:mjs|cjs|js|ts|py|ps1)$/i, "") : "";
+}
+
+function listExternalHeadlessBrowserRootsNative({
+  trackedPids = [],
+  trackedDirs = [],
+  trackedPorts = [],
+  forceFresh = false,
+} = {}) {
+  const api = getOrphanNativeApi();
+  if (!api || process.platform !== "win32") return [];
+
+  const pidSet = new Set(trackedPids.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0));
+  const dirSet = new Set(trackedDirs.map((d) => String(d || "").trim().toLowerCase()).filter(Boolean));
+  const portSet = new Set(trackedPorts.map((p) => Number(p)).filter((p) => Number.isFinite(p) && p > 0));
+  const now = Date.now();
+  const sig = `${[...pidSet].sort((a, b) => a - b).join(",")}|${[...portSet].sort((a, b) => a - b).join(",")}`;
+  if (
+    !forceFresh &&
+    _externalHeadlessRootsCache.sig === sig &&
+    now - _externalHeadlessRootsCache.ts < EXTERNAL_HEADLESS_CACHE_TTL_MS
+  ) {
+    return _externalHeadlessRootsCache.items;
+  }
+
+  const snap = api.CreateToolhelp32Snapshot(0x00000002, 0);
+  if (!snap) return [];
+
+  const parentByPid = new Map();
+  const exeByPid = new Map();
+  const headlessProcs = [];
+  const pe = { dwSize: api.peSize };
+  try {
+    if (api.Process32FirstW(snap, pe)) {
+      do {
+        const pid = Number(pe.th32ProcessID);
+        const ppid = Number(pe.th32ParentProcessID);
+        parentByPid.set(pid, ppid);
+        let end = 0;
+        while (end < 260 && pe.szExeFile[end] !== 0) end++;
+        const name = String.fromCharCode(...pe.szExeFile.subarray(0, end)).toLowerCase();
+        exeByPid.set(pid, name);
+        if (name === "chrome-headless-shell.exe" || name === "chrome-headless.exe") {
+          headlessProcs.push({ pid, ppid, name });
+        }
+      } while (api.Process32NextW(snap, pe));
+    }
+  } finally {
+    api.CloseHandle(snap);
+  }
+
+  if (headlessProcs.length === 0) {
+    _externalHeadlessRootsCache = { ts: now, sig, items: [] };
+    return [];
+  }
+
+  const headlessPidSet = new Set(headlessProcs.map((p) => p.pid));
+  const buf = Buffer.alloc(32768);
+  const ftBuf = Buffer.alloc(32);
+  const retLen = [0];
+  const ancCmdCache = new Map();
+  const readCmd = (targetPid) => {
+    if (ancCmdCache.has(targetPid)) return ancCmdCache.get(targetPid);
+    let cmd = "";
+    const h = api.OpenProcess(0x1000, false, targetPid);
+    if (h) {
+      try {
+        if (api.NtQueryInformationProcess(h, 60, buf, buf.length, retLen) === 0) {
+          const len = buf.readUInt16LE(0);
+          const ptr = Number(buf.readBigUInt64LE(8));
+          if (len > 0 && ptr > 0 && 16 + len <= buf.length) {
+            cmd = buf.subarray(16, 16 + len).toString("utf16le");
+          }
+        }
+      } catch {
+        /* ignore */
+      } finally {
+        api.CloseHandle(h);
+      }
+    }
+    ancCmdCache.set(targetPid, cmd);
+    return cmd;
+  };
+
+  const results = [];
+  for (const p of headlessProcs) {
+    if (headlessPidSet.has(p.ppid)) continue;
+
+    let trackedByAncestor = false;
+    let cur = p.pid;
+    for (let hop = 0; hop < 8 && cur > 0; hop++) {
+      if (pidSet.has(cur)) {
+        trackedByAncestor = true;
+        break;
+      }
+      const next = parentByPid.get(cur) || 0;
+      if (!next || next === cur) break;
+      cur = next;
+    }
+    if (trackedByAncestor) continue;
+
+    let cmd = "";
+    let createdMs = 0;
+    const h = api.OpenProcess(0x1000, false, p.pid);
+    if (h) {
+      try {
+        if (api.NtQueryInformationProcess(h, 60, buf, buf.length, retLen) === 0) {
+          const len = buf.readUInt16LE(0);
+          const ptr = Number(buf.readBigUInt64LE(8));
+          if (len > 0 && ptr > 0 && 16 + len <= buf.length) {
+            cmd = buf.subarray(16, 16 + len).toString("utf16le");
+          }
+        }
+        createdMs = getProcessCreatedEpochMs(api, h, ftBuf);
+      } catch {
+        /* ignore */
+      } finally {
+        api.CloseHandle(h);
+      }
+    }
+    if (cmd && /--type=/i.test(cmd)) continue;
+    // Wait until process has real metadata or valid chrome-headless-shell/exe root
+    if (p.name === "chrome-headless.exe" && !/--headless\b/i.test(cmd)) continue;
+    if (/--stealth-(?:profile-id|user-data-tag)=/i.test(cmd)) continue;
+
+    const mDir = cmd.match(/--user-data-dir=(?:"([^"]+)"|([^\s]+))/i);
+    const userDataDir = String(mDir?.[1] || mDir?.[2] || "").trim();
+    const dirLower = userDataDir.toLowerCase();
+    const mPort = cmd.match(/--remote-debugging-port=(\d+)/i);
+    const debugPort = Number(mPort?.[1] || 0);
+    if ((dirLower && dirSet.has(dirLower)) || (debugPort > 0 && portSet.has(debugPort))) {
+      continue;
+    }
+
+    let scriptName = "";
+    let anc = p.ppid;
+    for (let hop = 0; hop < 4 && anc > 0; hop++) {
+      const ancExe = exeByPid.get(anc) || "";
+      if (
+        ancExe === "node.exe" ||
+        ancExe === "pwsh.exe" ||
+        ancExe === "powershell.exe" ||
+        ancExe === "python.exe" ||
+        ancExe === "cmd.exe"
+      ) {
+        const ancCmd = readCmd(anc);
+        scriptName = extractScriptNameFromCmdLine(ancCmd);
+        if (scriptName) break;
+      }
+      const nextAnc = parentByPid.get(anc) || 0;
+      if (!nextAnc || nextAnc === anc) break;
+      anc = nextAnc;
+    }
+    if (scriptName === "stealth-agent-worker-daemon") continue;
+
+    const callerLabel = scriptName
+      ? `External Fleet (${scriptName})`
+      : p.ppid > 0
+        ? `External Fleet (PID ${p.ppid})`
+        : `External Fleet (${p.name.replace(/\.exe$/i, "")})`;
+
+    results.push({
+      pid: p.pid,
+      ppid: p.ppid,
+      exe: p.name,
+      launchedAt: createdMs > 0 ? createdMs : now,
+      debugPort: debugPort > 0 ? debugPort : null,
+      userDataDir: userDataDir || null,
+      scriptName: scriptName || null,
+      callerLabel,
+    });
+  }
+
+  _externalHeadlessRootsCache = { ts: now, sig, items: results };
+  return results;
+}
+
 module.exports = {
   CHROME_NAMES,
   PROFILE_LOCK_FILES,
@@ -2084,8 +2250,11 @@ module.exports = {
   measureHeadlessChromeSessionTreesMbNative,
   resolveHeadlessSessionRootPid,
   findLiveHeadedBrowserPidNative,
+  isTaskbarPwaShortcutCmd,
   listLiveHeadedProfileDirsNative,
+  listLiveTaskbarPwaProfileIdsNative,
   getOrphanUser32Api,
   findMainWindowForPidsNative,
   hasMainWindowForPidNative,
+  listExternalHeadlessBrowserRootsNative,
 };

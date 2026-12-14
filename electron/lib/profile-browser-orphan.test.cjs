@@ -8,6 +8,7 @@ const {
   reapDuplicateTaskbarPwaProcessesNative,
   findLiveHeadedBrowserPidNative,
   listLiveHeadedProfileDirsNative,
+  listLiveTaskbarPwaProfileIdsNative,
   isProtectedUserChromeCmd,
 } = require("./profile-browser-orphan.cjs");
 
@@ -181,4 +182,27 @@ test("profile-service.setProfileStatus never tags dead-sidecar-pid or 8xxx close
   assert.match(src, /dead-sidecar-pid/);
   assert.match(src, /is8xxxProfile/);
   assert.match(src, /nextStatus !== "closed" && !isSysReason/);
+});
+
+test("excludeTaskbarPwa filters out Taskbar PWAs while keeping Stealth profile windows and Zero-Kill protection", () => {
+  const profilesRoot = path.join("D:", "StealthBrowser", "profiles");
+  const rows = [
+    {
+      pid: 33556,
+      cmd: `"C:\\Users\\CzP\\.cloakbrowser\\chrome.exe" --source-shortcut="Data Box.lnk" --user-data-dir="${profilesRoot}\\80001111-1111-1111-1111-111111111111" --app-id=mbnknleepmpefchbakkpigcoicgjfbog`,
+      cmdLower: `"c:\\users\\czp\\.cloakbrowser\\chrome.exe" --source-shortcut="data box.lnk" --user-data-dir="${profilesRoot.toLowerCase()}\\80001111-1111-1111-1111-111111111111" --app-id=mbnknleepmpefchbakkpigcoicgjfbog`,
+    },
+    {
+      pid: 32368,
+      cmd: `"C:\\Users\\CzP\\.cloakbrowser\\chrome.exe" --stealth-profile-id=6fc0c0a6-19ea-4e50-b2e7-786139c9421e --remote-debugging-port=55352 --user-data-dir="${profilesRoot}\\6fc0c0a6-19ea-4e50-b2e7-786139c9421e"`,
+      cmdLower: `"c:\\users\\czp\\.cloakbrowser\\chrome.exe" --stealth-profile-id=6fc0c0a6-19ea-4e50-b2e7-786139c9421e --remote-debugging-port=55352 --user-data-dir="${profilesRoot.toLowerCase()}\\6fc0c0a6-19ea-4e50-b2e7-786139c9421e"`,
+    },
+  ];
+  const nonPwaOnly = listLiveHeadedProfileDirsNative(profilesRoot, { rows, excludeTaskbarPwa: true });
+  assert.equal(nonPwaOnly.length, 1);
+  assert.equal(nonPwaOnly[0].profileId, "6fc0c0a6-19ea-4e50-b2e7-786139c9421e");
+  assert.equal(nonPwaOnly[0].pid, 32368);
+  const pwaSet = listLiveTaskbarPwaProfileIdsNative(profilesRoot, { rows });
+  assert.equal(pwaSet.has("80001111-1111-1111-1111-111111111111"), true);
+  assert.equal(pwaSet.has("6fc0c0a6-19ea-4e50-b2e7-786139c9421e"), false);
 });

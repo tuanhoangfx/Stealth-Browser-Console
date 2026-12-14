@@ -578,6 +578,12 @@ test("verifyRowPlatformAndAiSession & syncProfilePlatformsToP0020IfChanged never
   globalThis.fetch = async (url, init = {}) => {
     const u = String(url || "");
     const method = String(init.method || "GET").toUpperCase();
+    if (u.includes("/auth/v1/admin/users")) {
+      return new Response(
+        JSON.stringify({ users: [{ id: "u1", email: "czpgo@outlook.com" }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
     if (u.includes("/rest/v1/twofa_accounts") && method === "GET") {
       return new Response(
         JSON.stringify([
@@ -639,4 +645,267 @@ test("verifyRowPlatformAndAiSession & syncProfilePlatformsToP0020IfChanged never
     if (prevKey === undefined) delete process.env.DATABOX_SUPABASE_SERVICE_ROLE;
     else process.env.DATABOX_SUPABASE_SERVICE_ROLE = prevKey;
   }
+});
+
+test("probeChatGptSessionAndMfaHttp & syncProfilePlatformsToP0020IfChanged reject HTTP 200 /api/auth/session when /mfa_info returns 401 token_revoked or deactivated", async () => {
+  const { syncProfilePlatformsToP0020IfChanged } = require("../stealth-multiplatform-sync.cjs");
+  const { probeChatGptSessionAndMfaHttp } = require("./p0020-row-verifier.cjs");
+  const mockFetchRevoked = async (url) => {
+    const u = String(url || "");
+    if (u.includes("chatgpt.com/api/auth/session")) {
+      return new Response(
+        JSON.stringify({ user: { id: "user-4099", email: "qzx4099@outlook.com" }, accessToken: "tok-revoked" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (u.includes("chatgpt.com/backend-api/accounts/mfa_info")) {
+      return new Response(JSON.stringify({ detail: { code: "token_revoked" } }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response("{}", { status: 200 });
+  };
+  const revokedRes = await probeChatGptSessionAndMfaHttp("__Secure-next-auth.session-token.0=abc", mockFetchRevoked);
+  assert.equal(revokedRes?.ok, true);
+  assert.equal(revokedRes?.loggedIn, false);
+  assert.equal(revokedRes?.tokenRevoked, true);
+  assert.equal(revokedRes?.resultCode, "SESSION_EXPIRED_OR_REVOKED");
+
+  const origFetch = globalThis.fetch;
+  const patchedPayloads = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url || "");
+    const decoded = decodeURIComponent(u);
+    const method = String(init.method || "GET").toUpperCase();
+    if (u.includes("/auth/v1/admin/users")) {
+      return new Response(
+        JSON.stringify({ users: [{ id: "u1", email: "czpgo@outlook.com" }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (u.includes("/rest/v1/twofa_accounts") && method === "GET") {
+      if (decoded.includes("browser=in.") || decoded.includes("browser=eq.4099")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "482f64e8-7724-4a4e-bc20-352fdf8fbb20",
+              service: "ChatGPT",
+              browser: "4099",
+              account: "qzx4099@outlook.com",
+              status: "active",
+              note: "",
+              stealth_snapshot: { status: "logged_in", logged_in: true, result_code: "chatgpt_api_auth_session", session_token: "old" },
+              stealth_cookies: [],
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (u.includes("chatgpt.com/api/auth/session") || u.includes("chatgpt.com/backend-api/accounts/mfa_info")) {
+      return mockFetchRevoked(url);
+    }
+    if (u.includes("/rest/v1/twofa_accounts") && method === "PATCH") {
+      patchedPayloads.push(JSON.parse(String(init.body || "{}")));
+      return new Response("", { status: 204 });
+    }
+    return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const prevUrl = process.env.DATABOX_SUPABASE_URL;
+  const prevKey = process.env.DATABOX_SUPABASE_SERVICE_ROLE;
+  process.env.DATABOX_SUPABASE_URL = "https://mock.databox.local";
+  process.env.DATABOX_SUPABASE_SERVICE_ROLE = "mock-service-role";
+  try {
+    await syncProfilePlatformsToP0020IfChanged({
+      userDataDir: "",
+      profileCode: "4099",
+      profileId: "prof-4099",
+      source: "p0003_live_nav",
+      liveCdp: true,
+      cookiePairs: [
+        { name: "__Secure-next-auth.session-token.0", value: "eyJ" + "b".repeat(520), domain: ".chatgpt.com", path: "/" },
+      ],
+    });
+    assert.ok(patchedPayloads.length >= 1, "Expected PATCH demoting token_revoked ChatGPT row");
+    const lastPatch = patchedPayloads[patchedPayloads.length - 1];
+    assert.equal(lastPatch.stealth_snapshot?.logged_in, false);
+    assert.equal(lastPatch.stealth_snapshot?.status, "not_logged_in");
+    assert.equal(lastPatch.stealth_snapshot?.result_code, "SESSION_EXPIRED_OR_REVOKED");
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevUrl === undefined) delete process.env.DATABOX_SUPABASE_URL;
+    else process.env.DATABOX_SUPABASE_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.DATABOX_SUPABASE_SERVICE_ROLE;
+    else process.env.DATABOX_SUPABASE_SERVICE_ROLE = prevKey;
+  }
+});
+
+test("buildP0020RowSnapshotAndPatch prunes stale needs_password_standardization on terminal or already-standardized rows", () => {
+  const stdBuilt = buildP0020RowSnapshotAndPatch({
+    row: {
+      id: "ig-std-1",
+      service: "Instagram",
+      account: "emily.hoang96575",
+      password: "openAB@2",
+      status: "active",
+      stealth_snapshot: { needs_password_standardization: true },
+    },
+    svc: "Instagram",
+    svcLower: "instagram",
+    code: "0293",
+    profileId: "p-0293",
+    source: "p0003_window_close_sync",
+    nowIso: "2026-12-14T04:15:00.000Z",
+    match: { loggedIn: false, resultCode: "login_page", matchedNames: [] },
+    curSnap: { needs_password_standardization: true },
+    targetStatus: "not_logged_in",
+    fbForcedOverride: null,
+    gcpLiveRestriction: null,
+    targetGcpStatus: null,
+    targetMailCloud: null,
+    isLiveWindow: false,
+    cleanDebugPort: null,
+    rowStatusLower: "active",
+    gmailRestriction54Lifted: false,
+    rowRestrictionAppliesToService: false,
+    pairs: [],
+    vaultEntryCookies: [],
+    aiUidSpec: null,
+    verifiedAiServerUid: null,
+    verifiedAiMethod: null,
+    verifiedElevenLabsOnboarding: null,
+    verifiedCapcutConnectsCount: null,
+    verifiedCapcutSubscription: null,
+    cachedGoogleHttpVerify: null,
+    cachedMicrosoftHttpVerify: null,
+    hasVerifiedGoogleLiveTab: false,
+    hasVerifiedFacebookAuth: false,
+    hasVerifiedTikTokAuth: false,
+    cachedTikTokHttpVerify: null,
+    hasVerifiedTwitterAuth: false,
+    cachedTwitterHttpVerify: null,
+    hasVerifiedInstagramAuth: false,
+    cachedInstagramHttpVerify: null,
+    hasVerifiedThreadsAuth: false,
+    cachedThreadsHttpVerify: null,
+    needsRowStatusPromotion: false,
+    hasStaleChallengeNoteWhenLoggedIn: false,
+    existingRowNote: "",
+    hasFreshDecryptedPairs: false,
+    needsBrowserAssignmentUpdate: false,
+  });
+  assert.equal("needs_password_standardization" in stdBuilt.nextSnap, false);
+
+  const terminalBuilt = buildP0020RowSnapshotAndPatch({
+    row: {
+      id: "th-app-1",
+      service: "Threads",
+      account: "olivia_miller99140",
+      password: "OldPassword!1",
+      status: "appeal",
+      stealth_snapshot: { needs_password_standardization: true },
+    },
+    svc: "Threads",
+    svcLower: "threads",
+    code: "0167",
+    profileId: "p-0167",
+    source: "p0003_window_close_sync",
+    nowIso: "2026-12-14T04:15:00.000Z",
+    match: { loggedIn: false, resultCode: "login_page", matchedNames: [] },
+    curSnap: { needs_password_standardization: true },
+    targetStatus: "challenged",
+    fbForcedOverride: null,
+    gcpLiveRestriction: null,
+    targetGcpStatus: null,
+    targetMailCloud: null,
+    isLiveWindow: false,
+    cleanDebugPort: null,
+    rowStatusLower: "appeal",
+    gmailRestriction54Lifted: false,
+    rowRestrictionAppliesToService: false,
+    pairs: [],
+    vaultEntryCookies: [],
+    aiUidSpec: null,
+    verifiedAiServerUid: null,
+    verifiedAiMethod: null,
+    verifiedElevenLabsOnboarding: null,
+    verifiedCapcutConnectsCount: null,
+    verifiedCapcutSubscription: null,
+    cachedGoogleHttpVerify: null,
+    cachedMicrosoftHttpVerify: null,
+    hasVerifiedGoogleLiveTab: false,
+    hasVerifiedFacebookAuth: false,
+    hasVerifiedTikTokAuth: false,
+    cachedTikTokHttpVerify: null,
+    hasVerifiedTwitterAuth: false,
+    cachedTwitterHttpVerify: null,
+    hasVerifiedInstagramAuth: false,
+    cachedInstagramHttpVerify: null,
+    hasVerifiedThreadsAuth: false,
+    cachedThreadsHttpVerify: null,
+    needsRowStatusPromotion: false,
+    hasStaleChallengeNoteWhenLoggedIn: false,
+    existingRowNote: "",
+    hasFreshDecryptedPairs: false,
+    needsBrowserAssignmentUpdate: false,
+  });
+  assert.equal("needs_password_standardization" in terminalBuilt.nextSnap, false);
+});
+
+test("Proposal 1 (CS00922/timofutbol RCA): hasPlanDowngradeErrorLock blocks Free/unhealthy error rows from promoting back to active", () => {
+  const { hasPlanDowngradeErrorLock, shouldPreserveChallengedState } = require("./p0020-snapshot-builder.cjs");
+  const claudeFreeErrorRow = {
+    id: "bd732444-6a1c-4d17-ae6e-d38e2bfa2131",
+    service: "Claude",
+    account: "timofutbol@gmail.com",
+    status: "error",
+    plan_package: null,
+    note: "[Auto-Care Live Probe 2026-12-14: claude_downgraded_free]",
+    quota_snapshot: {
+      platform: "claude",
+      planStatus: "Free",
+      liveProbeHealthy: false,
+      liveProbeReason: "claude_downgraded_free",
+    },
+    stealth_snapshot: {
+      status: "logged_in",
+      ai_workspace: { plan: "Free", isPaid: false },
+    },
+  };
+  assert.equal(hasPlanDowngradeErrorLock(claudeFreeErrorRow, "claude"), true);
+  assert.equal(shouldPreserveChallengedState(claudeFreeErrorRow, true, {}), true);
+
+  const built = buildP0020RowSnapshotAndPatch({
+    row: claudeFreeErrorRow,
+    svc: "Claude",
+    svcLower: "claude",
+    code: "0166",
+    profileId: "prof-166",
+    source: "p0003_deferred_post_close",
+    nowIso: "2026-12-14T10:13:11.763Z",
+    match: { loggedIn: true, resultCode: "claude_api_organizations", matchedNames: ["sessionKey"] },
+    curSnap: claudeFreeErrorRow.stealth_snapshot,
+    targetStatus: "logged_in",
+    rowStatusLower: "error",
+    pairs: [],
+    vaultEntryCookies: [],
+    needsRowStatusPromotion: true,
+    hasStaleChallengeNoteWhenLoggedIn: false,
+    existingRowNote: claudeFreeErrorRow.note,
+    hasFreshDecryptedPairs: false,
+    needsBrowserAssignmentUpdate: false,
+  });
+  assert.equal("status" in built.patchBody, false);
+
+  const paidHealthyRow = {
+    ...claudeFreeErrorRow,
+    status: "error",
+    plan_package: "Claude Pro 1m",
+    note: "01/12/26 : 💎 Plan - Claude Pro 1m",
+    quota_snapshot: { platform: "claude", planStatus: "Active", liveProbeHealthy: true },
+    stealth_snapshot: { status: "logged_in", ai_workspace: { plan: "Pro", isPaid: true } },
+  };
+  assert.equal(hasPlanDowngradeErrorLock(paidHealthyRow, "claude"), false);
 });

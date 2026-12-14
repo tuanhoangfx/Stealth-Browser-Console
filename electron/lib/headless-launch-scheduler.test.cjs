@@ -36,6 +36,22 @@ test("classifyHeadlessLaunchPriority assigns critical/normal/background tiers ac
     PRIORITY_TIERS.BACKGROUND,
   );
   assert.equal(
+    classifyHeadlessLaunchPriority({ callerId: "agent:auto-onboard-service" }).tier,
+    PRIORITY_TIERS.BACKGROUND,
+  );
+  assert.equal(
+    classifyHeadlessLaunchPriority({ callerId: "agent:run-gmail-daemon" }).tier,
+    PRIORITY_TIERS.BACKGROUND,
+  );
+  assert.equal(
+    classifyHeadlessLaunchPriority({ callerId: "agent:run-multi-method-fb-batch-100" }).tier,
+    PRIORITY_TIERS.BACKGROUND,
+  );
+  assert.equal(
+    classifyHeadlessLaunchPriority({ callerId: "agent:appeal-antigravity-tos-fleet" }).tier,
+    PRIORITY_TIERS.BACKGROUND,
+  );
+  assert.equal(
     classifyHeadlessLaunchPriority({ callerId: "agent:run-scheduler" }).tier,
     PRIORITY_TIERS.NORMAL,
   );
@@ -112,4 +128,66 @@ test("resolvePerCallerCapForTier and resolveIdleTtlForTier protect Tier 0 burst 
   assert.equal(resolvePerCallerCapForTier(PRIORITY_TIERS.BACKGROUND), 4);
   assert.equal(resolveIdleTtlForTier(PRIORITY_TIERS.CRITICAL, 180_000), 180_000);
   assert.equal(resolveIdleTtlForTier(PRIORITY_TIERS.BACKGROUND, 180_000), 90_000);
+});
+
+test("HeadlessLaunchScheduler holds Tier 2 background at concurrency cap while letting Tier 0 critical proceed", async () => {
+  let active = 12;
+  const scheduler = new HeadlessLaunchScheduler({
+    minGapMs: 10,
+    agingMs: 60_000,
+    getActiveCount: () => active,
+    maxActiveBackground: 12,
+    maxActiveTotal: 18,
+    maxConcurrencyHoldMs: 15_000,
+  });
+
+  const events = [];
+  const bgPromise = scheduler.acquire({ callerId: "agent:run-muse-fleet-onboard-referral" }).then((r) => {
+    events.push(`bg:${r.tierName}`);
+    return r;
+  });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(scheduler.getStats().queued, 1);
+
+  const critRes = await scheduler.acquire({ callerId: "agent:g1-family-unlock-service" });
+  events.push(`crit:${critRes.tierName}`);
+  assert.equal(scheduler.getStats().queued, 1);
+
+  active = 11;
+  scheduler.notifyCapacityChanged();
+  await bgPromise;
+  assert.deepEqual(events, ["crit:critical", "bg:background"]);
+});
+
+test("HeadlessLaunchScheduler honors dynamic getMaxConcurrency (default 40 SSOT / 34 bg)", async () => {
+  let active = 25;
+  let dynamicCap = 40;
+  const scheduler = new HeadlessLaunchScheduler({
+    minGapMs: 5,
+    agingMs: 60_000,
+    getActiveCount: () => active,
+    getMaxConcurrency: () => dynamicCap,
+    maxConcurrencyHoldMs: 15_000,
+  });
+
+  // 25 < 34 (85% of 40) -> admits immediately without queuing
+  const admittedAt40 = await scheduler.acquire({ callerId: "agent:run-muse-fleet-onboard-referral" });
+  assert.equal(admittedAt40.waitMs, 0);
+  assert.equal(scheduler.getStats().queued, 0);
+
+  // Lower cap to 28 -> bg cap = round(28 * 0.85) = 24 <= 25 -> queues until active drops
+  dynamicCap = 28;
+  const queuedPromise = scheduler.acquire({ callerId: "agent:run-muse-fleet-onboard-referral" });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(scheduler.getStats().queued, 1);
+
+  active = 23;
+  scheduler.notifyCapacityChanged();
+  await queuedPromise;
+  assert.equal(scheduler.getStats().queued, 0);
+});
+
+test("HeadlessLaunchScheduler defaults minGapMs to 3000ms (tuned within 3000-5000ms spacing window)", () => {
+  const scheduler = new HeadlessLaunchScheduler();
+  assert.equal(scheduler.getStats().minGapMs, 3000);
 });

@@ -275,6 +275,43 @@ test("autoHealCompletedMicrosoftChallengeTabs and syncProfileWindowLiveCdpStateT
   ]);
   assert.deepEqual(oauthGuardHeal, { closedCount: 0, redirectedCount: 0 });
 
+  // #1092 recovery-mail step-up guard: never close login.live.com/login.srf?wreply=account.live.com,
+  // interrupt/credentialaction, proofs/Verify, or any User Headed tab via Page.close
+  const recoveryStepUpGuard = await autoHealCompletedMicrosoftChallengeTabs([
+    {
+      url: "https://outlook.live.com/mail/0/",
+      webSocketDebuggerUrl: "ws://127.0.0.1:9/devtools/page/mail",
+    },
+    {
+      url: "https://login.live.com/login.srf?wa=wsignin1.0&wp=SA_20MIN&wreply=https%3A%2F%2Faccount.live.com%2Fproofs%2FManage%2Fadditional",
+      webSocketDebuggerUrl: "ws://127.0.0.1:9/devtools/page/srf",
+    },
+    {
+      url: "https://account.live.com/interrupt/credentialaction?mkt=EN-US&uiflavor=web&id=38936",
+      webSocketDebuggerUrl: "ws://127.0.0.1:9/devtools/page/cred",
+    },
+    {
+      url: "https://account.live.com/proofs/Verify?mkt=EN-US&uiflavor=web",
+      webSocketDebuggerUrl: "ws://127.0.0.1:9/devtools/page/verify",
+    },
+  ]);
+  assert.deepEqual(recoveryStepUpGuard, { closedCount: 0, redirectedCount: 0 });
+
+  const userHeadedGuard = await autoHealCompletedMicrosoftChallengeTabs(
+    [
+      {
+        url: "https://outlook.live.com/mail/0/",
+        webSocketDebuggerUrl: "ws://127.0.0.1:9/devtools/page/mail",
+      },
+      {
+        url: "https://login.live.com/ppsecure/post.srf",
+        webSocketDebuggerUrl: "ws://127.0.0.1:9/devtools/page/post",
+      },
+    ],
+    { isUserHeaded: true },
+  );
+  assert.deepEqual(userHeadedGuard, { closedCount: 0, redirectedCount: 0 });
+
   const invalidRes = await syncProfileWindowLiveCdpStateToP0020({
     profileCode: "",
     liveCdp: false,
@@ -617,6 +654,22 @@ test("syncProfilePlatformsToP0020IfChanged auto-matches unassigned Facebook, Gma
   assert.equal(claudeVerify.loggedIn, true);
   assert.equal(claudeVerify.claudeOrgUuid, "c7103e46-9973-4476-bccc-49b415378c7c");
   assert.equal(claudeVerify.claudeVerifiedEmail, "tonycontacto2017@gmail.com");
+
+  // 1b. Verify Claude /api/bootstrap fallback email when organization.name has no '@'
+  const claudeBootVerify = await verifyClaudeCookiesLiveViaHttp(
+    [{ name: "sessionKey", value: "sk-ant-sid01-VALID_SESSION_KEY_123456", domain: ".claude.ai", path: "/" }],
+    2000,
+    async (url) => ({
+      ok: true,
+      status: 200,
+      json: async () =>
+        String(url).includes("/api/bootstrap")
+          ? { account: { email_address: "ebeyxoi976218@hotmail.com" } }
+          : [{ uuid: "15fc96d6-f934-4c34-a299-a7b8f65eac7b", name: "Personal Workspace" }],
+    }),
+  );
+  assert.equal(claudeBootVerify.ok, true);
+  assert.equal(claudeBootVerify.claudeVerifiedEmail, "ebeyxoi976218@hotmail.com");
 
   // 2. Mock global fetch to test full syncProfilePlatformsToP0020IfChanged auto-bind + anti-overwrite guards
   const origFetch = global.fetch;

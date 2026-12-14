@@ -40,6 +40,65 @@ function collectLocalRuntimeTelemetry(sessionManager = null) {
   return { geoip, nativeScan, ...(launchScheduler ? { launchScheduler } : {}) };
 }
 
+function collectVaultHealthTelemetry() {
+  try {
+    const { getVaultHealthTelemetry } = require("../lib/profile-cookie-guard.cjs");
+    return typeof getVaultHealthTelemetry === "function" ? getVaultHealthTelemetry() : null;
+  } catch {
+    return null;
+  }
+}
+
+function runVaultMaintenanceAction(opts = {}) {
+  const { runStartupVaultMaintenance, getVaultHealthTelemetry } = require("../lib/profile-cookie-guard.cjs");
+  const maintenance =
+    typeof runStartupVaultMaintenance === "function"
+      ? runStartupVaultMaintenance({ minWalBytes: 0, ...opts })
+      : { ok: false, results: [] };
+  const vaultHealth = typeof getVaultHealthTelemetry === "function" ? getVaultHealthTelemetry() : null;
+  return { ok: true, maintenance, vaultHealth };
+}
+
+function fetchWorkerRunningSessionsHttp(workerPort = Number(process.env.STEALTH_AGENT_WORKER_PORT || 6004)) {
+  return new Promise((resolve) => {
+    try {
+      const http = require("node:http");
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: workerPort,
+          path: "/api/sessions/running?localOnly=1",
+          method: "GET",
+          timeout: 450,
+        },
+        (res) => {
+          let raw = "";
+          res.on("data", (chunk) => {
+            raw += chunk;
+          });
+          res.on("end", () => {
+            if (res.statusCode !== 200) return resolve([]);
+            try {
+              const parsed = JSON.parse(raw);
+              resolve(Array.isArray(parsed?.sessions) ? parsed.sessions : []);
+            } catch {
+              resolve([]);
+            }
+          });
+        },
+      );
+      req.on("timeout", () => {
+        req.destroy();
+        resolve([]);
+      });
+      req.on("error", () => resolve([]));
+      req.end();
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
 function fetchWorkerRuntimeTelemetryHttp(workerPort = Number(process.env.STEALTH_AGENT_WORKER_PORT || 6004)) {
   return new Promise((resolve) => {
     try {
@@ -95,6 +154,23 @@ function buildSystemAndRuntimeRoutes(deps) {
   const { readPriorityLocks, writePriorityLocks } = lockGuards;
 
   return [
+    {
+      id: "system.health",
+      method: "GET",
+      pattern: /^\/api\/health$/,
+      handler(ctx) {
+        const base =
+          ctx.body && typeof ctx.body === "object"
+            ? ctx.body
+            : { ok: true, product: "P0003", pid: process.pid, uptimeSec: Math.round(process.uptime()) };
+        const vaultHealth = collectVaultHealthTelemetry();
+        return ctx.send.json(ctx.res, 200, {
+          ...base,
+          runtimeTelemetry: collectLocalRuntimeTelemetry(sessionManager),
+          ...(vaultHealth ? { vaultHealth } : {}),
+        });
+      },
+    },
     {
       id: "system.hotReload",
       method: "POST",
@@ -200,6 +276,7 @@ function buildSystemAndRuntimeRoutes(deps) {
           const httpServer = ctx.req?.socket?.server || ctx.res?.socket?.server;
           if (httpServer && typeof httpServer.listeners === "function") {
             httpServer.__stealthDynamicRuntimeTelemetry = collectLocalRuntimeTelemetry;
+            httpServer.__stealthDynamicVaultHealth = collectVaultHealthTelemetry;
             if (!httpServer.__stealthHealthSendPatched) {
               httpServer.__stealthHealthSendPatched = true;
               const origListeners = httpServer.listeners("request");
@@ -216,11 +293,23 @@ function buildSystemAndRuntimeRoutes(deps) {
                           : typeof chunk === "string"
                             ? chunk
                             : "";
-                        if (rawStr.startsWith("{") && !rawStr.includes('"runtimeTelemetry"')) {
+                        if (rawStr.startsWith("{")) {
                           const parsed = JSON.parse(rawStr);
+                          let changed = false;
                           const rtFn = httpServer.__stealthDynamicRuntimeTelemetry;
-                          if (typeof rtFn === "function") {
+                          if (!parsed.runtimeTelemetry && typeof rtFn === "function") {
                             parsed.runtimeTelemetry = rtFn();
+                            changed = true;
+                          }
+                          const vhFn = httpServer.__stealthDynamicVaultHealth;
+                          if (!parsed.vaultHealth && typeof vhFn === "function") {
+                            const vh = vhFn();
+                            if (vh) {
+                              parsed.vaultHealth = vh;
+                              changed = true;
+                            }
+                          }
+                          if (changed) {
                             chunk = JSON.stringify(parsed);
                           }
                         }
@@ -826,6 +915,7 @@ function buildSystemAndRuntimeRoutes(deps) {
           setMaxHeadlessSessions(body.maxHeadlessSessions);
         }
         let drainedCount = 0;
+        let reapedZombiesCount = 0;
         if (typeof body.stopCallerId === "string" && body.stopCallerId.trim()) {
           const targetCaller = normalizeAgentCallerId(body.stopCallerId.trim());
           const matching = (sessionManager.listRunning() || []).filter(
@@ -891,10 +981,19 @@ function buildSystemAndRuntimeRoutes(deps) {
           }
         }
         if (body.drainIdleHeadless === true) {
+          const minZombieAgeMs = Number.isFinite(Number(body.minZombieAgeMs))
+            ? Math.max(15_000, Number(body.minZombieAgeMs))
+            : 60_000;
+          let sweepRes = null;
           try {
             const { runWorkerGuardSweep } = require("../lib/agent-worker-memory-guard.cjs");
             const maxIdleMs = Number.isFinite(Number(body.maxIdleMs)) ? Math.max(0, Number(body.maxIdleMs)) : 5000;
-            const sweepRes = await runWorkerGuardSweep({ sessionManager, maxIdleMs });
+            sweepRes = await runWorkerGuardSweep({
+              sessionManager,
+              maxIdleMs,
+              reapUntrackedZombies: process.env.STEALTH_AGENT_WORKER === "1",
+              minZombieAgeMs,
+            });
             drainedCount = Array.isArray(sweepRes?.evictedNow) ? sweepRes.evictedNow.length : 0;
             if (drainedCount === 0 && body.forceDrainAllHeadless === true) {
               const before = (sessionManager.listRunning() || []).filter(
@@ -907,6 +1006,19 @@ function buildSystemAndRuntimeRoutes(deps) {
               }
               drainedCount = before.length;
             }
+          } catch {
+            /* ignore */
+          }
+          try {
+            if (sweepRes?.untrackedZombiesReaped) {
+              reapedZombiesCount = Number(
+                sweepRes.untrackedZombiesReaped.rootTrees || sweepRes.untrackedZombiesReaped.killed || 0,
+              );
+            } else {
+              const reapRes = sessionManager.reapUntrackedHeadlessZombiesNow?.({ minAgeMs: minZombieAgeMs });
+              reapedZombiesCount = Number(reapRes?.rootTrees || reapRes?.killed || 0);
+            }
+            drainedCount += reapedZombiesCount;
           } catch {
             /* ignore */
           }
@@ -982,6 +1094,7 @@ function buildSystemAndRuntimeRoutes(deps) {
           activeHeadedCount,
           headlessSessions,
           drainedCount,
+          reapedZombiesCount,
           movedBrowsersCount,
           totalMonitors: resolved.totalMonitors,
           resolvedDisplayIndex: resolved.displayIndex,
@@ -1180,24 +1293,20 @@ function buildSystemAndRuntimeRoutes(deps) {
       },
     },
     {
-      id: "system.health",
-      method: "GET",
-      pattern: /^\/api\/health$/,
+      id: "system.vaultMaintenance",
+      method: "POST",
+      pattern: /^\/api\/system\/vault-maintenance$/,
       handler(ctx) {
-        const basePayload =
-          ctx.body && typeof ctx.body === "object" && ctx.body.ok === true
-            ? ctx.body
-            : {
-                ok: true,
-                product: "P0003",
-                apiPort: Number(process.env.STEALTH_API_PORT || 6003),
-                pid: process.pid,
-                uptimeSec: Math.round(process.uptime()),
-              };
-        return send.json(ctx.res, 200, {
-          ...basePayload,
-          runtimeTelemetry: collectLocalRuntimeTelemetry(sessionManager),
-        });
+        try {
+          const minWalBytes = Number.isFinite(Number(ctx.body?.minWalBytes))
+            ? Math.max(0, Number(ctx.body.minWalBytes))
+            : 0;
+          const result = runVaultMaintenanceAction({ minWalBytes });
+          return send.json(ctx.res, 200, result);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return send.json(ctx.res, 500, { ok: false, error: message });
+        }
       },
     },
     {
@@ -1209,6 +1318,7 @@ function buildSystemAndRuntimeRoutes(deps) {
         const { geoip, nativeScan, launchScheduler } = collectLocalRuntimeTelemetry(sessionManager);
         const wantWorker = apiPort === 6003 && ctx.query?.get?.("includeWorker") !== "0";
         const worker6004 = wantWorker ? await fetchWorkerRuntimeTelemetryHttp() : null;
+        const vaultHealth = apiPort === 6003 ? collectVaultHealthTelemetry() : null;
         return send.json(ctx.res, 200, {
           ok: true,
           apiPort,
@@ -1217,7 +1327,143 @@ function buildSystemAndRuntimeRoutes(deps) {
           geoip,
           nativeScan,
           ...(launchScheduler ? { launchScheduler } : {}),
+          ...(vaultHealth ? { vaultHealth } : {}),
           ...(worker6004 ? { worker6004 } : {}),
+        });
+      },
+    },
+    {
+      id: "system.stagedAsarGet",
+      method: "GET",
+      pattern: /^\/api\/system\/staged-asar$/,
+      async handler(ctx) {
+        const apiPort = Number(process.env.STEALTH_API_PORT || 6003);
+        const workerSessions = apiPort === 6003 ? await fetchWorkerRunningSessionsHttp() : [];
+        const { getStagedAsarPromotionStatus } = require("../lib/staged-asar-status.cjs");
+        const status = getStagedAsarPromotionStatus({
+          sessionManager,
+          extraSessions: workerSessions,
+          includeSameVersionHashDiff: Boolean(ctx.query?.get?.("includeHashDiff") === "1"),
+        });
+        return send.json(ctx.res, 200, {
+          ok: true,
+          apiPort,
+          ...status,
+        });
+      },
+    },
+    {
+      id: "system.restartStaged",
+      method: "POST",
+      pattern: /^\/api\/system\/restart-staged$/,
+      async handler(ctx) {
+        const apiPort = Number(process.env.STEALTH_API_PORT || 6003);
+        if (process.env.STEALTH_AGENT_WORKER === "1") {
+          return send.json(ctx.res, 409, {
+            ok: false,
+            error: "worker_cannot_restart_main",
+            message: "Send restart-staged to the main Stealth console (:6003).",
+          });
+        }
+        const workerSessions = apiPort === 6003 ? await fetchWorkerRunningSessionsHttp() : [];
+        const {
+          getStagedAsarPromotionStatus,
+          scheduleStagedAsarSwapAndRelaunch,
+        } = require("../lib/staged-asar-status.cjs");
+        const status = getStagedAsarPromotionStatus({
+          sessionManager,
+          extraSessions: workerSessions,
+          includeSameVersionHashDiff: ctx.body?.allowSameVersionHashDiff !== false,
+        });
+        if (!status.restartPendingForStagedAsar) {
+          return send.json(ctx.res, 409, {
+            ok: false,
+            error: "no_staged_asar_pending",
+            message: "Base app.asar is already up to date.",
+            status,
+          });
+        }
+        if (status.activeHeadedCount > 0 && ctx.body?.force !== true) {
+          return send.json(ctx.res, 409, {
+            ok: false,
+            error: "headed_sessions_active",
+            activeHeadedCount: status.activeHeadedCount,
+            message: `Cannot restart while ${status.activeHeadedCount} headed profile(s) are open.`,
+            status,
+          });
+        }
+        try {
+          const { verifyStagedAsarIntegrity } = require("../lib/agent-worker-memory-guard.cjs");
+          const check = verifyStagedAsarIntegrity(path.join(status.resourcesDir, "app.asar.staged"));
+          if (!check.ok) {
+            return send.json(ctx.res, 409, {
+              ok: false,
+              error: check.reason || "staged_asar_integrity_failed",
+              message: "Staged app.asar failed integrity verification.",
+              check,
+            });
+          }
+        } catch (err) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        if (status.activeHeadlessCount > 0 && typeof sessionManager?.closeAll === "function") {
+          try {
+            await sessionManager.closeAll({ headlessOnly: true });
+          } catch {
+            /* best effort headless drain */
+          }
+        }
+        const scheduled = scheduleStagedAsarSwapAndRelaunch({
+          parentPid: process.pid,
+          resourcesDir: status.resourcesDir,
+        });
+        if (!scheduled.scheduled) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: scheduled.reason || "swap_relaunch_schedule_failed",
+            scheduled,
+          });
+        }
+        try {
+          const { markAppQuitting } = require("../lib/app-quit-state.cjs");
+          markAppQuitting();
+        } catch {
+          /* ignore */
+        }
+        try {
+          const { flushScheduledLastOpenedCheckpoint } = require("../db/last-opened-durability.cjs");
+          const { checkpointDatabase } = require("../db/init.cjs");
+          flushScheduledLastOpenedCheckpoint(checkpointDatabase);
+        } catch {
+          /* ignore */
+        }
+        try {
+          require("../db/init.cjs").closeDatabase?.();
+        } catch {
+          /* ignore */
+        }
+        try {
+          require("electron").app?.releaseSingleInstanceLock?.();
+        } catch {
+          /* ignore */
+        }
+        setTimeout(() => {
+          try {
+            require("electron").app?.exit?.(0);
+          } catch {
+            /* ignore */
+          }
+          process.exit(0);
+        }, 180);
+        return send.json(ctx.res, 200, {
+          ok: true,
+          restarting: true,
+          fromVersion: status.baseAsarVersion,
+          toVersion: status.stagedVersion,
+          scheduled,
         });
       },
     },

@@ -376,7 +376,100 @@ function buildCookieGuardRoutes(deps) {
         }
       },
     },
+    {
+      id: "profiles.buyerDiskStatusGet",
+      method: "GET",
+      pattern: /^\/api\/profiles\/buyer-status$/,
+      handler(ctx) {
+        return handleBuyerDiskStatusRequest(ctx, { profileService, sessionManager, runtimeHelpers, send });
+      },
+    },
+    {
+      id: "profiles.buyerDiskStatusPost",
+      method: "POST",
+      pattern: /^\/api\/profiles\/buyer-status$/,
+      handler(ctx) {
+        return handleBuyerDiskStatusRequest(ctx, { profileService, sessionManager, runtimeHelpers, send });
+      },
+    },
   ];
+}
+
+function handleBuyerDiskStatusRequest(ctx, { profileService, sessionManager, runtimeHelpers, send }) {
+  try {
+    const startedAt = Date.now();
+    const { inspectProfileSqliteCookiesSummary } = require("../lib/profile-cookie-guard.cjs");
+    const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
+    const baseDir = resolveProfilesRoot(runtimeHelpers.screenshotsRoot());
+    const queryCodesRaw =
+      typeof ctx.query?.get === "function" ? ctx.query.get("codes") : ctx.query?.codes;
+    const rawCodes = Array.isArray(ctx.body?.codes)
+      ? ctx.body.codes
+      : typeof queryCodesRaw === "string"
+        ? queryCodesRaw.split(/[,\s]+/)
+        : [];
+    const requestedSet = new Set(
+      rawCodes
+        .map((c) => String(c || "").trim().padStart(4, "0"))
+        .filter((c) => {
+          if (!/^\d{4}$/.test(c)) return false;
+          const n = Number(c);
+          return (n >= 36 && n <= 7999) || (n >= 8001 && n <= 8999);
+        }),
+    );
+
+    const allProfiles = typeof profileService?.listProfiles === "function" ? profileService.listProfiles() : [];
+    const results = [];
+    for (const p of Array.isArray(allProfiles) ? allProfiles : []) {
+      const code = extractProfileCode(p?.name, p?.id);
+      if (!/^\d{4}$/.test(code)) continue;
+      const n = Number(code);
+      const isBuyerSlot = n >= 8001 && n <= 8999;
+      const isHouseSlot = n >= 36 && n <= 7999;
+      if (requestedSet.size > 0) {
+        if (!requestedSet.has(code) || (!isBuyerSlot && !isHouseSlot)) continue;
+      } else if (!isBuyerSlot) {
+        continue;
+      }
+      const userDataDir = path.join(baseDir, String(p.id));
+      const disk = inspectProfileSqliteCookiesSummary(userDataDir);
+      const isRunning = Boolean(sessionManager?.isRunning?.(p.id));
+      results.push({
+        id: String(p.id),
+        code,
+        name: String(p.name || code),
+        running: isRunning,
+        cookiesExists: Boolean(disk.exists),
+        readable: Boolean(disk.readable),
+        byteSize: Number(disk.byteSize || 0),
+        totalRows: Number(disk.totalRows || 0),
+        auth: {
+          google: {
+            hasGoogleAuth: Boolean(disk.hasGoogleAuth),
+            hasSid: Boolean(disk.hasGoogleSid),
+            hasHsid: Boolean(disk.hasGoogleHsid),
+            hasSapisid: Boolean(disk.hasGoogleSapisid),
+          },
+          claude: { hasSessionKey: Boolean(disk.hasClaudeSession) },
+          cursor: { hasWorkosToken: Boolean(disk.hasCursorSession) },
+          chatgpt: { hasNextAuthToken: Boolean(disk.hasChatGptSession) },
+          grok: { hasSsoToken: Boolean(disk.hasGrokSession) },
+          outlook: { hasOutlookAuth: Boolean(disk.hasOutlookAuth) },
+          facebook: { hasCUser: Boolean(disk.hasFacebookAuth) },
+          tiktok: { hasSessionId: Boolean(disk.hasTikTokAuth) },
+        },
+      });
+    }
+    results.sort((a, b) => Number(a.code) - Number(b.code));
+    return send.json(ctx.res, 200, {
+      ok: true,
+      elapsedMs: Date.now() - startedAt,
+      count: results.length,
+      profiles: results,
+    });
+  } catch (err) {
+    return send.json(ctx.res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
 }
 
 function buildExtensionRoutes(deps) {

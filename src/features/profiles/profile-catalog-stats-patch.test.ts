@@ -78,4 +78,57 @@ describe("profile-catalog-stats-patch", () => {
     expect(afterWinClose.running).toBe(0);
     expect(afterWinClose.closed).toBe(9);
   });
+
+  it("live-patches headedRunning, headlessRunning, runningHeadlessIds, and headlessReasons on session events", () => {
+    const withSplits: ProfileCatalogStats = {
+      ...base,
+      total: 100,
+      closed: 95,
+      opening: 0,
+      running: 4,
+      failed: 1,
+      headedRunning: 1,
+      headlessRunning: 3,
+      runningHeadlessIds: ["id-0032", "id-1113", "id-3360"],
+      runningHeadlessCodes: ["0032", "1113", "3360"],
+      headlessReasons: {
+        "0032": "Worker (p0006-flow-0032)",
+        "1113": "Active Agent Lock (PID 28640)",
+        "3360": "Active Agent Lock (PID 28640)",
+      },
+    };
+    const afterHeadlessClose = patchCatalogStatsForStatusChange(withSplits, "running", "closed", {
+      headless: true,
+      profileId: "id-1113",
+      profileName: "1113",
+    });
+    expect(afterHeadlessClose.headlessRunning).toBe(2);
+    expect(afterHeadlessClose.headedRunning).toBe(1);
+    expect(afterHeadlessClose.runningHeadlessIds).toEqual(["id-0032", "id-3360"]);
+    expect(afterHeadlessClose.runningHeadlessCodes).toEqual(["0032", "3360"]);
+    expect(afterHeadlessClose.headlessReasons?.["1113"]).toBeUndefined();
+
+    const afterHeadedOpen = patchCatalogStatsForSessionEvent(afterHeadlessClose, "opening", {
+      headless: false,
+      profileId: "id-0009",
+      profileName: "0009",
+    });
+    expect(afterHeadedOpen.opening).toBe(1);
+    expect(afterHeadedOpen.headedRunning).toBe(2);
+
+    const afterHeadedRunning = patchCatalogStatsForSessionEvent(afterHeadedOpen, "running", {
+      headless: false,
+      profileId: "id-0009",
+      profileName: "0009",
+    });
+    expect(afterHeadedRunning.opening).toBe(0);
+    expect(afterHeadedRunning.headedRunning).toBe(2);
+
+    const afterHeadedClose = patchCatalogStatsForSessionEvent(afterHeadedRunning, "window-closed", {
+      headless: false,
+      profileId: "id-0009",
+      profileName: "0009",
+    });
+    expect(afterHeadedClose.headedRunning).toBe(1);
+  });
 });

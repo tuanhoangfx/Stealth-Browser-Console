@@ -10,7 +10,6 @@ const http = require("node:http");
 const path = require("node:path");
 const { extractProfileCode } = require("./profile-code.cjs");
 const { normalizeStartupUrl } = require("./startup-url.cjs");
-const { isCustomer8xxxCode } = require("./customer-8xxx-http-guard.cjs");
 
 const SERVICE_QUICK_OPEN_CATALOG = [
   { key: "gmail", label: "Gmail", aliases: ["gmail", "google mail", "googlemail", "google"], targetUrl: "https://mail.google.com/", priority: 10 },
@@ -117,9 +116,6 @@ async function listProfileBoundServiceTabs({
 } = {}) {
   const rawCode = String(browserCode || "").trim().replace(/^#/, "");
   const code = /^\d{1,4}$/.test(rawCode) ? rawCode.padStart(4, "0") : rawCode;
-  if (isCustomer8xxxCode(code)) {
-    return { ok: true, skipped: "customer_8xxx", services: [] };
-  }
 
   let vaultRows = [];
   if (code) {

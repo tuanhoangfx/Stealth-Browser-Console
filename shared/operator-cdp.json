@@ -59,6 +59,20 @@
         "matches": ["https://*.airwallex.com/*"],
         "js": ["content-airwallex.js"],
         "run_at": "document_idle"
+      },
+      {
+        "matches": [
+          "https://authenticator.cursor.sh/*",
+          "https://cursor.com/*",
+          "https://www.cursor.com/*",
+          "https://accounts.x.ai/*",
+          "https://grok.com/*",
+          "https://www.grok.com/*",
+          "https://elevenlabs.io/*",
+          "https://www.elevenlabs.io/*"
+        ],
+        "js": ["content-cursor-auth.js"],
+        "run_at": "document_idle"
       }
     ]
   }

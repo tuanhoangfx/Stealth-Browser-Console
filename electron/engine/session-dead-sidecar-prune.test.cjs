@@ -36,6 +36,9 @@ function loadWithMocks(rootDir) {
     removedSidecars: [],
     statusChanges: [],
     reapCalls: [],
+    killOrphanCalls: [],
+    cdpVersions: new Map(),
+    cdpConnectCalls: 0,
   };
 
   const installMock = (rel, exportsObj) => {
@@ -73,15 +76,18 @@ function loadWithMocks(rootDir) {
 
   installMock("../lib/net-port.cjs", {
     getFreePort: async () => 62001,
-    fetchCdpVersion: async () => null,
+    fetchCdpVersion: async (port) => state.cdpVersions.get(Number(port)) || null,
     waitForCdp: async () => true,
   });
 
   installMock("../lib/profile-browser-orphan.cjs", {
     PROFILE_LOCK_FILES: ["SingletonLock", "lockfile"],
     focusProfileBrowserWindow: async () => ({ ok: true }),
-    hasProfileBrowserProcess: async () => false,
-    killOrphanProfileBrowser: async () => {},
+    hasProfileBrowserProcess: async (dir) => Boolean(state.sidecars.get(dir)),
+    killOrphanProfileBrowser: async (dir) => {
+      state.killOrphanCalls.push(dir);
+      state.sidecars.delete(dir);
+    },
     listProfileBrowserPids: async () => [],
     readDevToolsActivePort: () => 0,
     resolveBrowserPidByDebugPort: async () => 0,
@@ -293,6 +299,51 @@ describe("SessionManager dead stealth-pid.json auto-pruning", () => {
       assert.equal(sm.isRunning("8997-taskbar"), true);
     } finally {
       if (sm) await sm.closeAll({ includeTaskbar: true }).catch(() => {});
+      clearCaches();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("headed Run promotes/kills a headless sidecar orphan instead of attaching Playwright CDP as headed (#0139 RCA)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-headless-to-headed-"));
+    const prevSmoke = process.env.STEALTH_AGENT_SMOKE;
+    process.env.STEALTH_AGENT_SMOKE = "0";
+    let sm = null;
+    try {
+      const { SessionManager, state } = loadWithMocks(tmp);
+      const dir = path.join(tmp, "profiles", "0139-orphan");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "SingletonLock"), "lock");
+      state.sidecars.set(dir, {
+        pid: 33780,
+        debugPort: 52864,
+        headless: true,
+        launchedAt: Date.now(),
+      });
+      state.cdpVersions.set(52864, { Browser: "HeadlessChrome/146.0.7680.177" });
+
+      sm = new SessionManager();
+      sm.setUserDataRoot(tmp);
+      const res = await sm.launch({
+        id: "0139-orphan",
+        name: "0139",
+        proxy: "",
+        humanize: false,
+        headless: false,
+      });
+      assert.equal(res.ok, true);
+      assert.equal(
+        Boolean(res.pureHeaded || res.fastSpawnCdp),
+        true,
+        "Must spawn a fresh headed browser instead of attaching headless CDP",
+      );
+      assert.notEqual(res.debugPort, 52864, "Must not attach to the headless debugPort");
+      assert.equal(res.headless, false);
+      assert.equal(state.killOrphanCalls.includes(dir), true, "Must terminate headless orphan before headed launch");
+    } finally {
+      if (sm) await sm.closeAll().catch(() => {});
+      if (prevSmoke === undefined) delete process.env.STEALTH_AGENT_SMOKE;
+      else process.env.STEALTH_AGENT_SMOKE = prevSmoke;
       clearCaches();
       fs.rmSync(tmp, { recursive: true, force: true });
     }

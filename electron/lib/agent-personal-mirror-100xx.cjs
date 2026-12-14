@@ -1,0 +1,491 @@
+"use strict";
+/**
+ * Agent Headless Mirror SSOT for Personal Profiles (`0001`–`0020` -> `10001`–`10020`).
+ *
+ * Keeps User interactive personal profiles (`0001`–`0020`) untouched and collision-free
+ * while giving AI agents / schedulers dedicated mirror profiles (`10001`–`10020`)
+ * with automatically cloned Cookies / Local Storage / IndexedDB state.
+ */
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { syncLevelDbDirAtomic } = require("./agent-shadow-profile.cjs");
+const { resolveProfileUserDataDir } = require("./profiles-location.cjs");
+const { readSidecarPid } = require("./profile-user-data-repair.cjs");
+const { openGuardSqlite } = require("./profile-cookie-guard.cjs");
+
+const PERSONAL_MIRROR_OFFSET = 10000;
+const LOCK_NAMES = ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"];
+const MIRROR_SYNC_META_REL = path.join("Default", "Network", "Cookies.mirror-sync-meta.json");
+const GOOGLE_MIRROR_AUTH_COOKIE_NAMES = [
+  "SID",
+  "HSID",
+  "SSID",
+  "APISID",
+  "SAPISID",
+  "__Secure-1PSID",
+  "__Secure-3PSID",
+  "__Secure-1PAPISID",
+  "__Secure-3PAPISID",
+  "LSID",
+  "__Host-1PLSID",
+  "__Host-3PLSID",
+  "OSID",
+  "__Secure-OSID",
+  "SIDCC",
+  "__Secure-1PSIDCC",
+  "__Secure-3PSIDCC",
+  "__Secure-1PSIDTS",
+  "__Secure-3PSIDTS",
+  "ACCOUNT_CHOOSER",
+  "SMSV",
+  "COMPASS",
+  "GMAIL_AT",
+];
+
+function isSqliteFileHeader(filePath) {
+  let fd = null;
+  try {
+    if (!filePath || !fs.existsSync(filePath)) return false;
+    fd = fs.openSync(filePath, "r");
+    const buf = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, buf, 0, 16, 0);
+    return bytesRead >= 15 && buf.subarray(0, 15).toString("utf8") === "SQLite format 3";
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+/**
+ * Strips Google/YouTube rolling auth cookies from a mirror `Cookies` SQLite file so
+ * mirror headless runs (`10001`–`10020`) can never rotate `__Secure-1PSIDTS` / `SIDCC`
+ * and invalidate the user's personal Gmail session in `0001`–`0020`.
+ */
+function stripGoogleAuthCookiesFromMirrorSqlite(cookiesDbPath) {
+  if (!isSqliteFileHeader(cookiesDbPath)) {
+    return { strippedCount: 0, skipped: "not_sqlite" };
+  }
+  let db = null;
+  try {
+    db = openGuardSqlite(cookiesDbPath, { readOnly: false, busyTimeoutMs: 3000 });
+    const hasCookiesTable = Boolean(
+      db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='cookies'").get(),
+    );
+    if (!hasCookiesTable) {
+      return { strippedCount: 0, skipped: "no_cookies_table" };
+    }
+    const placeholders = GOOGLE_MIRROR_AUTH_COOKIE_NAMES.map(() => "?").join(", ");
+    const res = db
+      .prepare(
+        `DELETE FROM cookies
+         WHERE (host_key LIKE '%google.%' OR host_key LIKE '%youtube.%' OR host_key LIKE '%googleapis.%')
+           AND name IN (${placeholders})`,
+      )
+      .run(...GOOGLE_MIRROR_AUTH_COOKIE_NAMES);
+    return { strippedCount: Number(res?.changes || 0), skipped: null };
+  } catch (err) {
+    return { strippedCount: 0, error: err?.message || String(err) };
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function isPidAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === "EPERM");
+  }
+}
+
+/**
+ * Returns `1..20` strictly when `codeOrName` represents a 1–4 digit personal profile (`0001`–`0020`).
+ * Returns `0` for `10001`+, `0021`+, `0000`, UUIDs, or empty values.
+ */
+function parsePersonalProfileNumber(codeOrName) {
+  const raw = String(codeOrName || "").trim().replace(/^#/, "");
+  if (!raw || /^\d{5,}$/.test(raw)) return 0;
+  let candidate = "";
+  if (/^\d{1,4}$/.test(raw)) {
+    candidate = raw;
+  } else {
+    const m = raw.match(/^(\d{1,4})(?:\D|$)/);
+    if (!m) return 0;
+    candidate = m[1];
+  }
+  const num = Number(candidate);
+  if (!Number.isInteger(num) || num < 1 || num > 20) return 0;
+  return num;
+}
+
+/**
+ * Maps `0001`..`0020` -> `"10001"`..`"10020"`, or `""` for non-personal profiles.
+ */
+function toPersonalMirrorCode100xx(codeOrName) {
+  const n = parsePersonalProfileNumber(codeOrName);
+  if (!n) return "";
+  return String(PERSONAL_MIRROR_OFFSET + n);
+}
+
+/**
+ * Maps `"10001"`..`"10020"` -> `"0001"`..`"0020"`, or `""` otherwise.
+ */
+function fromPersonalMirrorCode100xx(codeOrName) {
+  const raw = String(codeOrName || "").trim().replace(/^#/, "");
+  const m = raw.match(/^(100(?:0[1-9]|1\d|20))(?:\D|$)/);
+  if (!m) return "";
+  const num = Number(m[1]) - PERSONAL_MIRROR_OFFSET;
+  return num >= 1 && num <= 20 ? String(num).padStart(4, "0") : "";
+}
+
+function safeCopyFileSync(src, dest) {
+  try {
+    if (!src || !fs.existsSync(src)) return false;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    try {
+      fs.copyFileSync(src, dest);
+      return true;
+    } catch {
+      const buf = fs.readFileSync(src);
+      fs.writeFileSync(dest, buf);
+      return true;
+    }
+  } catch {
+    return false;
+  }
+}
+
+function isProfileDirLockedForMirrorWrite(userDataDir) {
+  if (!userDataDir || !fs.existsSync(userDataDir)) return false;
+  for (const lk of LOCK_NAMES) {
+    if (fs.existsSync(path.join(userDataDir, lk))) return true;
+  }
+  const sc = readSidecarPid(userDataDir);
+  if (sc?.pid && isPidAlive(Number(sc.pid))) return true;
+  return false;
+}
+
+/**
+ * Clones browser state (Cookies, Local State, Preferences, Local Storage, IndexedDB) from
+ * `srcUserDataDir` (`0001`–`0020`) to `dstUserDataDir` (`10001`–`10020`) when destination
+ * cookies are missing, small/empty (`< 28 KB`), older (`> 5s`), smaller than source, or `force: true`.
+ */
+function cloneCookiesAndStorageToMirror100xx(srcUserDataDir, dstUserDataDir, { force = false } = {}) {
+  if (!srcUserDataDir || !dstUserDataDir || !fs.existsSync(srcUserDataDir)) {
+    return { synced: false, reason: "source_missing" };
+  }
+  if (isProfileDirLockedForMirrorWrite(dstUserDataDir)) {
+    return { synced: false, reason: "destination_locked" };
+  }
+
+  const srcCookies = path.join(srcUserDataDir, "Default", "Network", "Cookies");
+  const srcBak = path.join(srcUserDataDir, "Default", "Network", "Cookies.last-good.bak");
+  const effectiveSrcCookies = fs.existsSync(srcCookies)
+    ? srcCookies
+    : fs.existsSync(srcBak)
+      ? srcBak
+      : "";
+  if (!effectiveSrcCookies) {
+    return { synced: false, reason: "source_cookies_missing" };
+  }
+
+  let srcStat;
+  try {
+    srcStat = fs.statSync(effectiveSrcCookies);
+  } catch {
+    return { synced: false, reason: "source_unreadable" };
+  }
+  if (!srcStat || srcStat.size <= 0) {
+    return { synced: false, reason: "source_cookies_empty" };
+  }
+
+  const dstCookies = path.join(dstUserDataDir, "Default", "Network", "Cookies");
+  const mirrorMetaPath = path.join(dstUserDataDir, MIRROR_SYNC_META_REL);
+  let dstStat = null;
+  try {
+    if (fs.existsSync(dstCookies)) dstStat = fs.statSync(dstCookies);
+  } catch {
+    dstStat = null;
+  }
+  let mirrorMeta = null;
+  try {
+    if (fs.existsSync(mirrorMetaPath)) {
+      mirrorMeta = JSON.parse(fs.readFileSync(mirrorMetaPath, "utf8"));
+    }
+  } catch {
+    mirrorMeta = null;
+  }
+
+  const hasValidMirrorMeta =
+    mirrorMeta &&
+    Number.isFinite(Number(mirrorMeta.srcBytes)) &&
+    Number.isFinite(Number(mirrorMeta.srcMtimeMs));
+  const sourceChangedSinceMirror = hasValidMirrorMeta
+    ? srcStat.size > Number(mirrorMeta.srcBytes) || srcStat.mtimeMs > Number(mirrorMeta.srcMtimeMs) + 5000
+    : !dstStat || srcStat.size > dstStat.size || srcStat.mtimeMs > dstStat.mtimeMs + 5000;
+
+  const needCookieSync = Boolean(force || !dstStat || dstStat.size < 28672 || sourceChangedSinceMirror);
+  if (!needCookieSync) {
+    const postStrip = stripGoogleAuthCookiesFromMirrorSqlite(dstCookies);
+    if (postStrip.strippedCount > 0) {
+      safeCopyFileSync(dstCookies, path.join(dstUserDataDir, "Default", "Network", "Cookies.last-good.bak"));
+    }
+    return {
+      synced: false,
+      reason: "destination_up_to_date",
+      srcBytes: srcStat.size,
+      dstBytes: dstStat.size,
+      googleStripped: postStrip.strippedCount,
+    };
+  }
+
+  fs.mkdirSync(path.join(dstUserDataDir, "Default", "Network"), { recursive: true });
+  for (const rel of [
+    "Local State",
+    "Local State.last-good.bak",
+    path.join("Default", "Preferences"),
+    path.join("Default", "Secure Preferences"),
+  ]) {
+    safeCopyFileSync(path.join(srcUserDataDir, rel), path.join(dstUserDataDir, rel));
+  }
+
+  let cookiesCopied = safeCopyFileSync(effectiveSrcCookies, dstCookies);
+  let usedBackup = effectiveSrcCookies === srcBak;
+  if (!cookiesCopied && effectiveSrcCookies === srcCookies && fs.existsSync(srcBak)) {
+    cookiesCopied = safeCopyFileSync(srcBak, dstCookies);
+    usedBackup = cookiesCopied;
+  }
+  if (!cookiesCopied) {
+    return { synced: false, reason: "cookie_copy_failed" };
+  }
+
+  if (!usedBackup) {
+    safeCopyFileSync(
+      path.join(srcUserDataDir, "Default", "Network", "Cookies-journal"),
+      path.join(dstUserDataDir, "Default", "Network", "Cookies-journal"),
+    );
+  }
+  const googleStripRes = stripGoogleAuthCookiesFromMirrorSqlite(dstCookies);
+  for (const staleRel of [
+    path.join("Default", "Network", "Cookies.guard-meta.json"),
+    path.join("Default", "Network", "Cookies.vault-hydrated.json"),
+  ]) {
+    try {
+      const p = path.join(dstUserDataDir, staleRel);
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch {
+      /* ignore */
+    }
+  }
+  safeCopyFileSync(dstCookies, path.join(dstUserDataDir, "Default", "Network", "Cookies.last-good.bak"));
+  try {
+    fs.writeFileSync(
+      mirrorMetaPath,
+      JSON.stringify({
+        srcBytes: srcStat.size,
+        srcMtimeMs: Math.floor(srcStat.mtimeMs),
+        googleStripped: googleStripRes.strippedCount,
+        syncedAt: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+  } catch {
+    /* ignore */
+  }
+
+  const lsCopied = syncLevelDbDirAtomic(
+    path.join(srcUserDataDir, "Default", "Local Storage", "leveldb"),
+    path.join(dstUserDataDir, "Default", "Local Storage", "leveldb"),
+  );
+
+  let idbCopied = 0;
+  const srcIdbRoot = path.join(srcUserDataDir, "Default", "IndexedDB");
+  if (fs.existsSync(srcIdbRoot)) {
+    try {
+      for (const ent of fs.readdirSync(srcIdbRoot, { withFileTypes: true })) {
+        if (!ent.isDirectory() || !/(leveldb|blob)$/i.test(ent.name)) continue;
+        idbCopied += syncLevelDbDirAtomic(
+          path.join(srcIdbRoot, ent.name),
+          path.join(dstUserDataDir, "Default", "IndexedDB", ent.name),
+          { maxFileBytes: 8 * 1024 * 1024 },
+        );
+      }
+    } catch {
+      /* ignore indexeddb errors */
+    }
+  }
+
+  return {
+    synced: true,
+    usedBackup,
+    srcBytes: srcStat.size,
+    dstBytesBefore: dstStat?.size || 0,
+    googleStripped: googleStripRes.strippedCount,
+    lsCopied,
+    idbCopied,
+  };
+}
+
+function findOrCreateMirrorProfile(profileService, srcProfile, mirrorCode) {
+  if (!profileService || !mirrorCode) return null;
+  let mirror =
+    (typeof profileService.findProfileByName === "function"
+      ? profileService.findProfileByName(mirrorCode)
+      : null) ||
+    (typeof profileService.resolveProfileForLaunch === "function"
+      ? profileService.resolveProfileForLaunch({ id: mirrorCode, name: mirrorCode })
+      : null);
+  if (!mirror && typeof profileService.createProfile === "function") {
+    const srcNum = fromPersonalMirrorCode100xx(mirrorCode) || String(mirrorCode).slice(-4);
+    mirror = profileService.createProfile({
+      name: mirrorCode,
+      groupId: srcProfile?.groupId || "default",
+      proxy: srcProfile?.proxy || "",
+      staticIp: Boolean(srcProfile?.staticIp),
+      platform: srcProfile?.platform || "windows",
+      timezone: srcProfile?.timezone || "",
+      locale: srcProfile?.locale || "",
+      note: `Agent Headless Mirror of #${srcNum} (Auto Cookie Sync)`,
+    });
+  }
+  return mirror || null;
+}
+
+/**
+ * When `isAgentOrHeadless` is true and the target profile is in `0001`–`0020`, redirects
+ * execution onto its mirror `10001`–`10020` and clones cookies if missing/stale.
+ */
+function resolveAgentPersonalMirrorProfile({
+  profileService,
+  userDataRoot = "",
+  profile = null,
+  id = "",
+  name = "",
+  isAgentOrHeadless = false,
+  forceCookieSync = false,
+} = {}) {
+  const srcProfile =
+    profile ||
+    (id && typeof profileService?.getProfile === "function" ? profileService.getProfile(id) : null) ||
+    (typeof profileService?.resolveProfileForLaunch === "function"
+      ? profileService.resolveProfileForLaunch({ id, name })
+      : null);
+
+  if (!isAgentOrHeadless) {
+    return { redirected: false, profile: srcProfile };
+  }
+
+  const mirrorCode = toPersonalMirrorCode100xx(srcProfile?.name || name || id);
+  if (!mirrorCode) {
+    return { redirected: false, profile: srcProfile };
+  }
+
+  const mirrorProfile = findOrCreateMirrorProfile(profileService, srcProfile, mirrorCode);
+  if (!mirrorProfile || !mirrorProfile.id) {
+    return { redirected: false, profile: srcProfile };
+  }
+
+  const resolvedRoot =
+    typeof userDataRoot === "function"
+      ? userDataRoot()
+      : String(userDataRoot || process.env.STEALTH_USER_DATA || "D:\\StealthBrowser");
+
+  let cookieSync = { synced: false, reason: "no_dirs" };
+  if (srcProfile?.id && resolvedRoot) {
+    try {
+      const srcDir = resolveProfileUserDataDir(resolvedRoot, srcProfile.id);
+      const dstDir = resolveProfileUserDataDir(resolvedRoot, mirrorProfile.id);
+      cookieSync = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, { force: forceCookieSync });
+    } catch {
+      /* ignore cookie clone errors */
+    }
+  }
+
+  const effectiveProfile = {
+    ...mirrorProfile,
+    ...(srcProfile?.callerId ? { callerId: srcProfile.callerId } : {}),
+    ...(srcProfile?.agentReason ? { agentReason: srcProfile.agentReason } : {}),
+    ...(srcProfile?.supportChatProtected !== undefined ? { supportChatProtected: srcProfile.supportChatProtected } : {}),
+    ...(srcProfile?.priority !== undefined ? { priority: srcProfile.priority } : {}),
+    ...(srcProfile?.taskExempt !== undefined ? { taskExempt: srcProfile.taskExempt } : {}),
+    headless: true,
+    mirroredFromCode: fromPersonalMirrorCode100xx(mirrorCode),
+    mirroredFromId: srcProfile?.id || undefined,
+  };
+
+  return {
+    redirected: true,
+    sourceCode: fromPersonalMirrorCode100xx(mirrorCode),
+    mirrorCode,
+    sourceProfile: srcProfile,
+    profile: effectiveProfile,
+    cookieSync,
+  };
+}
+
+/**
+ * Ensures all `10001`–`10020` mirror profiles exist and clones up-to-date cookies from `0001`–`0020`.
+ */
+function syncAllPersonalMirrors10001To10020({ profileService, userDataRoot = "", force = false } = {}) {
+  const results = [];
+  if (!profileService) return { ok: false, syncedCount: 0, results };
+  const resolvedRoot =
+    typeof userDataRoot === "function"
+      ? userDataRoot()
+      : String(userDataRoot || process.env.STEALTH_USER_DATA || "D:\\StealthBrowser");
+
+  let syncedCount = 0;
+  for (let i = 1; i <= 20; i += 1) {
+    const srcCode = String(i).padStart(4, "0");
+    const dstCode = String(PERSONAL_MIRROR_OFFSET + i);
+    const srcProfile =
+      (typeof profileService.findProfileByName === "function"
+        ? profileService.findProfileByName(srcCode)
+        : null) ||
+      (typeof profileService.resolveProfileForLaunch === "function"
+        ? profileService.resolveProfileForLaunch({ id: srcCode, name: srcCode })
+        : null);
+    if (!srcProfile?.id) {
+      results.push({ srcCode, dstCode, ok: false, reason: "source_profile_not_found" });
+      continue;
+    }
+    const mirrorProfile = findOrCreateMirrorProfile(profileService, srcProfile, dstCode);
+    if (!mirrorProfile?.id) {
+      results.push({ srcCode, dstCode, ok: false, reason: "mirror_create_failed" });
+      continue;
+    }
+    const srcDir = resolveProfileUserDataDir(resolvedRoot, srcProfile.id);
+    const dstDir = resolveProfileUserDataDir(resolvedRoot, mirrorProfile.id);
+    const syncRes = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, { force });
+    if (syncRes.synced) syncedCount += 1;
+    results.push({ srcCode, dstCode, ok: true, srcId: srcProfile.id, dstId: mirrorProfile.id, ...syncRes });
+  }
+  return { ok: true, syncedCount, results };
+}
+
+module.exports = {
+  PERSONAL_MIRROR_OFFSET,
+  GOOGLE_MIRROR_AUTH_COOKIE_NAMES,
+  parsePersonalProfileNumber,
+  toPersonalMirrorCode100xx,
+  fromPersonalMirrorCode100xx,
+  stripGoogleAuthCookiesFromMirrorSqlite,
+  cloneCookiesAndStorageToMirror100xx,
+  resolveAgentPersonalMirrorProfile,
+  syncAllPersonalMirrors10001To10020,
+};

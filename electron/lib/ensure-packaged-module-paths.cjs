@@ -105,6 +105,46 @@ if (process.platform === "win32" && process.env.FORCE_VISIBLE_CONSOLE !== "1") {
           return origProtoSpawn.call(this, options);
         };
       }
+      const injectAsyncWindowsHide = (callArgs) => {
+        if (callArgs.length === 1) return [callArgs[0], { windowsHide: true }];
+        if (callArgs.length === 2) {
+          if (Array.isArray(callArgs[1])) return [callArgs[0], callArgs[1], { windowsHide: true }];
+          if (typeof callArgs[1] === "function") return [callArgs[0], { windowsHide: true }, callArgs[1]];
+          if (callArgs[1] && typeof callArgs[1] === "object") {
+            return [
+              callArgs[0],
+              { ...callArgs[1], windowsHide: callArgs[1].windowsHide === undefined ? true : callArgs[1].windowsHide },
+            ];
+          }
+          return [callArgs[0], callArgs[1], { windowsHide: true }];
+        }
+        if (callArgs.length >= 3) {
+          const out = [...callArgs];
+          if (Array.isArray(out[1])) {
+            if (typeof out[2] === "function") {
+              out.splice(2, 0, { windowsHide: true });
+            } else if (out[2] && typeof out[2] === "object") {
+              out[2] = { ...out[2], windowsHide: out[2].windowsHide === undefined ? true : out[2].windowsHide };
+            } else if (out[2] === undefined) {
+              out[2] = { windowsHide: true };
+            }
+          } else if (out[1] && typeof out[1] === "object") {
+            out[1] = { ...out[1], windowsHide: out[1].windowsHide === undefined ? true : out[1].windowsHide };
+          } else if (out[1] === undefined) {
+            out[1] = { windowsHide: true };
+          }
+          return out;
+        }
+        return callArgs;
+      };
+      for (const fnName of ["spawn", "execFile", "exec", "fork"]) {
+        if (typeof cp[fnName] === "function") {
+          const origAsyncFn = cp[fnName];
+          cp[fnName] = function safeAsyncSpawn(...callArgs) {
+            return origAsyncFn.apply(this, injectAsyncWindowsHide(callArgs));
+          };
+        }
+      }
       const withSyncHide = (origFn) =>
         function safeSyncSpawn(file, args, options) {
           if (Array.isArray(args)) {

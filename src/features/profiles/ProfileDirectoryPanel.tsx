@@ -60,6 +60,7 @@ export const ProfileDirectoryPanel = memo(function ProfileDirectoryPanel({
   boostWaitingOne,
   resetProxyOne,
   closeAllRunning,
+  closeHeadlessByCodes,
   runningHeadlessIds,
   onOpenDetail,
   globalExtensionToggles,
@@ -114,6 +115,7 @@ export const ProfileDirectoryPanel = memo(function ProfileDirectoryPanel({
   boostWaitingOne?: (profile: ProfileRow) => void;
   resetProxyOne?: (profile: ProfileRow) => void;
   closeAllRunning: () => void;
+  closeHeadlessByCodes?: (codes: string[], daemonLabel?: string) => void;
   runningHeadlessIds: ReadonlySet<string>;
   onOpenDetail?: (profile: ProfileRow) => void;
   globalExtensionToggles: ExtensionToggles;
@@ -176,6 +178,7 @@ export const ProfileDirectoryPanel = memo(function ProfileDirectoryPanel({
     onToggleSelectAll,
     closeOne,
     closeAllRunning,
+    closeHeadlessByCodes,
     runningHeadlessCount: runningHeadlessIds.size,
     deleteSelected,
     setShowCreate,

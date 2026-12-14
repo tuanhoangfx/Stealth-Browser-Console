@@ -116,6 +116,7 @@ const {
   STALE_NON_LOGGED_IN_SPECIFIC_LABELS,
   NON_OVERRIDABLE_RESTRICTED_RESULT_CODES,
   isFacebookRowInCheckpointOrDisabled,
+  hasPlanDowngradeErrorLock,
   shouldPreserveChallengedState,
   normalizeFacebookDobToDdMmYyyy,
   extractFacebookBirthdayFromAboutText,
@@ -1074,13 +1075,17 @@ async function syncProfilePlatformsToP0020IfChanged({
       }
     }
   }
+  const isUserInteractiveSource =
+    isLiveWindow &&
+    String(source || "").trim().toLowerCase() !== "p0003_agent_headless";
   if (isLiveWindow && !isPassiveUserLiveSync && hasVerifiedMicrosoftAuth && liveCdpTargets.length > 0) {
     const hasOutlookRow = rows.some((r) =>
       /^(outlook|hotmail)$/i.test(String(r?.service || "").trim()),
     );
-    await autoHealCompletedMicrosoftChallengeTabs(liveCdpTargets, { hasOutlookRow }).catch(
-      () => undefined,
-    );
+    await autoHealCompletedMicrosoftChallengeTabs(liveCdpTargets, {
+      hasOutlookRow,
+      isUserHeaded: isUserInteractiveSource,
+    }).catch(() => undefined);
   }
 
 
@@ -1441,6 +1446,7 @@ async function syncProfilePlatformsToP0020IfChanged({
     const needsRowStatusPromotion =
       match.loggedIn &&
       !fbForcedOverride &&
+      !hasPlanDowngradeErrorLock(row, svcLower) &&
       (!isRestrictedOrDisabledRow || (svcLower === "facebook" && hasVerifiedFacebookAuth)) &&
       (!isGoogleFamilyService(svcLower) || (isLiveWindow && hasVerifiedGoogleLiveTab) || hasVerifiedGoogleAuth) &&
       (!isMicrosoftFamilyService(svcLower) || (isLiveWindow && hasVerifiedMicrosoftLiveTab) || hasVerifiedMicrosoftAuth) &&
@@ -1633,6 +1639,7 @@ async function syncProfilePlatformsToP0020IfChanged({
 
     try {
       let shouldSkipStaleNotLoggedInPatch = false;
+      let latestRowForPatch = null;
       if (patchBody && typeof patchBody.stealth_snapshot === "object" && patchBody.stealth_snapshot) {
         const latestRes = await fetch(
           `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&select=account,status,stealth_status,updated_at,stealth_snapshot,mail_forward&limit=1`,
@@ -1641,6 +1648,7 @@ async function syncProfilePlatformsToP0020IfChanged({
         if (latestRes?.ok) {
           const latestRows = await latestRes.json().catch(() => null);
           const latestRow = Array.isArray(latestRows) && latestRows[0] ? latestRows[0] : null;
+          latestRowForPatch = latestRow;
           if (!match.loggedIn && latestRow) {
             const latestAccountLower = String(latestRow.account || "").trim().toLowerCase();
             const actualLower = String(match.actualAccount || "").trim().toLowerCase();
@@ -1691,11 +1699,53 @@ async function syncProfilePlatformsToP0020IfChanged({
           }
         }
       }
+      if (!shouldSkipStaleNotLoggedInPatch && latestRowForPatch?.stealth_snapshot) {
+        const volatileKeys = new Set([
+          "checked_at",
+          "last_synced_at",
+          "source",
+          "evidence",
+          "note",
+          "probed_at",
+          "updated_at",
+          "heartbeat_at",
+          "debug_port",
+        ]);
+        const canonicalNoVolatile = (snapObj) => {
+          if (!snapObj || typeof snapObj !== "object" || Array.isArray(snapObj)) return "";
+          const out = {};
+          for (const k of Object.keys(snapObj).sort()) {
+            if (!volatileKeys.has(k)) out[k] = snapObj[k];
+          }
+          return JSON.stringify(out);
+        };
+        const latestUpdatedAtMs = Date.parse(String(latestRowForPatch.updated_at || "")) || 0;
+        const isPureVolatileHeartbeat =
+          !patchBody.stealth_cookies &&
+          !shouldWriteSessionLog &&
+          !Object.prototype.hasOwnProperty.call(patchBody, "note") &&
+          !Object.prototype.hasOwnProperty.call(patchBody, "status") &&
+          !Object.prototype.hasOwnProperty.call(patchBody, "browser") &&
+          !Object.prototype.hasOwnProperty.call(patchBody, "mail_forward") &&
+          Object.keys(patchBody).every(
+            (k) => k === "stealth_snapshot" || k === "stealth_checked_at" || k === "stealth_status",
+          ) &&
+          latestUpdatedAtMs > 0 &&
+          Date.now() - latestUpdatedAtMs < 30 * 60_000 &&
+          String(latestRowForPatch.stealth_status || "") ===
+            String(patchBody.stealth_status || latestRowForPatch.stealth_status || "") &&
+          canonicalNoVolatile(patchBody.stealth_snapshot) ===
+            canonicalNoVolatile(latestRowForPatch.stealth_snapshot);
+        if (isPureVolatileHeartbeat) {
+          resolvedRows.push({ ...row, ...latestRowForPatch });
+          continue;
+        }
+      }
       if (shouldSkipStaleNotLoggedInPatch) {
         continue;
       }
       const patchRes = await fetch(
-        `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&user_id=eq.${encodeURIComponent(userId)}`,
+        `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&user_id=eq.${encodeURIComponent(userId)}&select=status,browser,stealth_snapshot,stealth_checked_at,note`,
         {
           method: "PATCH",
           headers: { ...headers, Prefer: "return=representation" },

@@ -9,7 +9,7 @@ const { pathToFileURL } = require("node:url");
 
 const { extractProfileCode } = require("../lib/profile-code.cjs");
 const { getStealthSyncDiagnostics } = require("../lib/stealth-sync-outbox.cjs");
-const { loadAndroidStealthBridge, getCachedMobileVaultProfiles } = require("../lib/android-bridge-loader.cjs");
+const { loadAndroidStealthBridge, getCachedMobileVaultProfiles, invalidateMobileProfilesCache } = require("../lib/android-bridge-loader.cjs");
 const iosBridge = require("../lib/ios-stealth-bridge.cjs");
 
 async function loadStealthCdpClient(electronDir) {
@@ -524,7 +524,7 @@ function buildAndroidVaultRoutes(deps) {
           const bridge = await loadAndroidStealthBridge(electronDir);
           if (!bridge) return send.json(ctx.res, 404, { ok: false, error: "android_bridge_not_found" });
           const action = ctx.params[1];
-          if (action !== "live-control") profilesCache.at = 0;
+          if (action !== "live-control") invalidateMobileProfilesCache();
           const body = ctx.body || {};
           const profileCode = String(body.profileCode || body.profile || body.code || "0001");
           if (action === "wifi-adb") {

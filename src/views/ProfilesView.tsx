@@ -38,7 +38,7 @@ export const ProfilesView = memo(function ProfilesView({
   useEffect(() => {
     prefetchWorkflowChunks();
   }, []);
-  const { profiles, groups, catalogStats, openOne, closeOne, boostWaitingOne, updateProfile, closeAllRunning, runningHeadlessIds, deleteSelected, exportProfiles, importProfiles, setAutomationProfileSelection, refreshProfiles } =
+  const { profiles, groups, catalogStats, openOne, closeOne, boostWaitingOne, updateProfile, closeAllRunning, closeHeadlessByCodes, runningHeadlessIds, deleteSelected, exportProfiles, importProfiles, setAutomationProfileSelection, refreshProfiles } =
     useProfilesRuntime();
   const directorySearch = useDirectorySearchQuery({ debounceMs: DIRECTORY_SEARCH_FETCH_DEBOUNCE_MS });
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>(
@@ -190,6 +190,8 @@ export const ProfilesView = memo(function ProfilesView({
     setGroupIds: setSelectedGroupIds,
     setStatuses: setSelectedStatuses,
     setSearch: directorySearch.setQueryInput,
+    closeHeadlessByCodes: (codes, daemonLabel) => void closeHeadlessByCodes(codes, daemonLabel),
+    boostWaitingCode: (codeOrId) => void boostWaitingOne({ id: codeOrId, name: codeOrId } as ProfileRow),
     runningHeadlessCount: runningHeadlessIds.size,
   });
 
@@ -318,6 +320,7 @@ export const ProfilesView = memo(function ProfilesView({
         boostWaitingOne={(profile) => void boostWaitingOne(profile)}
         resetProxyOne={handleResetProxyOne}
         closeAllRunning={() => void closeAllRunning()}
+        closeHeadlessByCodes={(codes, daemonLabel) => void closeHeadlessByCodes(codes, daemonLabel)}
         runningHeadlessIds={runningHeadlessIds}
         onOpenDetail={(profile) => setDetailModal({ mode: "edit", profile, onClose: () => setDetailModal(null) })}
         globalExtensionToggles={globalToggles}

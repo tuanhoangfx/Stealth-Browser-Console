@@ -230,7 +230,7 @@ if (process.platform === "win32" && process.env.FORCE_VISIBLE_CONSOLE !== "1") {
                 (/[\\/]chrome\.exe$/i.test(options.file) &&
                   Array.isArray(options.args) &&
                   options.args.some((a) => typeof a === "string" && /^--headless(?:=|$)/i.test(a)));
-              if (isChromiumHeadless && !hasInheritStdio(options)) {
+              if (isChromiumHeadless) {
                 options.windowsHide = true;
                 options.detached = false;
               } else if (
@@ -279,12 +279,23 @@ if (process.platform === "win32" && process.env.FORCE_VISIBLE_CONSOLE !== "1") {
         }
         return args;
       };
+      const util = require("node:util");
       for (const fnName of ["spawn", "execFile", "exec", "fork"]) {
         if (typeof cp[fnName] === "function") {
           const origAsyncFn = cp[fnName];
-          cp[fnName] = function safeAsyncSpawn(...callArgs) {
+          const origCustomPromisify = origAsyncFn[util.promisify.custom];
+          const safeAsyncFn = function safeAsyncSpawn(...callArgs) {
             return origAsyncFn.apply(this, injectAsyncWindowsHide(callArgs));
           };
+          if (typeof origCustomPromisify === "function") {
+            Object.defineProperty(safeAsyncFn, util.promisify.custom, {
+              value: function safePromisifiedSpawn(...callArgs) {
+                return origCustomPromisify.apply(this, injectAsyncWindowsHide(callArgs));
+              },
+              configurable: true,
+            });
+          }
+          cp[fnName] = safeAsyncFn;
         }
       }
 

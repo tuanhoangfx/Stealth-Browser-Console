@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { resolveStealthUserDataRoot } = require("./user-data-root.cjs");
 const vaultUserScope = require("./vault-user-scope.cjs");
+const { hasPlanDowngradeErrorLock } = require("./multiplatform-sync/p0020-snapshot-builder.cjs");
 
 let _createClient = null;
 function getSupabaseCreateClient() {
@@ -585,13 +586,12 @@ async function findGmailAccountsByBrowser(browserCode) {
 }
 
 /**
- * Lists all non-deleted P0020 `twofa_accounts` rows assigned to `browserCode` (excluding customer 8xxx).
+ * Lists all non-deleted P0020 `twofa_accounts` rows assigned to `browserCode` (including buyer `8xxx`).
  * Used by Profile Detail Modal `Open Service Tab` chips.
  */
 async function listAllVaultAccountsForBrowser(browserCode) {
   const variants = browserCodeVariants(browserCode);
   if (!variants.length) return [];
-  if (variants.some((v) => /^8\d{3}$/.test(String(v).trim()))) return [];
   const { userId } = await resolveScopedVaultUserId();
   const client = getClient();
   const { data, error } = await client
@@ -714,12 +714,18 @@ async function patchMailAccountOutcome({
     let patched = 0;
     let lastReason = "";
     for (const row of rows) {
+      const isDowngradeLocked = hasPlanDowngradeErrorLock(row, row.service || service);
       const patch = {
         stealth_checked_at: checkedAt,
       };
       if (nextStatus) patch.status = nextStatus;
-      else if (String(row.status || "") === "error") patch.status = "active";
-      if (snapshot) patch.stealth_snapshot = snapshot;
+      else if (String(row.status || "") === "error" && !isDowngradeLocked) patch.status = "active";
+      if (snapshot) {
+        patch.stealth_snapshot =
+          !nextStatus && isDowngradeLocked && snapshot.status === "logged_in"
+            ? { ...snapshot, status: "error", session_status: "error", logged_in: false }
+            : snapshot;
+      }
       if (tip) {
         patch.log_tip_at = checkedAt;
         patch.log_tip_message = tip;

@@ -29,7 +29,11 @@ export type ProfileCatalogStats = {
   running: number;
   failed: number;
   headedRunning?: number;
+  headedRunningCodes?: string[];
+  headedReasons?: Record<string, string>;
   headlessRunning?: number;
+  runningHeadlessIds?: string[];
+  runningHeadlessCodes?: string[];
   deferred?: number;
   waitingCodes?: string[];
   waitingReasons?: Record<string, string>;
@@ -634,6 +638,22 @@ export type CachedStoreExtension = {
   swHealth?: ExtensionSwHealthSummary | null;
 };
 
+export type VaultHealthTelemetry = {
+  ok: boolean;
+  masterDir: string;
+  mirrorDir: string;
+  dbBytes: number;
+  walBytes: number;
+  walOverBudget: boolean;
+  mirrorTotalBytes: number;
+  mirrorOverBudget: boolean;
+  mirrorFiles?: Record<string, number>;
+  masterFiles?: Record<string, number>;
+  staleTempFiles?: number;
+  thresholds?: { maxWalBytes: number; maxMirrorBytes: number };
+  checkedAt?: string;
+};
+
 export type ExtensionsStatus = {
   launchMode: "native" | "managed";
   nativeMode: boolean;
@@ -642,6 +662,7 @@ export type ExtensionsStatus = {
   operatorExtension?: OperatorExtensionStatus | null;
   reloadNonce?: number;
   reloadTriggeredAt?: string | null;
+  vaultHealth?: VaultHealthTelemetry | null;
   webStoreInstallHint: string;
 };
 
@@ -1040,6 +1061,19 @@ declare global {
         transport?: string;
         url?: string;
         error?: string;
+      }>;
+      hubAuthDiagnose?: () => Promise<{
+        ok: boolean;
+        summary: string;
+        checks: Array<{
+          id: string;
+          label: string;
+          ok: boolean;
+          status: number;
+          detail: string;
+          ms: number;
+        }>;
+        checkedAt?: string;
       }>;
     };
     routerApi?: {

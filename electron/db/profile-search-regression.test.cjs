@@ -23,6 +23,11 @@ async function main() {
     if (page.total !== 1 || names.length !== 1 || names[0] !== target) {
       throw new Error(`expected only ${target}, got total=${page.total} names=${names.join(", ")}`);
     }
+    const multiPage = profileService.listProfilesPage({ search: "0001 1477", limit: 500 });
+    const multiNames = multiPage.profiles.map((p) => p.name).sort();
+    if (multiPage.total !== 2 || multiNames.join(",") !== "0001,1477") {
+      throw new Error(`expected multi-code search "0001 1477" to return 0001,1477; got total=${multiPage.total} names=${multiNames.join(",")}`);
+    }
     console.log("profile-search-regression.test: ok");
   } finally {
     closeDatabase();

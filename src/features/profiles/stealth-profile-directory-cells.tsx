@@ -115,7 +115,12 @@ export function renderStealthProfileDirectoryBodyCell(
       );
     }
     case "status": {
-      const isHeadlessActive = Boolean(handlers?.runningHeadlessIds?.has(profile.id));
+      const hasHeadlessReason = Boolean(
+        handlers?.headlessReasons?.[profile.id] || handlers?.headlessReasons?.[profile.name],
+      );
+      const isHeadlessActive = Boolean(
+        handlers?.runningHeadlessIds?.has(profile.id) || hasHeadlessReason,
+      );
       const running = profile.status === "running" || profile.status === "opening" || isHeadlessActive;
       const isHeadlessShadowOnly = isHeadlessActive && !profile.headless;
       const opening = profile.status === "opening" && !isHeadlessShadowOnly;
@@ -201,9 +206,22 @@ export function renderStealthProfileDirectoryBodyCell(
         handlers?.headlessReasons?.[profile.id] || handlers?.headlessReasons?.[profile.name];
       const liveWaiting =
         handlers?.waitingReasons?.[profile.id] || handlers?.waitingReasons?.[profile.name];
+      const isTransientLogText = (txt: string) =>
+        /^(?:👻|⏳\s*(?:Deferred|Launching|Waiting|Queued|Priority|Gmail|AI Agent)|⚙️\s*(?:Active Agent Lock|Priority|Worker))/iu.test(
+          txt.trim(),
+        );
+      const isRowActive = Boolean(liveHeadless || liveWaiting);
+      const liveTextClean =
+        liveActivity?.text && (isRowActive || !isTransientLogText(liveActivity.text))
+          ? liveActivity.text
+          : "";
+      const profTextClean =
+        profile.activityLog && (isRowActive || !isTransientLogText(profile.activityLog))
+          ? profile.activityLog
+          : "";
       const rawLog = formatDirectoryOneLine(
-        liveActivity?.text ||
-          profile.activityLog ||
+        liveTextClean ||
+          profTextClean ||
           (liveHeadless ? `👻 ${liveHeadless}` : liveWaiting ? `⏳ ${liveWaiting}` : ""),
       );
       if (!rawLog || rawLog === "—") {
@@ -214,8 +232,8 @@ export function renderStealthProfileDirectoryBodyCell(
         );
       }
       const isLiveChatOrTask = /^(?:💬|🟢|⚡)/.test(rawLog);
-      const isHeadlessActive = rawLog.startsWith("👻") || Boolean(liveHeadless);
-      const isWaiting = rawLog.startsWith("⏳") || Boolean(liveWaiting);
+      const isHeadlessActive = Boolean(liveHeadless);
+      const isWaiting = Boolean(liveWaiting) && !isHeadlessActive;
       const toneClass = isLiveChatOrTask
         ? "text-emerald-300"
         : isHeadlessActive
@@ -223,10 +241,13 @@ export function renderStealthProfileDirectoryBodyCell(
           : isWaiting
             ? "text-amber-300"
             : "text-slate-300/85";
-      const rawHistory =
+      const rawHistoryCandidate =
         Array.isArray(liveActivity?.history) && liveActivity.history.length > 0
           ? liveActivity.history
           : profile.activityLogHistory;
+      const rawHistory = Array.isArray(rawHistoryCandidate)
+        ? rawHistoryCandidate.filter((item) => item?.text && (isRowActive || !isTransientLogText(item.text)))
+        : undefined;
       const historyLines =
         Array.isArray(rawHistory) && rawHistory.length > 0
           ? rawHistory.slice(0, 5).map((item, idx) => {

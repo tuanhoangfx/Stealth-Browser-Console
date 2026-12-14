@@ -1,4 +1,4 @@
-import { CheckCircle2, Database, Play } from "lucide-react";
+import { CheckCircle2, Database, Play, Zap } from "lucide-react";
 import type { HubDirectoryColumnHintContent, KpiTileData } from "@tool-workspace/hub-ui";
 import { STEALTH_PROFILE_KPI_STICKER } from "../../lib/stealth-column-stickers";
 import type { ProfileRow, ProfileCatalogStats } from "../../types";
@@ -14,15 +14,85 @@ export type ProfileKpiNumbers = {
   failed: number;
 };
 
+/** K1 Lock — Show active User Headed Stealth windows with 1-click directory filter. */
+export function buildRunningKpiHintK1(
+  catalogStats: ProfileCatalogStats | null | undefined,
+  runningCount: number,
+): HubDirectoryColumnHintContent {
+  const headedReasons = catalogStats?.headedReasons ?? {};
+  const activeCodeSet =
+    catalogStats?.headedRunningCodes && catalogStats.headedRunningCodes.length > 0
+      ? new Set(catalogStats.headedRunningCodes.map((c) => c.trim()))
+      : null;
+  const groups = new Map<string, { items: string[]; codes: string[] }>();
+  const sortedEntries = Object.entries(headedReasons)
+    .filter(([key]) => /^\d{4,5}$/.test(key) && (!activeCodeSet || activeCodeSet.has(key)))
+    .sort(([a], [b]) => a.localeCompare(b));
+  for (const [code, rawDesc] of sortedEntries) {
+    const desc = String(rawDesc || "").trim();
+    const elapsedMatch = desc.match(/\s*·\s*Elapsed:\s*([^·]+)$/i);
+    const elapsed = elapsedMatch ? elapsedMatch[1]!.trim() : "";
+    const labelBase =
+      desc.replace(/\s*·\s*Elapsed:\s*[^·]+$/i, "").trim() || "User Headed Window";
+    const entry = groups.get(labelBase) ?? { items: [], codes: [] };
+    entry.items.push(elapsed ? `#${code} (${elapsed})` : `#${code}`);
+    entry.codes.push(code);
+    groups.set(labelBase, entry);
+  }
+  const effectiveCount = sortedEntries.length || runningCount;
+  if (groups.size > 0) {
+    const lines = [...groups.entries()]
+      .sort(([, a], [, b]) => b.items.length - a.items.length)
+      .map(([windowLabel, entry]) => {
+        const shown = entry.items.slice(0, 12).join(", ");
+        const more = entry.items.length > 12 ? ` (+${entry.items.length - 12} more)` : "";
+        return {
+          emoji: "🖥️",
+          label: `${windowLabel} (${entry.items.length})`,
+          detail: `${shown}${more}`,
+          actionKey: entry.codes.join(" "),
+          actionLabel: `Filter directory to ${windowLabel} (${entry.codes.length} profiles)`,
+        };
+      });
+    return {
+      title: `Active Headed Sessions (${effectiveCount} Running)`,
+      titleGlyph: { emoji: "▶️" },
+      description: `${effectiveCount} user-opened Stealth window(s) running. AI Daemons automatically avoid hijacking these profiles while open.`,
+      optionsLabel: "Open Headed Windows (Click to filter)",
+      lines,
+    };
+  }
+  return {
+    title: `Active Headed Sessions (${runningCount} Running)`,
+    titleGlyph: { emoji: "▶️" },
+    description:
+      runningCount > 0
+        ? `${runningCount} user-opened headed browser session(s) active. Click tile to filter directory.`
+        : "0 user-opened headed windows right now. Click Run on any profile to open a headed window isolated from background daemons.",
+    optionsLabel: "Zero-Hijack Guard",
+    lines: [
+      {
+        emoji: "🛡️",
+        label: "Interactive User Isolation",
+        detail: "Background daemons defer tasks or use mirror slots whenever you open a headed profile.",
+      },
+    ],
+  };
+}
+
 /** K1 Lock — Group active Headless sessions by Daemon / Process Pool for KPI tooltip. */
 export function buildHeadlessKpiHintK1(
   catalogStats: ProfileCatalogStats | null | undefined,
   headlessCount: number,
 ): HubDirectoryColumnHintContent {
   const headlessReasons = catalogStats?.headlessReasons ?? {};
+  const activeCodeSet =
+    catalogStats?.runningHeadlessCodes && catalogStats.runningHeadlessCodes.length > 0
+      ? new Set(catalogStats.runningHeadlessCodes.map((c) => c.trim()))
+      : null;
   const groups = new Map<string, { items: string[]; codes: string[] }>();
   const sortedEntries = Object.entries(headlessReasons)
-    .filter(([key]) => /^\d{4}$/.test(key))
+    .filter(([key]) => /^(?:\d{4,5}|ext-pid-\d+)$/i.test(key) && (!activeCodeSet || activeCodeSet.has(key)))
     .sort(([a], [b]) => a.localeCompare(b));
   for (const [key, rawDesc] of sortedEntries) {
     const desc = String(rawDesc || "").trim();
@@ -31,10 +101,13 @@ export function buildHeadlessKpiHintK1(
     const daemonName =
       desc.replace(/\s*·\s*Elapsed:\s*[^·]+$/i, "").trim() || "AI Agent Headless Session";
     const entry = groups.get(daemonName) ?? { items: [], codes: [] };
-    entry.items.push(elapsed ? `#${key} (${elapsed})` : `#${key}`);
+    const extMatch = key.match(/^ext-pid-(\d+)$/i);
+    const displayToken = extMatch ? `PID ${extMatch[1]}` : `#${key}`;
+    entry.items.push(elapsed ? `${displayToken} (${elapsed})` : displayToken);
     entry.codes.push(key);
     groups.set(daemonName, entry);
   }
+  const effectiveCount = sortedEntries.length || headlessCount;
   if (groups.size > 0) {
     const lines = [...groups.entries()].map(([daemon, entry]) => {
       const shown = entry.items.slice(0, 12).join(", ");
@@ -45,12 +118,14 @@ export function buildHeadlessKpiHintK1(
         detail: `${shown}${more}`,
         actionKey: entry.codes.join(" "),
         actionLabel: `Filter directory to ${daemon} (${entry.codes.length} profiles)`,
+        secondaryActionKey: JSON.stringify({ daemon, codes: entry.codes }),
+        secondaryActionLabel: `Stop headless sessions for ${daemon} (${entry.codes.length} profiles)`,
       };
     });
     return {
-      title: `Active Headless Sessions (${headlessCount} Running)`,
+      title: `Active Headless Sessions (${effectiveCount} Running)`,
       titleGlyph: { emoji: "👻" },
-      description: `${groups.size} active Daemon / Process pool(s) currently running headless browsers. Click a daemon row below to filter directory to its profiles.`,
+      description: `${groups.size} active Daemon / Process pool(s) currently running headless browsers. Click a daemon row below to filter directory, or click its stop button to close only that daemon's headless sessions.`,
       optionsLabel: "Active Daemons / Process Pools (Click to filter)",
       lines,
     };
@@ -89,24 +164,31 @@ export function buildWaitingKpiHintK1(
   const headlessQueueGroups = new Map<string, { items: string[]; codes: string[] }>();
   const codesToScan =
     waitingCodes.length > 0
-      ? waitingCodes.filter((c) => /^\d{4}$/.test(c))
+      ? waitingCodes.filter((c) => /^\d{4,5}$/.test(c))
       : Object.keys(waitingReasons)
-          .filter((k) => /^\d{4}$/.test(k))
+          .filter((k) => /^\d{4,5}$/.test(k))
           .sort((a, b) => a.localeCompare(b));
 
   let userHeadedWaitingCount = 0;
   let headlessQueueCount = 0;
 
+  const cleanWaitingReason = (raw: string): string => {
+    const stripped = raw.replace(/^⏳\s*/u, "").trim();
+    const qWrap = stripped.match(/^Queue\s*\(([^)]+)\)$/i);
+    return qWrap ? qWrap[1]!.trim() : stripped;
+  };
+
   for (const code of codesToScan) {
     const reason = String(waitingReasons[code] || "AI Agent Headless Queue").trim();
     const isUserHeadedWait = /user window|user headed|deferred:/i.test(reason);
+    const cleanReason = cleanWaitingReason(reason);
     const targetMap = isUserHeadedWait ? headedGroups : headlessQueueGroups;
     if (isUserHeadedWait) userHeadedWaitingCount++;
     else headlessQueueCount++;
-    const entry = targetMap.get(reason) ?? { items: [], codes: [] };
+    const entry = targetMap.get(cleanReason) ?? { items: [], codes: [] };
     entry.items.push(`#${code}`);
     entry.codes.push(code);
-    targetMap.set(reason, entry);
+    targetMap.set(cleanReason, entry);
   }
 
   const formatGroupLines = (
@@ -114,29 +196,40 @@ export function buildWaitingKpiHintK1(
     tierPrefix: string,
     emoji: string,
   ) =>
-    [...groupsMap.entries()].map(([reason, entry]) => {
-      const shown = entry.items.slice(0, 12).join(", ");
-      const more = entry.items.length > 12 ? ` (+${entry.items.length - 12} more)` : "";
-      return {
-        emoji,
-        label: `${tierPrefix}${reason} (${entry.items.length})`,
-        detail: `${shown}${more}`,
-        actionKey: entry.codes.join(" "),
-        actionLabel: `Filter directory to ${reason} (${entry.codes.length} profiles)`,
-      };
-    });
+    [...groupsMap.entries()]
+      .sort(([la, a], [lb, b]) => b.items.length - a.items.length || la.localeCompare(lb))
+      .map(([reason, entry]) => {
+        const shown = entry.items.slice(0, 12).join(", ");
+        const more = entry.items.length > 12 ? ` (+${entry.items.length - 12} more)` : "";
+        const leadCode = entry.codes[0] || "";
+        return {
+          emoji,
+          label: `${tierPrefix}${reason} (${entry.items.length})`,
+          detail: `${shown}${more}`,
+          actionKey: entry.codes.join(" "),
+          actionLabel: `Filter directory to ${reason} (${entry.codes.length} profiles)`,
+          ...(leadCode
+            ? {
+                secondaryActionKey: leadCode,
+                secondaryActionLabel: `Boost #${leadCode} to #1 priority`,
+                secondaryActionIcon: Zap,
+                secondaryActionClassName: "text-amber-300 hover:text-amber-200",
+              }
+            : {}),
+        };
+      });
 
   const lines = [
-    ...formatGroupLines(headedGroups, "[Waiting for User Headed Close] ", "🔒"),
-    ...formatGroupLines(headlessQueueGroups, "[Launching Headless Queue] ", "⏳"),
+    ...formatGroupLines(headedGroups, "User Headed Wait · ", "🔒"),
+    ...formatGroupLines(headlessQueueGroups, "Queue · ", "⏳"),
   ];
 
   if (lines.length > 0) {
     return {
       title: `Deferred & Queued Tasks (${waitingCount} Waiting)`,
       titleGlyph: { emoji: "⏳" },
-      description: `${userHeadedWaitingCount} waiting for User Headed close (<3s auto-run on close) · ${headlessQueueCount} in Launching Headless Queue. Click a row below to filter directory.`,
-      optionsLabel: "Waiting Queue by Tier / Daemon (Click to filter)",
+      description: `${userHeadedWaitingCount} waiting for User Headed close (<3s auto-run on close) · ${headlessQueueCount} in Launching Headless Queue. Click a row to filter or click the bolt icon to boost #1 priority.`,
+      optionsLabel: "Waiting Queue by Daemon (Filter / Boost #1)",
       lines,
     };
   }
@@ -158,7 +251,7 @@ export function buildWaitingKpiHintK1(
       {
         emoji: "⏳",
         label: "[Launching Headless Queue]",
-        detail: "In-flight headless launches paced at 350ms stagger (max 3 concurrent headless sessions per caller).",
+        detail: "In-flight headless launches paced via Priority Scheduler (max 8 concurrent per caller · 4 background).",
       },
     ],
   };
@@ -239,11 +332,13 @@ export function buildProfileKpiItems(
     emojiGlyph: STEALTH_PROFILE_KPI_STICKER[row.key],
     tone: row.tone,
     labelHint:
-      row.key === "headless"
-        ? buildHeadlessKpiHintK1(catalogStats, headlessCount)
-        : row.key === "ready"
-          ? buildWaitingKpiHintK1(catalogStats, waitingCount)
-          : undefined,
+      row.key === "running"
+        ? buildRunningKpiHintK1(catalogStats, kpis.running)
+        : row.key === "headless"
+          ? buildHeadlessKpiHintK1(catalogStats, headlessCount)
+          : row.key === "ready"
+            ? buildWaitingKpiHintK1(catalogStats, waitingCount)
+            : undefined,
   }));
 }
 
