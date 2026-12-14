@@ -184,22 +184,22 @@
     "visibilityUpdatedAt": "2026-07-08T00:13:51.000Z",
     "toggleVisibility": "node scripts/toggle-stealth-repo-visibility.mjs"
   },
-  "manifestUpdatedAt": "2026-12-14T16:05:59.206Z",
+  "manifestUpdatedAt": "2026-12-14T16:22:23.248Z",
   "release": {
     "version": "9.2.673",
     "updatedAt": "2026-07-17",
     "desktopAutoUpdate": "GitHub Releases. Public repo: /releases/latest/download/latest.yml. Private repo: STEALTH_UPDATER_GH_TOKEN baked at build (write-updater-auth.mjs). NSIS auto-download + install on quit.",
     "latestPublished": {
-      "tag": "v9.2.628",
-      "url": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/tag/v9.2.628",
-      "publishedAt": "2026-12-07T17:21:56Z",
+      "tag": "v9.2.673",
+      "url": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/tag/v9.2.673",
+      "publishedAt": "2026-12-14T16:21:01Z",
       "asset": {
-        "name": "Stealth-Browser-Console-Setup-9.2.628.exe",
-        "downloadUrl": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/download/v9.2.628/Stealth-Browser-Console-Setup-9.2.628.exe",
-        "size": 118052786,
-        "sha256": "9a0a4293923f34e40dd22a4ee91b3714afd0df3281c34370d62384940897a071",
-        "sha512": "7Kg3olECeuEfX8yIGpjwb0S5XOj4qUgi1qsG0oKpnLPhlkgA85Y1hDXHxbK1bYqdVL3pB7FGiiGcs8yJSt4ENQ==",
-        "feedUrl": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/download/v9.2.628/latest.yml"
+        "name": "Stealth-Browser-Console-Setup-9.2.673.exe",
+        "downloadUrl": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/download/v9.2.673/Stealth-Browser-Console-Setup-9.2.673.exe",
+        "size": 118698423,
+        "sha256": "2c7e44cfc49babf7e34e748961a4d5fae9b6d25b9d90327aae551d837a5f7adf",
+        "sha512": "6o2RT+5v6NDlt2Hdo19TD907L7+SRPmUf6jIcTp3a8jVOk/tEXW6EXvj0gQA2TL+vrga5/s2M1Efe+ewOmfwww==",
+        "feedUrl": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/download/v9.2.673/latest.yml"
       }
     }
   },
@@ -278,6 +278,6 @@
   },
   "versions": {
     "current": "9.2.673",
-    "latestPublished": "9.2.628"
+    "latestPublished": "9.2.673"
   }
 }
