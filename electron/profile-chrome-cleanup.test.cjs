@@ -313,4 +313,49 @@ describe("profile-chrome-cleanup", () => {
 
     fs.rmSync(root, { recursive: true, force: true });
   });
+
+  it("reconcile safely pins E0001 and E0002 in Preferences on signed profiles without touching Secure Preferences", () => {
+    const { reconcileClosedProfileExtensionPrefs } = require("./lib/profile-chrome-cleanup.cjs");
+    const { unpackedExtensionId } = require("./lib/profile-chrome-preferences.cjs");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "stealth-pin-signed-"));
+    const closedDir = path.join(root, "profiles", "signed");
+    const operator = path.join(root, "operator");
+    const bridgeId = "kaaadageakdandpobcofplmfbjfjabdk";
+    const bridgeDir = path.join(root, "stage", bridgeId);
+    fs.mkdirSync(path.join(closedDir, "Default"), { recursive: true });
+    fs.mkdirSync(operator, { recursive: true });
+    fs.mkdirSync(path.join(bridgeDir, "_metadata"), { recursive: true });
+    fs.writeFileSync(path.join(operator, "manifest.json"), JSON.stringify({ name: "E0002" }), "utf8");
+    fs.writeFileSync(path.join(bridgeDir, "manifest.json"), JSON.stringify({ name: "E0001" }), "utf8");
+    fs.writeFileSync(path.join(bridgeDir, "_metadata", "verified_contents.json"), "[]", "utf8");
+    const operatorId = unpackedExtensionId(operator);
+    const secPayload = {
+      extensions: { settings: { [bridgeId]: { state: 1 } } },
+      protection: { super_mac: "MAC_TOKEN", macs: { extensions: { settings: { [bridgeId]: "M1" } } } },
+    };
+    const secFile = path.join(closedDir, "Default", "Secure Preferences");
+    const prefsFile = path.join(closedDir, "Default", "Preferences");
+    fs.writeFileSync(secFile, JSON.stringify(secPayload), "utf8");
+    fs.writeFileSync(prefsFile, JSON.stringify({ prefs: { tracked_preferences_reset: ["extensions.settings"] } }), "utf8");
+
+    const res = reconcileClosedProfileExtensionPrefs(root, {
+      operatorDir: operator,
+      operatorEnabled: true,
+      bridgeId,
+      bridgeDir,
+      bridgeEnabled: true,
+    });
+    assert.equal(res.pinned, 2);
+    assert.equal(res.pinnedBridge, 1);
+    const prefs = JSON.parse(fs.readFileSync(prefsFile, "utf8"));
+    assert.ok(prefs.extensions.pinned_extensions.includes(operatorId));
+    assert.ok(prefs.extensions.pinned_extensions.includes(bridgeId));
+    assert.ok(prefs.extensions.toolbar.pinned_extension_ids.includes(operatorId));
+    assert.ok(prefs.extensions.toolbar.pinned_extension_ids.includes(bridgeId));
+    assert.equal(prefs.extensions.settings, undefined);
+    assert.equal(prefs.prefs, undefined);
+    assert.deepEqual(JSON.parse(fs.readFileSync(secFile, "utf8")), secPayload);
+
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 });

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-20 - Opaque dark HUD SSOT and SSO reconcile tests
+
+- Version: `1.2.88`
+- Timestamp: 2026-12-20 18:30 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Sync opaque dark Hub-UI HUD CSS bundle (color-scheme: dark) and lock E0001 P0003 SSO reconcile invariants in unit tests
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
 ## 2026-12-20 - Fix P0003 auto-sync for legacy, expired, and peer-SSO profiles
 
 - Version: `1.2.87`

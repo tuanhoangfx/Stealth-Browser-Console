@@ -880,6 +880,19 @@ function buildExtensionRoutes(deps) {
               error: "Auto-login is disabled on customer 8xxx profiles.",
             });
           }
+          if (!callerCode) {
+            const running = typeof sessionManager?.listRunning === "function" ? sessionManager.listRunning() : [];
+            const hasRunning8xxx = Array.isArray(running)
+              ? running.some((s) => isCustomer8xxxProfileCode(s?.name || s?.code || s?.id))
+              : false;
+            if (hasRunning8xxx) {
+              return send.json(ctx.res, 403, {
+                ok: false,
+                blocked: true,
+                error: "Auto-login requires verified non-8xxx profile identity while a customer 8xxx profile is open.",
+              });
+            }
+          }
           const result = await resolveOrMintP0003AutoLoginBundle({
             userDataRoot,
             readSharedSso: readStoredExtensionSsoSession,
@@ -1030,6 +1043,41 @@ function buildExtensionRoutes(deps) {
             expectedVersions,
             targetProfileCodes,
             force: Boolean(body.force),
+          });
+          return send.json(ctx.res, out.ok ? 200 : 500, out);
+        } catch (error) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+    },
+    {
+      id: "extensions.repairClosedSw",
+      method: "POST",
+      pattern: /^\/api\/extensions\/repair-closed-sw$/,
+      handler(ctx) {
+        try {
+          const { getExtensionsStatus } = require("../lib/extensions-status.cjs");
+          const { repairClosedProfilesSwPrefs } = require("../lib/extension-sw-healer.cjs");
+          const st = getExtensionsStatus(userDataRoot, { forceRefresh: false });
+          const expectedVersions = {
+            e0001:
+              st?.cookieBridge?.stageVersion ||
+              st?.cookieBridge?.manifestVersion ||
+              st?.cookieBridge?.workspaceVersion ||
+              "",
+            e0002: st?.operatorExtension?.stageVersion || st?.operatorExtension?.manifestVersion || "",
+          };
+          const offset = Number(ctx.body?.offset) > 0 ? Math.floor(Number(ctx.body.offset)) : 0;
+          const limit = Number(ctx.body?.limit) > 0 ? Math.min(2000, Number(ctx.body.limit)) : 500;
+          const out = repairClosedProfilesSwPrefs({
+            userDataRoot,
+            profileService,
+            expectedVersions,
+            offset,
+            limit,
           });
           return send.json(ctx.res, 200, out);
         } catch (error) {

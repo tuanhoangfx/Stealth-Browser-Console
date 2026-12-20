@@ -10,6 +10,7 @@ const {
 const {
   pinStoreExtension,
   pinToolbarExtension,
+  ensureToolbarPinsInPreferences,
   unpackedExtensionId,
   unpinExtensionFromProfile,
   hasSignedSecurePreferences,
@@ -605,6 +606,8 @@ function prepareProfileExtensions(userDataDir, userDataRoot, cloakCacheDir, opti
           unpinExtensionFromProfile(userDataDir, { unpackedPath: src });
         }
         pinToolbarExtension(userDataDir, operatorPinDir);
+      } else {
+        ensureToolbarPinsInPreferences(userDataDir, [unpackedExtensionId(operatorPinDir)]);
       }
       cliStoreLoads.push({ storeId, dir: operatorPinDir });
       prefStoreIds.push(storeId);
@@ -616,13 +619,19 @@ function prepareProfileExtensions(userDataDir, userDataRoot, cloakCacheDir, opti
         const restaged = ensureCloakbrowserExtensionStages([src], resolvedCloakDir);
         if (restaged[0]?.stageDir) pinPath = restaged[0].stageDir;
       }
-      if (!signedSecurePrefs) {
-        pinStoreOrUnpackedExtension(userDataDir, entry.storeId, pinPath, entry.sourceDir);
-      }
       const verifiedStore =
         entry.storeId !== COOKIE_BRIDGE_STORE_ID ||
         isVerifiedStoreExtension(pinPath) ||
         isVerifiedStoreExtension(entry.sourceDir);
+      if (!signedSecurePrefs) {
+        pinStoreOrUnpackedExtension(userDataDir, entry.storeId, pinPath, entry.sourceDir);
+      } else {
+        const pinId =
+          entry.storeId === COOKIE_BRIDGE_STORE_ID && !verifiedStore
+            ? unpackedExtensionId(pinPath)
+            : entry.storeId;
+        ensureToolbarPinsInPreferences(userDataDir, [pinId]);
+      }
       // IMPORTANT: CloakBrowser resolves `--disable-extensions-except=<id>` relative to
       // `chromium-<version>/<storeId>`, so `prefStoreIds` and `cliStoreLoads[].storeId`
       // MUST remain the staged folder basename (`entry.storeId`), while toolbar Preferences
@@ -640,6 +649,8 @@ function prepareProfileExtensions(userDataDir, userDataRoot, cloakCacheDir, opti
 
     if (!signedSecurePrefs) {
       pinToolbarExtension(userDataDir, pinPath);
+    } else {
+      ensureToolbarPinsInPreferences(userDataDir, [unpackedExtensionId(pinPath)]);
     }
     if (!isStoreCacheExtensionPath(src)) loadDirs.push(src);
   }

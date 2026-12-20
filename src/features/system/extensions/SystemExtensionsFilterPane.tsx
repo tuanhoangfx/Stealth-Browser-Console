@@ -46,6 +46,7 @@ export const SystemExtensionsFilterPane = memo(function SystemExtensionsFilterPa
   onDeleteSelected,
   onReloadOpenProfiles,
   onHealSw,
+  onRepairClosedSw,
 }: {
   cached: CachedStoreExtension[];
   search: string;
@@ -64,6 +65,7 @@ export const SystemExtensionsFilterPane = memo(function SystemExtensionsFilterPa
   onDeleteSelected: () => void;
   onReloadOpenProfiles?: () => void;
   onHealSw?: () => void;
+  onRepairClosedSw?: () => void;
 }) {
   const [filterTick, setFilterTick] = useState(0);
 
@@ -132,6 +134,19 @@ export const SystemExtensionsFilterPane = memo(function SystemExtensionsFilterPa
             },
           ]
         : []),
+      ...(onRepairClosedSw
+        ? [
+            {
+              key: "repair-closed-sw",
+              label: "Repair Closed SW",
+              emoji: "🧹",
+              tone: "amber" as const,
+              disabled: busy,
+              title: "Clear poisoned serviceworkerevents/disable_reasons on closed non-8xxx/9xxx profiles",
+              onClick: () => onRepairClosedSw(),
+            },
+          ]
+        : []),
       {
         key: "guide-docs",
         label: "Guide & Docs",
@@ -140,7 +155,7 @@ export const SystemExtensionsFilterPane = memo(function SystemExtensionsFilterPa
         onClick: () => openStealthGuide("guide/"),
       },
     ],
-    [busy, onHealSw, onReloadOpenProfiles],
+    [busy, onHealSw, onReloadOpenProfiles, onRepairClosedSw],
   );
 
   return (

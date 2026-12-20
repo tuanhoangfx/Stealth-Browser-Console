@@ -451,10 +451,145 @@ async function healRunningProfilesDeadServiceWorkers({
   };
 }
 
+/**
+ * Bulk-repair poisoned MV3 Service Worker preferences (`serviceworkerevents: []`,
+ * `disable_reasons`, stale `state`, or outdated `service_worker_registration_info`)
+ * across CLOSED non-8xxx/non-9xxx profiles on disk.
+ * Never touches running/locked profiles or Buyer 8xxx / Agent 9xxx profiles.
+ */
+function repairClosedProfilesSwPrefs({
+  userDataRoot,
+  profileService = null,
+  expectedVersions = {},
+  offset = 0,
+  limit = 400,
+} = {}) {
+  const root =
+    typeof userDataRoot === "function"
+      ? String(userDataRoot() || "").trim()
+      : String(userDataRoot || "").trim();
+  const profilesDir = root ? resolveProfilesRoot(root) : "";
+  if (!profilesDir || !fs.existsSync(profilesDir)) {
+    return {
+      ok: true,
+      totalEntries: 0,
+      offset: 0,
+      nextOffset: 0,
+      done: true,
+      scanned: 0,
+      repaired: 0,
+      repairedCodes: [],
+      skippedLocked: 0,
+      skippedProtected: 0,
+    };
+  }
+
+  const { healSecurePreferencesExtensionState } = require("./profile-chrome-preferences.cjs");
+  const isLocked = (dir) => {
+    if (fs.existsSync(path.join(dir, "SingletonLock"))) return true;
+    const winLock = path.join(dir, "lockfile");
+    if (!fs.existsSync(winLock)) return false;
+    try {
+      const fd = fs.openSync(winLock, "r+");
+      fs.closeSync(fd);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  let entries = [];
+  if (typeof profileService?.listProfiles === "function") {
+    try {
+      const rows = profileService.listProfiles() || [];
+      entries = rows.map((r) => ({
+        id: String(r.id || ""),
+        code: extractProfileCode(r.name, r.id),
+        status: String(r.status || ""),
+      }));
+    } catch {
+      entries = [];
+    }
+  }
+  if (!entries.length) {
+    entries = fs
+      .readdirSync(profilesDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && d.name !== "p0003-agent-shadow")
+      .map((d) => ({
+        id: d.name,
+        code: /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(d.name) ? "" : extractProfileCode(d.name),
+        status: "closed",
+      }));
+  }
+
+  const startOffset = Math.max(0, Number(offset) || 0);
+  const totalEntries = entries.length;
+  let scanned = 0;
+  let repaired = 0;
+  let skippedLocked = 0;
+  let skippedProtected = 0;
+  let cursor = startOffset;
+  const repairedCodes = [];
+
+  for (let i = startOffset; i < entries.length; i += 1) {
+    if (scanned >= limit) break;
+    cursor = i + 1;
+    const item = entries[i];
+    if (!item.id) continue;
+    if (isProtectedBuyerOrSmokeProfile(item.code)) {
+      skippedProtected += 1;
+      continue;
+    }
+    if (item.status === "running" || item.status === "opening") {
+      skippedLocked += 1;
+      continue;
+    }
+    const dir = path.join(profilesDir, item.id);
+    const secPath = path.join(dir, "Default", "Secure Preferences");
+    if (!fs.existsSync(secPath)) continue;
+    if (isLocked(dir)) {
+      skippedLocked += 1;
+      continue;
+    }
+    scanned += 1;
+    if (!hasMissingOrStaleSwInPrefs(dir, expectedVersions)) continue;
+    const secPrefs = readJsonSafe(secPath);
+    const settings = secPrefs?.extensions?.settings || {};
+    let profileFixed = false;
+    for (const [extId, meta] of Object.entries(settings)) {
+      if (!classifyExtensionKey(extId, meta)) continue;
+      if (healSecurePreferencesExtensionState(dir, extId, "")) {
+        profileFixed = true;
+      }
+    }
+    if (profileFixed) {
+      repaired += 1;
+      if (repairedCodes.length < 30) repairedCodes.push(item.code ? `#${item.code}` : item.id.slice(0, 8));
+    }
+  }
+
+  if (repaired > 0) {
+    invalidateExtensionSwHealthCache();
+  }
+  return {
+    ok: true,
+    totalEntries,
+    offset: startOffset,
+    nextOffset: cursor,
+    done: cursor >= totalEntries,
+    scanned,
+    repaired,
+    repairedCodes,
+    skippedLocked,
+    skippedProtected,
+  };
+}
+
 module.exports = {
   detectDeadSwInCdpTargets,
   hasMissingOrStaleSwInPrefs,
   healProfileServiceWorkersViaCdp,
   healRunningProfilesDeadServiceWorkers,
   isProtectedBuyerOrSmokeProfile,
+  repairClosedProfilesSwPrefs,
 };

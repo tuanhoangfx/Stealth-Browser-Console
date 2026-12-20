@@ -140,6 +140,21 @@ describe("profile-chrome-preferences", () => {
     assert.equal(afterPrefs.default_search_provider_data, undefined);
     assert.deepEqual(afterSec, secPayload);
 
+    const { ensureToolbarPinsInPreferences } = require("./lib/profile-chrome-preferences.cjs");
+    const opId = "kldoeipllnpkahkaceadgjpblglmdjck";
+    const brId = "ehlfggnaljhaehaaflmcojimgbolilcb";
+    const pinRes = ensureToolbarPinsInPreferences(userDataDir, [opId, brId]);
+    assert.equal(pinRes.changed, true);
+    assert.deepEqual(pinRes.added, [opId, brId]);
+    const pinnedPrefs = JSON.parse(fs.readFileSync(prefsFile, "utf8"));
+    assert.ok(pinnedPrefs.extensions.pinned_extensions.includes(opId));
+    assert.ok(pinnedPrefs.extensions.pinned_extensions.includes(brId));
+    assert.ok(pinnedPrefs.extensions.toolbar.pinned_extension_ids.includes(opId));
+    assert.ok(pinnedPrefs.extensions.toolbar.pinned_extension_ids.includes(brId));
+    assert.equal(pinnedPrefs.extensions.settings, undefined);
+    assert.deepEqual(JSON.parse(fs.readFileSync(secFile, "utf8")), secPayload);
+    assert.equal(ensureToolbarPinsInPreferences(userDataDir, [opId, brId]).changed, false);
+
     fs.rmSync(root, { recursive: true, force: true });
   });
 });

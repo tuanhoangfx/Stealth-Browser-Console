@@ -320,6 +320,26 @@ export function startStealthAuthSseWatcher({ onAuthEvent } = {}) {
         return;
       }
       backoffMs = 2000;
+      void fetchP0003SsoStatus()
+        .then((st) => {
+          if (stopped || !st?.ok) return;
+          if (st.hasP0003Account && st.accountEmail) {
+            return onAuthEvent({
+              topic: "p0003-auth",
+              signedIn: true,
+              accountEmail: st.accountEmail,
+              reconcile: true,
+            });
+          }
+          if (!st.hasP0003Account) {
+            return onAuthEvent({
+              topic: "p0003-auth",
+              signedIn: false,
+              reconcile: true,
+            });
+          }
+        })
+        .catch(() => {});
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";

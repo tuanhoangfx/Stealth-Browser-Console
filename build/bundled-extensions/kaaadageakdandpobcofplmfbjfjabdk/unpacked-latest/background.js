@@ -124,8 +124,8 @@ const e0001StealthDetector = createStealthProfileDetector({
   storageKey: "e0001-detected-stealth-profile-v1",
 });
 
-async function detectE0001ProfileCode() {
-  return e0001StealthDetector.detectStealthProfileCode().catch(() => "");
+async function detectE0001ProfileCode(options = {}) {
+  return e0001StealthDetector.detectStealthProfileCode(null, options).catch(() => "");
 }
 
 async function applyResolvedE0001SsoBundle(bundle) {
@@ -149,13 +149,13 @@ async function applyResolvedE0001SsoBundle(bundle) {
 
 async function tryBootstrapE0001SsoIfUnsigned({ force = false } = {}) {
   if (e0001SsoLoggedOutExplicitly && !force) return false;
-  if (!force && Date.now() - e0001LastSsoBootstrapAt < 8_000) return false;
+  if (!force && Date.now() - e0001LastSsoBootstrapAt < 2_000) return false;
   e0001LastSsoBootstrapAt = Date.now();
-  const profileCode = await detectE0001ProfileCode();
+  const profileCode = await detectE0001ProfileCode({ force: Boolean(force) });
   if (isCustomer8xxxProfileCode(profileCode)) return false;
 
-  let pulled = await pullSsoBundleFromPeersOrStealth({ selfCode: "E0001" }).catch(() => null);
-  if (!pulled?.ok || (!pulled.data?.access_token && !pulled.identity?.access_token)) {
+  let pulled = await pullSsoBundleFromPeersOrStealth({ selfCode: "E0001", requireFreshData: true }).catch(() => null);
+  if (!pulled?.ok || !pulled.data?.access_token || isJwtExpired(pulled.data)) {
     pulled = await requestP0003AutoLogin({ profileCode }).catch(() => null);
   }
   if (!pulled?.ok) return false;
@@ -2708,6 +2708,11 @@ chrome.runtime.onInstalled.addListener(async () => {
   await purgeLegacyExtensionData();
   await clearLegacyRouteAlarms();
   await syncE0001TotpClock(true);
+  await detectE0001ProfileCode({ force: true });
+  const a = await getAuth().catch(() => null);
+  if (!a?.access_token || isJwtExpired(a)) {
+    await tryBootstrapE0001SsoIfUnsigned({ force: true }).catch(() => false);
+  }
   await refreshVaultTransport();
 });
 
@@ -2715,6 +2720,11 @@ chrome.runtime.onStartup.addListener(async () => {
   await purgeLegacyExtensionData();
   await clearLegacyRouteAlarms();
   await syncE0001TotpClock(true);
+  await detectE0001ProfileCode({ force: true });
+  const a = await getAuth().catch(() => null);
+  if (!a?.access_token || isJwtExpired(a)) {
+    await tryBootstrapE0001SsoIfUnsigned({ force: true }).catch(() => false);
+  }
   setTimeout(() => {
     void checkAndHotReloadFromStealthConsole(true);
   }, 3_500);

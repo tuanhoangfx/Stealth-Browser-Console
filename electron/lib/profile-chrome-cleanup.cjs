@@ -5,6 +5,7 @@ const {
   unpackedExtensionId,
   pinToolbarExtension,
   pinStoreExtension,
+  ensureToolbarPinsInPreferences,
   healSecurePreferencesExtensionState,
   hasSignedSecurePreferences,
   clearTrackedPreferenceResetNotice,
@@ -570,15 +571,27 @@ function reconcileClosedProfileExtensionPrefs(userDataRoot, options = {}) {
       skippedLive += 1;
       continue;
     }
-    if (hasSignedSecurePreferences(userDataDir)) {
-      // Never mutate HMAC-protected Preferences/Secure Preferences after Chromium has signed them;
-      // doing so triggers "Chrome reset these settings — Extension(s)". Clear stale banners only.
-      clearTrackedPreferenceResetNotice(userDataDir);
-      continue;
-    }
     const override = overridesById?.get(entry.name);
     const operatorOn = effectiveExtensionFlag(override, "e0002", operatorEnabled);
     const bridgeOn = effectiveExtensionFlag(override, "e0001", bridgeEnabled);
+    if (hasSignedSecurePreferences(userDataDir)) {
+      // Never mutate HMAC-protected extensions.settings or Secure Preferences after Chromium signs them;
+      // toolbar pin arrays in Default/Preferences are safe to replenish without triggering reset banners.
+      clearTrackedPreferenceResetNotice(userDataDir);
+      if (operatorOn && operatorReady && operatorId) {
+        if (ensureToolbarPinsInPreferences(userDataDir, [operatorId]).changed) {
+          pinned += 1;
+        }
+      }
+      if (bridgeOn && bridgeReady) {
+        const targetBridgePinId = bridgeVerified ? bridgeId : bridgeUnpackedId;
+        if (targetBridgePinId && ensureToolbarPinsInPreferences(userDataDir, [targetBridgePinId]).changed) {
+          pinned += 1;
+          pinnedBridge += 1;
+        }
+      }
+      continue;
+    }
     let changedCount = 0;
     for (const prefsFile of chromePrefsFiles(userDataDir)) {
       const prefs = readJson(prefsFile);

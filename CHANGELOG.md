@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-20 - Add offset batch pagination to repair-closed-sw
+
+- Version: `9.2.706`
+- Timestamp: 2026-12-20 18:38 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Support offset/nextOffset/done pagination in repairClosedProfilesSwPrefs and POST /api/extensions/repair-closed-sw for full-fleet sweeping
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/extension-sw-health.test.cjs
+
+---
+## 2026-12-20 - Heal SW chip and bulk closed-profile SW repair API
+
+- Version: `9.2.705`
+- Timestamp: 2026-12-20 18:31 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add clickable Heal SW (N) chip in System Extensions header, Repair Closed SW More menu action, and POST /api/extensions/repair-closed-sw endpoint
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/extension-sw-health.test.cjs
+
+---
 ## 2026-12-20 - Add Heal SW to System Extensions More menu
 
 - Version: `9.2.704`

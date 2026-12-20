@@ -112,4 +112,34 @@ describe("p0003-extension-sso-broker", () => {
     assert.equal(outRes.cleared, true);
     assert.equal(savedShared, null);
   });
+
+  it("blocks /api/extensions/p0003-auto-login when callerCode is empty while a customer 8xxx profile is open", async () => {
+    const { buildExtensionRoutes } = require("../routes/extension-and-cookie-routes.cjs");
+    const routes = buildExtensionRoutes({
+      sessionManager: {
+        listRunning: () => [{ id: "p-8001", name: "8001", headless: false }],
+      },
+      profileService: {},
+      userDataRoot: () => os.tmpdir(),
+      send: {
+        json(res, status, body) {
+          res.status = status;
+          res.body = body;
+          return res;
+        },
+      },
+    });
+    const autoLoginRoute = routes.find((r) => r.id === "extensions.p0003AutoLogin");
+    assert.ok(autoLoginRoute, "extensions.p0003AutoLogin route must exist");
+
+    const resUnverified = {};
+    await autoLoginRoute.handler({ req: { headers: {} }, body: { profileCode: "" }, res: resUnverified });
+    assert.equal(resUnverified.status, 403);
+    assert.equal(resUnverified.body?.blocked, true);
+
+    const resExplicit8xxx = {};
+    await autoLoginRoute.handler({ req: { headers: {} }, body: { profileCode: "8500" }, res: resExplicit8xxx });
+    assert.equal(resExplicit8xxx.status, 403);
+    assert.equal(resExplicit8xxx.body?.blocked, true);
+  });
 });

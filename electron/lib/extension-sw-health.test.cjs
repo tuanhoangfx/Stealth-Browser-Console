@@ -250,3 +250,54 @@ test("hasMissingOrStaleSwInPrefs flags only poisoned or outdated E0001/E0002 pro
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("repairClosedProfilesSwPrefs repairs poisoned closed profiles and skips running/8xxx/9xxx", () => {
+  const { repairClosedProfilesSwPrefs } = require("./extension-sw-healer.cjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-sw-repair-closed-"));
+  try {
+    const mk = (id, settings, extra = {}) => {
+      const defDir = path.join(root, "profiles", id, "Default");
+      fs.mkdirSync(defDir, { recursive: true });
+      fs.writeFileSync(path.join(defDir, "Secure Preferences"), JSON.stringify({ extensions: { settings } }), "utf8");
+      if (extra.locked) {
+        fs.writeFileSync(path.join(root, "profiles", id, "SingletonLock"), "lock", "utf8");
+      }
+      return path.join(defDir, "Secure Preferences");
+    };
+    const poisoned = {
+      kldoeipllnpkahkaceadgjpblglmdjck: {
+        state: 1,
+        location: 8,
+        manifest: { name: "E0002 Browser Operator", version: "0.1.57" },
+        serviceworkerevents: [],
+        disable_reasons: [1],
+      },
+    };
+    const pFixed = mk("0043", poisoned);
+    const pLocked = mk("0044", poisoned, { locked: true });
+    const pBuyer = mk("8012", poisoned);
+    const pSmoke = mk("9994", poisoned);
+
+    const out = repairClosedProfilesSwPrefs({
+      userDataRoot: root,
+      expectedVersions: { e0001: "1.2.87", e0002: "0.1.57" },
+      limit: 50,
+    });
+    assert.equal(out.ok, true);
+    assert.equal(out.repaired, 1);
+    assert.deepEqual(out.repairedCodes, ["#0043"]);
+    assert.equal(out.skippedLocked, 1);
+    assert.equal(out.skippedProtected, 2);
+
+    const fixedEntry = JSON.parse(fs.readFileSync(pFixed, "utf8")).extensions.settings.kldoeipllnpkahkaceadgjpblglmdjck;
+    assert.equal(fixedEntry.serviceworkerevents, undefined);
+    assert.equal(fixedEntry.disable_reasons, undefined);
+
+    for (const untouched of [pLocked, pBuyer, pSmoke]) {
+      const entry = JSON.parse(fs.readFileSync(untouched, "utf8")).extensions.settings.kldoeipllnpkahkaceadgjpblglmdjck;
+      assert.deepEqual(entry.serviceworkerevents, []);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

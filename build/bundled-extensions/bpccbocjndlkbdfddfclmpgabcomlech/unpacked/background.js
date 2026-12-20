@@ -196,7 +196,18 @@ async function getStoredAuthPlanes({ refresh = true, allowSsoBootstrap = true } 
       identityAuth ? refreshAuthIfNeeded(identityAuth, STORAGE_E0002_HUB_IDENTITY) : Promise.resolve(null),
     ]);
   }
-  const dataReady = Boolean(dataAuth?.access_token && !isJwtExpired(dataAuth));
+  let dataReady = Boolean(dataAuth?.access_token && !isJwtExpired(dataAuth));
+  if (!dataReady && allowSsoBootstrap) {
+    const bootstrappedAfterRefresh = await tryBootstrapE0002SsoIfUnsigned();
+    if (bootstrappedAfterRefresh) {
+      stored = await chrome.storage.local
+        .get([STORAGE_E0002_DATA_AUTH, STORAGE_E0002_HUB_IDENTITY])
+        .catch(() => ({}));
+      dataAuth = stored?.[STORAGE_E0002_DATA_AUTH] || null;
+      identityAuth = stored?.[STORAGE_E0002_HUB_IDENTITY] || null;
+      dataReady = Boolean(dataAuth?.access_token && !isJwtExpired(dataAuth));
+    }
+  }
   const identityReady = Boolean(identityAuth?.access_token && !isJwtExpired(identityAuth));
   const sessionReady = dataReady;
   return {
@@ -607,8 +618,9 @@ startStealthAuthSseWatcher({
     }
 
     if (evt?.signedIn === true && nextEmail) {
-      const shouldSwitchP0003Account = authOrigin === "p0003" && curEmail && curEmail !== nextEmail;
-      const shouldBootUnsigned = !curData?.access_token && !e0002SsoLoggedOutExplicitly;
+      const tokenInvalid = !curData?.access_token || isJwtExpired(curData);
+      const shouldSwitchP0003Account = authOrigin !== "manual" && curEmail && curEmail !== nextEmail;
+      const shouldBootUnsigned = tokenInvalid && !e0002SsoLoggedOutExplicitly;
       if (!shouldSwitchP0003Account && !shouldBootUnsigned) return;
       const bundle = await requestP0003AutoLogin({ profileCode, accountEmail: nextEmail }).catch(() => null);
       if (bundle?.ok && bundle.data?.access_token) {
@@ -623,12 +635,14 @@ registerSsoExternalListener({
     const planes = await getStoredAuthPlanes({ refresh: false, allowSsoBootstrap: false });
     return { identity: planes.identityAuth, data: planes.dataAuth };
   },
-  async applyIncomingBundle({ identity, data }) {
+  async applyIncomingBundle({ identity, data, source }) {
     e0002SsoLoggedOutExplicitly = false;
     const writes = {};
     if (identity?.access_token) writes[STORAGE_E0002_HUB_IDENTITY] = identity;
     if (data?.access_token) writes[STORAGE_E0002_DATA_AUTH] = data;
     if (!Object.keys(writes).length) return;
+    if (source === "P0003") writes[STORAGE_E0002_AUTH_ORIGIN] = "p0003";
+    else writes[STORAGE_E0002_AUTH_ORIGIN] = "peer";
     await chrome.storage.local.set(writes);
     const detectedProfile = await resolveActiveStealthProfile().catch(() => null);
     void broadcastAuthStateToOpenTabs(Boolean(data?.access_token), detectedProfile);

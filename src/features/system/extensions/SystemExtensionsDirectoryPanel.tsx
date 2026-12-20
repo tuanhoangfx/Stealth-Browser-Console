@@ -37,6 +37,7 @@ export const SystemExtensionsDirectoryPanel = memo(function SystemExtensionsDire
   onDeleteSelected,
   onReloadOpenProfiles,
   onHealSw,
+  onRepairClosedSw,
   headerActions,
   centerStats,
   kpis,
@@ -65,6 +66,7 @@ export const SystemExtensionsDirectoryPanel = memo(function SystemExtensionsDire
   onDeleteSelected: () => void;
   onReloadOpenProfiles?: () => void;
   onHealSw?: () => void;
+  onRepairClosedSw?: () => void;
   headerActions?: ReactNode;
   centerStats: TabHeaderStatItem[];
   kpis?: import("@tool-workspace/hub-ui").KpiTileData[];
@@ -105,6 +107,7 @@ export const SystemExtensionsDirectoryPanel = memo(function SystemExtensionsDire
         onDeleteSelected={onDeleteSelected}
         onReloadOpenProfiles={onReloadOpenProfiles}
         onHealSw={onHealSw}
+        onRepairClosedSw={onRepairClosedSw}
       />
     ),
     [
@@ -116,6 +119,7 @@ export const SystemExtensionsDirectoryPanel = memo(function SystemExtensionsDire
       onDeleteSelected,
       onReloadOpenProfiles,
       onHealSw,
+      onRepairClosedSw,
       search,
       allVisibleSelected,
       onToggleSelectAll,

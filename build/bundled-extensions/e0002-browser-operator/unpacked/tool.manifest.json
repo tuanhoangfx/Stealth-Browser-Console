@@ -34,10 +34,10 @@
   },
   "health": {
     "status": "Active",
-    "note": "CWS published v0.1.56 — bpccbocjndlkbdfddfclmpgabcomlech"
+    "note": "CWS in_review v0.1.59 (live v0.1.57) — bpccbocjndlkbdfddfclmpgabcomlech"
   },
   "release": {
-    "version": "0.1.57",
+    "version": "0.1.59",
     "readiness": [
       "manifest-v3",
       "operator-cdp-contract",
@@ -65,9 +65,9 @@
     "chromeWebStorePublisherId": "2a7913fe-ce44-44df-817f-c62be3f9cef2",
     "privacyPolicy": "https://databox.infi28.com/e0002-privacy.html"
   },
-  "manifestUpdatedAt": "2026-12-20T10:07:10.363Z",
+  "manifestUpdatedAt": "2026-12-20T11:39:32.110Z",
   "versions": {
-    "current": "0.1.57",
+    "current": "0.1.59",
     "latestPublished": "0.1.44"
   },
   "ship": {
@@ -86,12 +86,12 @@
     "syncedAt": "2026-10-28T14:11:22.665Z"
   },
   "chromeWebStore": {
-    "listingStatus": "published",
+    "listingStatus": "in_review",
     "visibility": "public",
-    "submittedAt": "2026-12-18",
-    "lastStatusAt": "2026-12-20T10:06:22.356Z",
-    "submittedVersion": "0.1.56",
+    "submittedAt": "2026-12-20",
+    "lastStatusAt": "2026-12-20T11:39:32.110Z",
+    "submittedVersion": "0.1.59",
     "submittedState": "PENDING_REVIEW",
-    "publishedVersion": "0.1.56"
+    "publishedVersion": "0.1.57"
   }
 }

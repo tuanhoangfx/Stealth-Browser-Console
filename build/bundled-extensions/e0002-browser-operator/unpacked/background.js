@@ -131,9 +131,29 @@ async function applyResolvedSsoBundle(bundle, { sender = null } = {}) {
   };
 }
 
+async function scrubLeakedP0003SsoIf8xxx(profileCode) {
+  if (!isCustomer8xxxProfileCode(profileCode)) return false;
+  const st = await chrome.storage.local.get([STORAGE_E0002_AUTH_ORIGIN]).catch(() => ({}));
+  if (st?.[STORAGE_E0002_AUTH_ORIGIN] === "p0003") {
+    vaultAssistSwrCache.clear();
+    await chrome.storage.local.remove([
+      STORAGE_E0002_DATA_AUTH,
+      STORAGE_E0002_HUB_IDENTITY,
+      STORAGE_E0002_AUTH_ORIGIN,
+      "aiAuthActiveByService",
+      "cursorActiveEmail",
+      "cursorActiveBrowser",
+      "lastAutoSyncedPlusKey",
+    ]);
+    return true;
+  }
+  return false;
+}
+
 async function tryBootstrapE0002SsoIfUnsigned({ force = false, sender = null } = {}) {
   if (e0002SsoLoggedOutExplicitly && !force) return false;
-  if (!force && Date.now() - e0002LastSsoBootstrapAt < 8_000) return false;
+  const cooldownMs = force ? 0 : 2_000;
+  if (!force && Date.now() - e0002LastSsoBootstrapAt < cooldownMs) return false;
   e0002LastSsoBootstrapAt = Date.now();
 
   const cachedWrap = await chrome.storage.local.get([STORAGE_E0002_DETECTED_PROFILE]).catch(() => ({}));
@@ -141,14 +161,20 @@ async function tryBootstrapE0002SsoIfUnsigned({ force = false, sender = null } =
     cachedWrap?.[STORAGE_E0002_DETECTED_PROFILE]?.profileCode ||
     stealthProfileDetector.getLastCachedProfile()?.profileCode ||
     "";
-  if (isCustomer8xxxProfileCode(cachedCode)) return false;
+  if (isCustomer8xxxProfileCode(cachedCode)) {
+    await scrubLeakedP0003SsoIf8xxx(cachedCode);
+    return false;
+  }
 
-  const detected = await resolveActiveStealthProfile(sender).catch(() => null);
+  const detected = await resolveActiveStealthProfile(sender, { force: Boolean(force) }).catch(() => null);
   const profileCode = String(detected?.profileCode || cachedCode || "").trim();
-  if (isCustomer8xxxProfileCode(profileCode)) return false;
+  if (isCustomer8xxxProfileCode(profileCode)) {
+    await scrubLeakedP0003SsoIf8xxx(profileCode);
+    return false;
+  }
 
-  let pulled = await pullSsoBundleFromPeersOrStealth({ selfCode: "E0002" }).catch(() => null);
-  if (!pulled?.ok || !pulled.data?.access_token) {
+  let pulled = await pullSsoBundleFromPeersOrStealth({ selfCode: "E0002", requireFreshData: true }).catch(() => null);
+  if (!pulled?.ok || !pulled.data?.access_token || isJwtExpired(pulled.data)) {
     pulled = await requestP0003AutoLogin({ profileCode }).catch(() => null);
   }
   if (!pulled?.ok || !pulled.data?.access_token) return false;
@@ -694,14 +720,18 @@ chrome.runtime.onInstalled.addListener(() => {
   const currentVersion = chrome.runtime.getManifest?.()?.version || "0.0.0";
   chrome.storage.local.set({ operator: "e0002", version: currentVersion, installedAt: new Date().toISOString() });
   void syncSolverConfigFromServer();
-  void resolveActiveStealthProfile({ force: true });
+  void resolveActiveStealthProfile(null, { force: true }).then(() =>
+    getStoredAuthPlanes({ refresh: true, allowSsoBootstrap: true }),
+  );
 });
 
 chrome.runtime.onStartup?.addListener(() => {
   void syncSolverConfigFromServer();
   void syncTotpClock(true);
   void checkAndHotReloadFromStealthConsole(true);
-  void resolveActiveStealthProfile(null, { force: true });
+  void resolveActiveStealthProfile(null, { force: true }).then(() =>
+    getStoredAuthPlanes({ refresh: true, allowSsoBootstrap: true }),
+  );
   void autoNavigatePendingVeteransClaim({ force: true });
 });
 
@@ -1345,16 +1375,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     msg.type === "E0002_CURSOR_GET_ASSIST"
   ) {
     (async () => {
-      const res = await resolveVaultAssistForTab({
-        url: msg.url || sender?.tab?.url || "",
-        service: msg.service || "",
-        explicitEmail: msg.email || "",
-        browserHint: msg.browserHint || "",
-        probeNonce: msg.probeNonce || "",
-        forceRefresh: Boolean(msg.forceRefresh),
-        sender,
-      });
-      sendResponse(res);
+      try {
+        const res = await resolveVaultAssistForTab({
+          url: msg.url || sender?.tab?.url || "",
+          service: msg.service || "",
+          explicitEmail: msg.email || "",
+          browserHint: msg.browserHint || "",
+          probeNonce: msg.probeNonce || "",
+          forceRefresh: Boolean(msg.forceRefresh),
+          sender,
+        });
+        sendResponse(res);
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          authRequired: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     })();
     return true;
   }

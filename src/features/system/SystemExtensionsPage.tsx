@@ -14,6 +14,7 @@ import {
   listProfiles,
   reloadOpenProfilesExtensions,
   removeCachedExtensions,
+  repairClosedSwPrefs,
 } from "../../api";
 import { COOKIE_BRIDGE_STORE_ID } from "../../lib/stealth-extension-store-ids";
 import { useAppToast } from "../../components/toast";
@@ -51,6 +52,7 @@ export const SystemExtensionsPage = memo(function SystemExtensionsPage({
   const [profileId, setProfileId] = useState("");
   const [busy, setBusy] = useState(true);
   const [jobLabel, setJobLabel] = useState<string | null>(null);
+  const [swMissingCount, setSwMissingCount] = useState(0);
   const [detailExtension, setDetailExtension] = useState<CachedStoreExtension | null>(null);
   const [bulkDetailOpen, setBulkDetailOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(false);
@@ -137,6 +139,10 @@ export const SystemExtensionsPage = memo(function SystemExtensionsPage({
     try {
       const [status, catalog] = await Promise.all([fetchExtensionsStatus(), listProfiles()]);
       setCached(status.cached);
+      setSwMissingCount(
+        (status.cookieBridge?.swHealth?.missingSwCount ?? 0) +
+          (status.operatorExtension?.swHealth?.missingSwCount ?? 0),
+      );
       setProfiles(catalog);
       if (!profileId && catalog[0]?.id) setProfileId(catalog[0].id);
     } catch (err) {
@@ -197,6 +203,10 @@ export const SystemExtensionsPage = memo(function SystemExtensionsPage({
     try {
       const result = await reloadOpenProfilesExtensions();
       setCached(result.status.cached);
+      setSwMissingCount(
+        (result.status.cookieBridge?.swHealth?.missingSwCount ?? 0) +
+          (result.status.operatorExtension?.swHealth?.missingSwCount ?? 0),
+      );
       const pinnedCount = result.maintained?.pinned ?? 0;
       const e1Ver = result.status.cookieBridge?.stageVersion || result.status.cookieBridge?.manifestVersion || "latest";
       const e2Ver = result.status.operatorExtension?.stageVersion || result.status.operatorExtension?.manifestVersion || "latest";
@@ -230,6 +240,43 @@ export const SystemExtensionsPage = memo(function SystemExtensionsPage({
       setBusy(false);
     }
   }, [pushToast, refresh]);
+
+  const onRepairClosedSw = useCallback(async () => {
+    setBusy(true);
+    setJobLabel("Repairing poisoned SW prefs across closed non-8xxx/9xxx profiles…");
+    try {
+      const result = await repairClosedSwPrefs(500);
+      const message = `Repaired ${result.repaired}/${result.scanned} closed profile(s) (${result.skippedLocked} locked, ${result.skippedProtected} protected skipped).`;
+      setJobLabel(message);
+      pushToast(message, "success");
+      await refresh();
+    } catch (err) {
+      setJobLabel(null);
+      pushToast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  }, [pushToast, refresh]);
+
+  const mergedHeaderActions = useMemo(
+    () => (
+      <>
+        {swMissingCount > 0 ? (
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-300 transition hover:bg-amber-500/25 disabled:opacity-50"
+            disabled={busy}
+            onClick={() => void onHealSw()}
+            title="Click to inspect open headed profiles and heal dead or stale E0001/E0002 Service Workers"
+          >
+            Heal SW ({swMissingCount})
+          </button>
+        ) : null}
+        {headerActions}
+      </>
+    ),
+    [busy, headerActions, onHealSw, swMissingCount],
+  );
 
   const onDeleteSelected = useCallback(async () => {
     if (!selectedExtensions.length) return;
@@ -305,7 +352,8 @@ export const SystemExtensionsPage = memo(function SystemExtensionsPage({
         onDeleteSelected={openDeleteSelected}
         onReloadOpenProfiles={() => void onReloadOpenProfiles()}
         onHealSw={() => void onHealSw()}
-        headerActions={headerActions}
+        onRepairClosedSw={() => void onRepairClosedSw()}
+        headerActions={mergedHeaderActions}
         centerStats={centerStats}
         kpis={kpis}
         rail={<SystemExtensionsRail jobLabel={jobLabel} />}

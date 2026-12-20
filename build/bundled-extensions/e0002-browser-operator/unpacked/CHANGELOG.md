@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-20 - Add opt-in Light HUD theme toggle in Floating HUD
+
+- Version: `0.1.59`
+- Timestamp: 2026-12-20 18:38 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add opaque Light Hub-UI theme tokens and persistent Dark/Light header toggle synced across tabs
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs
+
+---
+## 2026-12-20 - Fix HUD colors on light-theme pages and lock SSO reconcile tests
+
+- Version: `0.1.58`
+- Timestamp: 2026-12-20 18:31 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Make Shadow DOM HUD host, shell, main panel, body, header, cards, dropdowns, and buttons opaque dark with color-scheme: dark !important and add SSO reconcile unit locks
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs
+
+---
 ## 2026-12-20 - Fix P0003 auto-sync for legacy, expired, and peer-SSO profiles
 
 - Version: `0.1.57`

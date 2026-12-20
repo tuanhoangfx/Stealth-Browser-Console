@@ -327,6 +327,49 @@ function hasSignedSecurePreferences(userDataDir) {
   return Boolean(macExt && typeof macExt === "object" && Object.keys(macExt).length > 0);
 }
 
+/**
+ * Merge toolbar pin ids into unsigned `Default/Preferences` pin arrays only.
+ * Safe for signed profiles (`Secure Preferences` + `extensions.settings` stay untouched
+ * because Chromium does not HMAC-reject toolbar pin arrays in `Preferences`).
+ */
+function ensureToolbarPinsInPreferences(userDataDir, extIds) {
+  if (!userDataDir) return { changed: false, added: [] };
+  const ids = [...new Set((Array.isArray(extIds) ? extIds : [extIds]).map((v) => String(v || "").trim()).filter((v) => /^[a-p]{32}$/.test(v)))];
+  if (!ids.length) return { changed: false, added: [] };
+  const prefsFile = path.join(String(userDataDir), "Default", "Preferences");
+  if (!fs.existsSync(prefsFile)) return { changed: false, added: [] };
+  const prefs = readJson(prefsFile);
+  if (!prefs || typeof prefs !== "object") return { changed: false, added: [] };
+
+  prefs.extensions = prefs.extensions || {};
+  prefs.extensions.toolbar = prefs.extensions.toolbar || {};
+  const added = [];
+  let changed = false;
+
+  for (const extId of ids) {
+    let extAdded = false;
+    for (const key of PIN_KEYS) {
+      if (!Array.isArray(prefs.extensions[key]) || !prefs.extensions[key].includes(extId)) {
+        prefs.extensions[key] = mergePinnedList(prefs.extensions[key], extId);
+        extAdded = true;
+        changed = true;
+      }
+    }
+    if (!Array.isArray(prefs.extensions.toolbar.pinned_extension_ids) || !prefs.extensions.toolbar.pinned_extension_ids.includes(extId)) {
+      prefs.extensions.toolbar.pinned_extension_ids = mergePinnedList(
+        prefs.extensions.toolbar.pinned_extension_ids,
+        extId,
+      );
+      extAdded = true;
+      changed = true;
+    }
+    if (extAdded) added.push(extId);
+  }
+
+  if (changed) writeJson(prefsFile, prefs);
+  return { changed, added };
+}
+
 /** Clear unsigned `prefs.tracked_preferences_reset` banner trigger once external edits stop. */
 function clearTrackedPreferenceResetNotice(userDataDir) {
   if (!userDataDir) return false;
@@ -345,6 +388,7 @@ function clearTrackedPreferenceResetNotice(userDataDir) {
 module.exports = {
   pinToolbarExtension,
   pinStoreExtension,
+  ensureToolbarPinsInPreferences,
   healSecurePreferencesExtensionState,
   unpinExtensionFromProfile,
   unpackedExtensionId,
