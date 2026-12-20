@@ -10,6 +10,7 @@ const { pathToFileURL } = require("node:url");
 const { extractProfileCode } = require("../lib/profile-code.cjs");
 const { getStealthSyncDiagnostics } = require("../lib/stealth-sync-outbox.cjs");
 const { loadAndroidStealthBridge, getCachedMobileVaultProfiles, invalidateMobileProfilesCache } = require("../lib/android-bridge-loader.cjs");
+const { getS9SlotLabels, updateS9SlotLabel } = require("../lib/s9-slot-labels.cjs");
 const iosBridge = require("../lib/ios-stealth-bridge.cjs");
 
 async function loadStealthCdpClient(electronDir) {
@@ -297,10 +298,37 @@ function buildAndroidVaultRoutes(deps) {
   // Pre-warm lazily after server boot so first Android tab click responds in <5ms instead of ~7s.
   const prewarmTimer = setTimeout(() => {
     void refreshProfilesCache(false).catch(() => null);
-  }, 4000);
+  }, 800);
   if (typeof prewarmTimer.unref === "function") prewarmTimer.unref();
 
   return [
+    {
+      id: "androidVault.slotLabelsGet",
+      method: "GET",
+      pattern: /^\/api\/(?:android-vault|mobile-stealth)\/slot-labels$/,
+      async handler(ctx) {
+        try {
+          const enrichVault = ctx.query?.get("enrichVault") !== "0";
+          const out = await getS9SlotLabels({ enrichVault });
+          return send.json(ctx.res, 200, out);
+        } catch (error) {
+          return send.json(ctx.res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
+      },
+    },
+    {
+      id: "androidVault.slotLabelsPost",
+      method: "POST",
+      pattern: /^\/api\/(?:android-vault|mobile-stealth)\/slot-labels$/,
+      async handler(ctx) {
+        try {
+          const out = await updateS9SlotLabel(ctx.body || {});
+          return send.json(ctx.res, 200, out);
+        } catch (error) {
+          return send.json(ctx.res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
+      },
+    },
     {
       id: "androidVault.profiles",
       method: "GET",

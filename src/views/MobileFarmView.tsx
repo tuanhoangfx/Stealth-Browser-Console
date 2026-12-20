@@ -102,7 +102,6 @@ export const MobileFarmView = memo(function MobileFarmView({
     }>;
   } | null>(null);
   const [selectedPhysicalId, setSelectedPhysicalId] = useState<string | null>(null);
-  const [manualS9UserId, setManualS9UserId] = useState<number>(0);
   const [switchingManualUser, setSwitchingManualUser] = useState<{
     deviceId: string;
     userId: number;
@@ -117,60 +116,6 @@ export const MobileFarmView = memo(function MobileFarmView({
       switchVeilTimerRef.current = null;
     }, 1550);
   }, []);
-  const [s9SlotLabels, setS9SlotLabels] = useState<{
-    slots: Record<string, { tag?: string; zalo?: string; fb?: string; browserCode?: string }>;
-    vaultMatches: Record<string, Array<{ service: string; account: string; status: string }>>;
-  }>({ slots: {}, vaultMatches: {} });
-
-  const pullS9SlotLabels = useCallback(async () => {
-    try {
-      const res = await fetchFarmApi("/api/mobile-stealth/slot-labels");
-      if (res?.ok && res.slots) {
-        setS9SlotLabels({
-          slots: res.slots || {},
-          vaultMatches: res.vaultMatches || {},
-        });
-      }
-    } catch {
-      /* ignore transient offline */
-    }
-  }, []);
-
-  const handleSaveS9SlotNote = useCallback(
-    async (payload: {
-      userId: number;
-      tag: string;
-      zalo: string;
-      fb: string;
-      browserCode: string;
-      clear?: boolean;
-    }) => {
-      try {
-        const res = await fetchFarmApi("/api/mobile-stealth/slot-labels", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        if (res?.ok) {
-          setS9SlotLabels({
-            slots: res.slots || {},
-            vaultMatches: res.vaultMatches || {},
-          });
-          pushToast(
-            payload.clear
-              ? `Cleared S9+ U${payload.userId} slot tag`
-              : `Saved S9+ U${payload.userId} tag (${res.cloudSynced ? "Synced P0020" : "Saved local"})`,
-            "success",
-          );
-        } else {
-          pushToast(`Slot tag error: ${res?.error || "save_failed"}`, "error");
-        }
-      } catch (err) {
-        pushToast(`Slot tag error: ${err instanceof Error ? err.message : "save_failed"}`, "error");
-      }
-    },
-    [pushToast],
-  );
   const [showDetailedBoard, setShowDetailedBoard] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [actionBusy, setActionBusy] = useState<string>("");
@@ -363,8 +308,7 @@ export const MobileFarmView = memo(function MobileFarmView({
     void loadProfilesAndTelemetry();
     void pullFarmLiveState(wallSegment !== "virtual_pc" || engineMode !== "pc_emulation");
     void pullExecutionBoard();
-    void pullS9SlotLabels();
-  }, [dualWall, engineMode, loadProfilesAndTelemetry, pullExecutionBoard, pullFarmLiveState, pullS9SlotLabels, wallSegment]);
+  }, [dualWall, engineMode, loadProfilesAndTelemetry, pullExecutionBoard, pullFarmLiveState, wallSegment]);
 
   useEffect(() => {
     if (!active) return;
@@ -851,10 +795,9 @@ export const MobileFarmView = memo(function MobileFarmView({
 
   const carrierKaizenLanes = useMemo<CarrierKaizenItem[]>(() => {
     const raw = executionBoard?.carrierKaizen || [];
-    const s9ActiveOnBoard = (executionBoard?.devices || []).some((d) => String(d.serial || "").includes("192.168.0.120"));
     if (raw.length > 0) {
       return raw
-        .filter((l) => s9ActiveOnBoard || l.laneId !== "s9_viettel_4g")
+        .filter((l) => l.laneId !== "s9_viettel_4g")
         .map((l) => ({
           laneId: l.laneId,
           label: l.label,
@@ -868,19 +811,15 @@ export const MobileFarmView = memo(function MobileFarmView({
     return [
       { laneId: "pixel6a_fpt_4g", label: "Pixel 6a FPT 4G (:31080)", attempts: 0, live: 0, convPct: 0, latencyMs: null, lastOutcome: "waiting" },
       { laneId: "pixel7_viettel_4g", label: "Pixel 7 Viettel 4G (:31082)", attempts: 0, live: 0, convPct: 0, latencyMs: null, lastOutcome: "waiting" },
-      ...(s9ActiveOnBoard
-        ? [{ laneId: "s9_viettel_4g", label: "S9+ Viettel 4G (:31081)", attempts: 0, live: 0, convPct: 0, latencyMs: null, lastOutcome: "waiting" }]
-        : []),
       { laneId: "static_vn_proxy", label: "Static VN Proxy Pool", attempts: 0, live: 0, convPct: 0, latencyMs: null, lastOutcome: "waiting" },
     ];
-  }, [executionBoard?.carrierKaizen, executionBoard?.devices]);
+  }, [executionBoard?.carrierKaizen]);
 
   const fivePhysicalDevices = useMemo<PhysicalWallDevice[]>(() => {
     const fbTask = executionBoard?.tasks?.find((t) => t.id === "fb-multi-method-100");
     const isBurst = Boolean(fbTask?.isCooldown || fbTask?.phaseLabel === "COOLDOWN BURST");
     const waveLabel = fbTask?.waveNumber ? `Wave #${fbTask.waveNumber}` : "Daemon";
     const recentByHost = (fbTask?.recentResults || []);
-    const simS9 = simFleet?.devices?.find((d) => /s9/i.test(d.deviceId) || d.phone === "0973648075");
     const laneMap = new Map(carrierKaizenLanes.map((l) => [l.laneId, l]));
     const orchAssignMap = new Map(
       (executionBoard?.orchestrator?.deviceAssignments || []).map((a) => [a.deviceKey, a]),
@@ -925,23 +864,6 @@ export const MobileFarmView = memo(function MobileFarmView({
         laneId: "pixel7_viettel_4g",
         dimModeLabel: "Screen Awake · Brightness 1",
         defaultTask: "TikTok / Mweb Parallel Node",
-      },
-      {
-        id: "s9plus",
-        shortCode: "S9+ · .120",
-        name: "Galaxy S9+",
-        ip: "192.168.0.120",
-        defaultSerial: "192.168.0.120:5555",
-        hardwareKey: "samsung:star2lteks",
-        matches: ["192.168.0.120", "1a60ec340b027ece", "star2lte", "samsung:star2lteks"],
-        os: "android" as const,
-        transportLabel: "Wi-Fi ADB :5555",
-        coordW: 1080,
-        coordH: 2220,
-        proxyLabel: "Wi-Fi ADB :5555 · Manual Control",
-        laneId: "s9_viettel_4g",
-        dimModeLabel: "1.0x Smooth · Dual + Multi-User",
-        defaultTask: "Personal Manual · Zalo & FB (5 Isolated Slots)",
       },
       {
         id: "ios6s",
@@ -1033,34 +955,21 @@ export const MobileFarmView = memo(function MobileFarmView({
       const lastAttemptForNode = [...recentByHost]
         .reverse()
         .find((r) => matchesKey(r.iosHost || r.serial, sp.matches));
-      const isS9Manual = sp.id === "s9plus" && !bDev;
       const activeTaskTitle =
-        sp.id === "s9plus"
-          ? isS9Manual
-            ? sp.defaultTask
-            : simS9?.latestOtp
-              ? `SMS OTP + 4G Relay (${simS9.online ? "Online" : "Wait"})`
-              : orchAssign?.skipReason
-                ? `SIM Gateway (${orchAssign.skipReason.replace(/_/g, " ")})`
-                : "SMS OTP + 4G Relay Gateway"
-          : orchAssign?.state === "dispatch" && orchAssign.assignedTask
-            ? `${orchAssign.assignedTask.replace(/_/g, " ")}`
-            : orchAssign?.skipReason
-              ? orchAssign.skipReason.replace(/_/g, " ")
-              : lastAttemptForNode?.outcome
-                ? `${waveLabel} · ${lastAttemptForNode.outcome.replace(/_/g, " ")}`
-                : sp.defaultTask;
+        orchAssign?.state === "dispatch" && orchAssign.assignedTask
+          ? `${orchAssign.assignedTask.replace(/_/g, " ")}`
+          : orchAssign?.skipReason
+            ? orchAssign.skipReason.replace(/_/g, " ")
+            : lastAttemptForNode?.outcome
+              ? `${waveLabel} · ${lastAttemptForNode.outcome.replace(/_/g, " ")}`
+              : sp.defaultTask;
       const taskPhase = !ok
         ? "OFFLINE"
-        : isS9Manual
-          ? "MANUAL SCRCPY"
-          : sp.id === "s9plus"
-            ? "24/7 GATEWAY"
-            : isBurst
-              ? "COOLDOWN BURST"
-              : fbTask?.status === "running" || orchAssign?.state === "dispatch"
-                ? "WAVE"
-                : "RUNNING";
+        : isBurst
+          ? "COOLDOWN BURST"
+          : fbTask?.status === "running" || orchAssign?.state === "dispatch"
+            ? "WAVE"
+            : "RUNNING";
 
       const interactiveCard: FarmPhoneCardItem = {
         id: `phys-${sp.id}`,
@@ -1081,7 +990,7 @@ export const MobileFarmView = memo(function MobileFarmView({
         cookieCount: 0,
         c_user: null,
         fbAccountLabel: sp.name,
-        manufacturer: sp.os === "ios" ? "Apple" : sp.id === "s9plus" ? "Samsung" : "Google",
+        manufacturer: sp.os === "ios" ? "Apple" : "Google",
         deviceSerial: resolvedSerial,
         screenDataUrl,
       };
@@ -1105,7 +1014,7 @@ export const MobileFarmView = memo(function MobileFarmView({
         taskPhase,
         activeTaskTitle,
         dimModeLabel: sp.dimModeLabel,
-        lastOtp: sp.id === "s9plus" && simS9?.latestOtp ? String(simS9.latestOtp) : null,
+        lastOtp: null,
         orchestratorState: orchAssign?.state ?? null,
         orchestratorLabel:
           orchAssign?.skipReason || orchAssign?.assignedTitle || orchAssign?.assignedTask || null,
@@ -1114,62 +1023,10 @@ export const MobileFarmView = memo(function MobileFarmView({
         efficiencyGrade: evalInfo?.grade ?? null,
         autoAction: evalInfo?.autoAction ?? null,
         screenDataUrl,
-        isManualNode: isS9Manual,
-        activeManualUserId:
-          sp.id === "s9plus"
-            ? (typeof snap?.currentUserId === "number" ? snap.currentUserId : manualS9UserId)
-            : undefined,
-        manualUserSlots: sp.id === "s9plus"
-          ? (() => {
-              const baseMap = new Map<number, string>([
-                [0, "01"],
-                [10, "02"],
-                [11, "03"],
-                [12, "04"],
-                [13, "05"],
-              ]);
-              for (const liveSlot of snap?.multiUserSlots || []) {
-                if (liveSlot.userId === 0 || (liveSlot.userId >= 10 && liveSlot.userId < 90)) {
-                  const trimmed = String(liveSlot.name || "").trim();
-                  if (trimmed && trimmed !== `U${liveSlot.userId}`) {
-                    baseMap.set(liveSlot.userId, trimmed);
-                  } else if (!baseMap.has(liveSlot.userId)) {
-                    baseMap.set(liveSlot.userId, `U${liveSlot.userId}`);
-                  }
-                }
-              }
-              return [...baseMap.entries()]
-                .sort((a, b) => a[0] - b[0])
-                .map(([userId, shortCode]) => {
-                  const note = s9SlotLabels.slots[String(userId)];
-                  const vRows = s9SlotLabels.vaultMatches[String(userId)] || [];
-                  const vaultSummary = vRows.map((r) => `${r.service}:${r.account}`).join(", ");
-                  const displayTag = note?.tag?.trim();
-                  return {
-                    userId,
-                    shortCode,
-                    label: displayTag ? `${shortCode} · ${displayTag}` : `${shortCode} · U${userId}`,
-                    tag: note?.tag,
-                    zalo: note?.zalo,
-                    fb: note?.fb,
-                    browserCode: note?.browserCode,
-                    vaultSummary: vaultSummary || undefined,
-                  };
-                });
-            })()
-          : undefined,
-        dualSlotNote:
-          sp.id === "s9plus"
-            ? (() => {
-                const note = s9SlotLabels.slots["95"];
-                const vRows = s9SlotLabels.vaultMatches["95"] || [];
-                if (!note && vRows.length === 0) return null;
-                return {
-                  ...note,
-                  vaultSummary: vRows.map((r) => `${r.service}:${r.account}`).join(", ") || undefined,
-                };
-              })()
-            : null,
+        isManualNode: false,
+        activeManualUserId: undefined,
+        manualUserSlots: undefined,
+        dualSlotNote: null,
         boardDevice:
           bDev || snapHw
             ? {
@@ -1201,7 +1058,7 @@ export const MobileFarmView = memo(function MobileFarmView({
         interactiveCard,
       };
     });
-  }, [cachedSlotScreens, carrierKaizenLanes, dedupBoardDevices, executionBoard?.fleetEvaluation, executionBoard?.orchestrator, executionBoard?.tasks, liveState, manualS9UserId, s9SlotLabels, simFleet]);
+  }, [cachedSlotScreens, carrierKaizenLanes, dedupBoardDevices, executionBoard?.fleetEvaluation, executionBoard?.orchestrator, executionBoard?.tasks, liveState]);
 
   const visiblePhysicalDevices = useMemo(() => {
     const q = searchQuery.trim();
@@ -1697,7 +1554,7 @@ export const MobileFarmView = memo(function MobileFarmView({
           hint:
             minLat != null && maxLat != null
               ? `${minLat}ms – ${maxLat}ms · ${simFleet?.recentOtpCount ?? 0} OTPs`
-              : "FPT :31080 · P7 :31082 · S9 :31081",
+              : "FPT :31080 · P7 :31082",
           emojiGlyph: STEALTH_PROFILE_KPI_STICKER.ready,
           tone: "emerald",
           active: false,
@@ -2139,18 +1996,15 @@ export const MobileFarmView = memo(function MobileFarmView({
                 )
               }
               switchingUserState={switchingManualUser}
-              onSaveSlotNote={handleSaveS9SlotNote}
               onSwitchUser={(dev, userId) => {
                 const slotLabel =
                   dev.manualUserSlots?.find((s) => s.userId === userId)?.label || `U${userId}`;
-                const prevUid = dev.activeManualUserId ?? manualS9UserId;
+                const prevUid = dev.activeManualUserId ?? 0;
                 triggerUserSwitchVeil(dev.id, userId, slotLabel);
-                setManualS9UserId(userId);
                 void dispatchControl(
                   { action: "switch-user", userId, serial: dev.serial },
                   `Switched ${dev.name} to ${slotLabel}`,
                 ).then((res) => {
-                  // Keep 1 recent secondary user warm in RAM for sub-second switches; only stop extras if >1 running
                   const runningSecondaries = (liveState?.multiUserSlots || [])
                     .filter((s) => s.running && s.userId >= 10 && s.userId !== 95 && s.userId !== userId && s.userId !== prevUid)
                     .map((s) => s.userId);
@@ -2162,27 +2016,15 @@ export const MobileFarmView = memo(function MobileFarmView({
                 });
               }}
               onLaunchManualApp={(dev, packageName, appLabel, userIdOverride) => {
-                const effectiveUid = dev.activeManualUserId ?? manualS9UserId;
-                const targetUid = typeof userIdOverride === "number" ? userIdOverride : effectiveUid;
+                const targetUid = typeof userIdOverride === "number" ? userIdOverride : (dev.activeManualUserId ?? 0);
                 const slotLabel =
                   targetUid === 95
                     ? "Dual · U95"
                     : dev.manualUserSlots?.find((s) => s.userId === targetUid)?.label || `U${targetUid}`;
-                const runLaunch = async () => {
-                  // Dual Messenger (U95) renders over Owner User 0 (01); switch foreground cleanly if on U10-U13
-                  if (targetUid === 95) {
-                    triggerUserSwitchVeil(dev.id, 95, `${appLabel} · U95`);
-                    if (effectiveUid !== 0 || manualS9UserId !== 0) {
-                      setManualS9UserId(0);
-                      await dispatchControl({ action: "switch-user", userId: 0, serial: dev.serial });
-                    }
-                  }
-                  await dispatchControl(
-                    { action: "launch-app", packageName, userId: targetUid, serial: dev.serial, displayId: 0 },
-                    `Launched ${appLabel} on ${dev.name} (${slotLabel})`,
-                  );
-                };
-                void runLaunch();
+                void dispatchControl(
+                  { action: "launch-app", packageName, userId: targetUid, serial: dev.serial, displayId: 0 },
+                  `Launched ${appLabel} on ${dev.name} (${slotLabel})`,
+                );
               }}
               onPressHome={(dev) =>
                 void dispatchControl(

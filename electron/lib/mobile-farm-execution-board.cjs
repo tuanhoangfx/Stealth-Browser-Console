@@ -486,6 +486,7 @@ function collectMobileFarmExecutionBoardUncached({
   const workerEndpoints = readJsonSafe(path.join(dataDir, "mobile-vault", "worker-endpoints.json"));
   const resolvedHosts = readJsonSafe(path.join(dataDir, "android-resolved-host-map.json"));
   const fbHistory = readJsonSafe(path.join(dataDir, "mobile-vault", "fb-multi-method-100-history.json"));
+  const deviceEfficiencyAudit = readJsonSafe(path.join(dataDir, "device-efficiency-audit-status.json"));
   const musePid = readPidSafe(path.join(dataDir, "logs", "farm-muse-fleet-onboard.pid"));
 
   const devices = buildDevicesBoard(watchdog, masterOrch, { workerEndpoints, resolvedHosts });
@@ -978,6 +979,7 @@ function collectMobileFarmExecutionBoardUncached({
     experiments,
     carrierKaizen,
     orchestrator,
+    deviceEfficiencyAudit: deviceEfficiencyAudit || null,
   };
 }
 
@@ -990,7 +992,7 @@ const CONTROLLED_DAEMONS = Object.freeze({
   },
   "fb-multi-method-100": {
     scriptRel: path.join("scripts", "run-multi-method-fb-batch-100.mjs"),
-    args: ["--daemon", "--parallel", "--target=200", "--batch=4", "--cooldown-min=2", "--allow-pixel7-worker"],
+    args: ["--daemon", "--parallel", "--target=200", "--batch=4", "--cooldown-min=2", "--no-pixel7-worker", "--no-android-fb", "--divert-222-cross-fb"],
     statusFile: "fb-multi-method-100-daemon-status.json",
     logName: "farm-fb-multi-method-100.log",
   },

@@ -1268,6 +1268,7 @@ function classifyClaudeLiveCdpTargets(targets = []) {
   if (!Array.isArray(targets) || targets.length === 0) return null;
   let hasClaudeTab = false;
   let hasRestrictedTab = false;
+  let hasAppealSubmitTab = false;
   let hasLoginOrLogoutTab = false;
   let hasAuthenticatedAppTab = false;
   for (const t of targets) {
@@ -1276,6 +1277,9 @@ function classifyClaudeLiveCdpTargets(targets = []) {
     hasClaudeTab = true;
     if (/claude\.ai\/(restricted|suspended|banned|disabled)\b/i.test(u)) {
       hasRestrictedTab = true;
+      if (/claude\.ai\/restricted\/submit\b/i.test(u)) {
+        hasAppealSubmitTab = true;
+      }
     } else if (/claude\.ai\/(login|logout)\b/i.test(u)) {
       hasLoginOrLogoutTab = true;
     } else if (/claude\.ai\/(new|chat|recents|projects|settings|chats)\b/i.test(u)) {
@@ -1287,10 +1291,13 @@ function classifyClaudeLiveCdpTargets(targets = []) {
     return {
       restricted: true,
       banned: true,
-      status: "not_logged_in",
+      hasAppealSubmitTab,
+      status: "challenged",
       rowStatus: "disable",
       resultCode: "account_disabled_banned",
-      evidence: "Claude:account_disabled_banned (https://claude.ai/restricted)",
+      evidence: hasAppealSubmitTab
+        ? "Claude:account_disabled_banned (https://claude.ai/restricted/submit)"
+        : "Claude:account_disabled_banned (https://claude.ai/restricted)",
       note: "Your account will remain closed (https://claude.ai/restricted · account_banned)",
     };
   }

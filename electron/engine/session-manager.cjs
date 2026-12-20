@@ -116,6 +116,15 @@ function clearSessionTimers(session) {
   }
 }
 
+const FOCUS_RESTRICTED_REPROBE_URL_RE =
+  /https?:\/\/(?:([a-z0-9-]+\.)?claude\.ai\/(?:restricted|suspended|banned|disabled)|(?:[a-z0-9-]+\.)?(?:chatgpt\.com|auth\.openai\.com)\/(?:auth\/(?:error|login)|error|suspended|deactivated|banned)|(?:[a-z0-9-]+\.)?elevenlabs\.io\/app\/(?:sign-in|sign-up)|(?:[a-z0-9-]+\.)?cursor\.com\/(?:dashboard|settings))(?:\/|$|\?)/i;
+const PLATFORM_IMMEDIATE_STATE_URL_RE =
+  /https?:\/\/(?:([a-z0-9-]+\.)?claude\.ai\/(?:(?:restricted|suspended|banned|disabled)(?:\/|$|\?)|api\/(?:organizations(?:\?|$)|account\/(?:current_appeal|standing|appeal)))|(?:[a-z0-9-]+\.)?(?:chatgpt\.com|auth\.openai\.com)\/(?:(?:auth\/(?:error|login)|error|suspended|deactivated|banned)(?:\/|$|\?)|(?:backend-api\/(?:accounts\/check|me)|api\/auth\/session)(?:\/|\?|$))|(?:[a-z0-9-]+\.)?(?:cursor\.com|authenticator\.cursor\.sh)\/(?:(?:dashboard|settings)(?:\/|$|\?)|api\/(?:auth\/(?:stripe|me)|usage)(?:\/|\?|$))|(?:[a-z0-9-]+\.)?(?:api\.)?elevenlabs\.io\/(?:app\/(?:sign-in|sign-up|subscription)(?:\/|$|\?)|v1\/user(?:\/subscription)?(?:\?|$)))/i;
+
+function isImmediatePlatformStateTriggerUrl(rawUrl = "") {
+  return PLATFORM_IMMEDIATE_STATE_URL_RE.test(String(rawUrl || "").trim());
+}
+
 async function probeFocusSessionLiveSync(id, session) {
   if (!session?.alive || !session.focusOnly || session.headless || session.shadowLane) return false;
   const debugPort = Number(session.debugPort) || 0;
@@ -150,10 +159,17 @@ async function probeFocusSessionLiveSync(id, session) {
           return false;
         }
       });
+    const hasRestrictedReprobeTab =
+      Array.isArray(targets) &&
+      targets.some((t) => FOCUS_RESTRICTED_REPROBE_URL_RE.test(String(t?.url || "")));
     const nowMs = Date.now();
+    const restrictedReprobeReady =
+      hasRestrictedReprobeTab &&
+      nowMs - Number(session.lastRestrictedReprobeAt || 0) >= 10_000;
     const shouldProbeCookies =
       !session.initialFocusLiveProbed ||
       tabSigChanged ||
+      restrictedReprobeReady ||
       (hasAuthHostTab && nowMs - Number(session.lastFocusCookieProbeAt || 0) >= 15_000);
     if (!shouldProbeCookies) return false;
 
@@ -165,12 +181,17 @@ async function probeFocusSessionLiveSync(id, session) {
     const nextSig = computeAuthCookieSignature(liveRes.cookies);
     const prevSig = String(session.lastAuthCookieSig || "");
     const sigChanged = nextSig !== prevSig && (Boolean(nextSig) || Boolean(prevSig));
-    const needSync = !session.initialFocusLiveProbed || sigChanged || (tabSigChanged && hasAuthHostTab);
+    const needSync =
+      !session.initialFocusLiveProbed ||
+      sigChanged ||
+      (tabSigChanged && hasAuthHostTab) ||
+      restrictedReprobeReady;
     session.initialFocusLiveProbed = true;
     session.lastAuthCookieSig = nextSig;
     if (!needSync) return false;
 
     session.lastLiveNavSyncAt = nowMs;
+    if (hasRestrictedReprobeTab) session.lastRestrictedReprobeAt = nowMs;
     await Promise.resolve(
       syncFn({
         userDataDir: session.userDataDir,
@@ -1016,7 +1037,24 @@ class SessionManager {
             const normCloseCode = normalizeStealthProfileCode(code);
             const t = setTimeout(() => {
               try {
-                if (this.isRunning(id) || (closeDir && profileDirHasLock(closeDir))) return;
+                const liveReopened = this.isRunning(id) ? this.#sessions.get(id) : null;
+                if (liveReopened?.alive) {
+                  const livePort = Number(liveReopened.debugPort || 0);
+                  if (livePort > 0) {
+                    void Promise.resolve(
+                      getMultiplatformSyncModule().syncProfilePlatformsToP0020IfChanged?.({
+                        userDataDir: liveReopened.userDataDir || closeDir,
+                        profileCode: code,
+                        profileId: id,
+                        source: "p0003_live_nav",
+                        liveCdp: true,
+                        debugPort: livePort,
+                      }),
+                    ).catch(() => undefined);
+                  }
+                  return;
+                }
+                if (closeDir && profileDirHasLock(closeDir)) return;
                 void Promise.resolve(
                   getMultiplatformSyncModule().syncProfilePlatformsToP0020IfChanged?.({
                     userDataDir: closeDir,
@@ -1048,6 +1086,11 @@ class SessionManager {
     } catch {
       /* ignore lifecycle sync error */
     }
+  }
+
+  /** Forward external close transitions (e.g. reconcile in session-runtime-bridge) through the close/post-close sync pipeline. */
+  emitExternalProfileClosed(profileId, profile, reason = "reconcile") {
+    this.#emitSessionChange(profileId, profile, reason);
   }
 
   /**
@@ -2019,13 +2062,20 @@ class SessionManager {
       let badgeNavTimer = null;
       let platformSyncNavTimer = null;
       let fastAuthCookieTimer = null;
-      const runLiveNavPlatformSync = (fastCookiePairs = null, isExplicitLogout = false) => {
+      let immediateStateSyncTimer = null;
+      const runLiveNavPlatformSync = (
+        fastCookiePairs = null,
+        isExplicitLogout = false,
+        { bypassThrottle = false } = {},
+      ) => {
         try {
           const cur = sessionMap.get(id);
           if (!cur?.alive || !(Number(cur.debugPort) > 0)) return;
           const nowMs = Date.now();
           const isFastAuthTrigger =
-            (Array.isArray(fastCookiePairs) && fastCookiePairs.length > 0) || Boolean(isExplicitLogout);
+            bypassThrottle ||
+            (Array.isArray(fastCookiePairs) && fastCookiePairs.length > 0) ||
+            Boolean(isExplicitLogout);
           if (!isFastAuthTrigger) {
             if (cur.headless) return;
             const elapsedMs = nowMs - Number(cur.lastLiveNavSyncAt || 0);
@@ -2051,12 +2101,41 @@ class SessionManager {
               userDataDir: cur.userDataDir,
               profileCode: code,
               profileId: id,
-              cookiePairs: isFastAuthTrigger && Array.isArray(fastCookiePairs) ? fastCookiePairs : undefined,
+              cookiePairs: Array.isArray(fastCookiePairs) && fastCookiePairs.length > 0 ? fastCookiePairs : undefined,
               source: "p0003_live_nav",
               liveCdp: true,
               debugPort: Number(cur.debugPort),
             }),
           ).catch(() => undefined);
+        } catch {
+          /* ignore */
+        }
+      };
+      const maybeProbeImmediatePlatformStateSync = (candidateUrl = "") => {
+        try {
+          if (shadowLane || !isImmediatePlatformStateTriggerUrl(candidateUrl)) return;
+          const session = sessionMap.get(id);
+          if (!session?.alive || session.headless || !(Number(session.debugPort) > 0)) return;
+          if (immediateStateSyncTimer) clearTimeout(immediateStateSyncTimer);
+          immediateStateSyncTimer = setTimeout(async () => {
+            immediateStateSyncTimer = null;
+            try {
+              const cur = sessionMap.get(id);
+              if (!cur?.alive || cur.headless || !(Number(cur.debugPort) > 0)) return;
+              const nowMs = Date.now();
+              if (nowMs - Number(cur.lastImmediateStateSyncAt || 0) < 2500) return;
+              cur.lastImmediateStateSyncAt = nowMs;
+              const liveCookies = await context.cookies().catch(() => null);
+              runLiveNavPlatformSync(
+                Array.isArray(liveCookies) && liveCookies.length > 0 ? liveCookies : null,
+                false,
+                { bypassThrottle: true },
+              );
+            } catch {
+              /* ignore */
+            }
+          }, 700);
+          if (typeof immediateStateSyncTimer.unref === "function") immediateStateSyncTimer.unref();
         } catch {
           /* ignore */
         }
@@ -2140,14 +2219,20 @@ class SessionManager {
         const s = sessionMap.get(id);
         if (s) s.lastActivityAt = Date.now();
         maybeRestampBadge();
-        maybeProbeFastAuthCookieSync(typeof frame?.url === "function" ? frame.url() : page.url());
+        const navUrl = typeof frame?.url === "function" ? frame.url() : page.url();
+        maybeProbeFastAuthCookieSync(navUrl);
+        maybeProbeImmediatePlatformStateSync(navUrl);
       });
       page.on("response", (response) => {
         try {
           const st = typeof response?.status === "function" ? response.status() : 0;
-          if (st !== 200 && st !== 204 && (st < 300 || st >= 400)) return;
           const reqUrl = typeof response?.url === "function" ? response.url() : "";
           if (!reqUrl) return;
+          const isImmediatePlatformState = isImmediatePlatformStateTriggerUrl(reqUrl);
+          if (isImmediatePlatformState && ((st >= 200 && st < 400) || st === 401 || st === 403)) {
+            maybeProbeImmediatePlatformStateSync(reqUrl);
+          }
+          if (st !== 200 && st !== 201 && st !== 204 && (st < 300 || st >= 400)) return;
           maybeProbeFastAuthCookieSync(reqUrl);
         } catch {
           /* ignore */
@@ -2157,7 +2242,9 @@ class SessionManager {
         const s = sessionMap.get(id);
         if (s) s.lastActivityAt = Date.now();
         maybeRestampBadge();
-        maybeProbeFastAuthCookieSync(page.url());
+        const curUrl = page.url();
+        maybeProbeFastAuthCookieSync(curUrl);
+        maybeProbeImmediatePlatformStateSync(curUrl);
         maybeTriggerPlatformSync();
       });
       page.on("domcontentloaded", () => {
@@ -3825,4 +3912,5 @@ module.exports = {
   HEADLESS_ACTIVE_TASK_IDLE_TTL_MS,
   computeAuthCookieSignature,
   probeFocusSessionLiveSync,
+  isImmediatePlatformStateTriggerUrl,
 };

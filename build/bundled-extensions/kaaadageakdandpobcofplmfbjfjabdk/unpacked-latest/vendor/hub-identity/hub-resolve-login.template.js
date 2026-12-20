@@ -67,7 +67,7 @@ export async function resolveHubLoginEmails(loginInput, options = {}) {
       body: JSON.stringify({ loginId, identifierKind: classified.kind }),
       signal: ctrl.signal,
     });
-    if (!res.ok) return { emails: [], lookup: "unavailable", httpStatus: res.status };
+    if (!res.ok) return { emails: [], lookup: "unavailable", httpStatus: res.status, failureKind: "http" };
     const payload = await res.json().catch(() => null);
     const emails = (Array.isArray(payload?.authEmails) ? payload.authEmails : [])
       .map((email) => String(email ?? "").trim().toLowerCase())
@@ -76,8 +76,11 @@ export async function resolveHubLoginEmails(loginInput, options = {}) {
     const result = { emails, lookup: emails.length ? "ok" : "not_found" };
     await cacheResolveResult(cacheKey, result);
     return result;
-  } catch {
-    return { emails: [], lookup: "unavailable" };
+  } catch (err) {
+    const isTimeout =
+      (err && typeof err === "object" && (err.name === "AbortError" || err.name === "TimeoutError")) ||
+      /timed out|timeout|aborted/i.test(String(err instanceof Error ? err.message : err ?? ""));
+    return { emails: [], lookup: "unavailable", failureKind: isTimeout ? "timeout" : "network" };
   } finally {
     clearTimeout(timer);
   }

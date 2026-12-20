@@ -64,4 +64,24 @@ describe("StealthStagedAsarChip", () => {
     expect(html).toContain('data-staged-asar-chip="pending"');
     expect(html).toContain("Update v9.2.639");
   });
+
+  it("hides Update pill when hotPatchVersion already equals stagedVersion while headed profiles remain open", () => {
+    const status: StagedAsarPromotionStatus = {
+      baseAsarVersion: "9.2.675",
+      hotPatchVersion: "9.2.684",
+      stagedVersion: "9.2.684",
+      restartPendingForStagedAsar: true,
+      stagedPendingAgeMs: 3 * 3600_000,
+      stagedPendingEarly: true,
+      activeHeadedCount: 9,
+      canSafeRestart: false,
+    };
+    expect(resolveStagedAsarBadgeView(status)).toBeNull();
+    const html = renderToStaticMarkup(
+      <ToastProvider>
+        <StealthStagedAsarChip initialStatus={status} />
+      </ToastProvider>,
+    );
+    expect(html).toBe("");
+  });
 });

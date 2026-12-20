@@ -1,6 +1,8 @@
 import {
+  buildHubDirectoryProfileColumnDescription,
   colHint,
   HUB_ACTIVITY_AGE_HINT_LINES,
+  HUB_DIRECTORY_PROFILE_POOL_HINT_LINES,
   hubDirectoryRunToggleHintLines,
   type HubDirectoryColumnHintContent,
   type HubDirectoryColumnHintLine,
@@ -79,7 +81,9 @@ export const STEALTH_WORKFLOW_STORE_SOURCE_HINT_LINES: HubDirectoryColumnHintLin
 ];
 
 const PROFILE_COLUMN_HINT_DESCRIPTIONS: Record<StealthProfileColumnKey, string> = {
-  profile: "Browser profile display name — primary row identifier and Console log source.",
+  profile: buildHubDirectoryProfileColumnDescription(
+    "Browser profile display name — primary row identifier and Console log source.",
+  ),
   group: "Folder group for filters, bulk actions, and directory organization.",
   status: "Launch or stop this profile's browser session from the directory row.",
   activityLog: "Live in-memory step log & recent 5-step activity history (zero-lag RAM cache).",
@@ -95,6 +99,7 @@ const PROFILE_COLUMN_HINT_DESCRIPTIONS: Record<StealthProfileColumnKey, string> 
 
 const PROFILE_COLUMN_HINT_LINES: Partial<Record<StealthProfileColumnKey, HubDirectoryColumnHintLine[]>> = {
   status: STEALTH_PROFILE_RUN_HINT_LINES,
+  profile: HUB_DIRECTORY_PROFILE_POOL_HINT_LINES,
   updated: HUB_ACTIVITY_AGE_HINT_LINES,
   createdAt: HUB_ACTIVITY_AGE_HINT_LINES,
   e0001: STEALTH_EXTENSION_ON_OFF_HINT_LINES,
@@ -141,7 +146,7 @@ const WORKFLOW_STORE_COLUMN_HINT_LINES: Partial<Record<StealthWorkflowStoreColum
 const BACKUP_COLUMN_HINT_DESCRIPTIONS: Record<StealthBackupColumnKey, string> = {
   createdAt: "When this browser profile was originally created (synced with Profiles directory).",
   updated: "Most recent Native Session Backup v2 snapshot timestamp.",
-  profile: "Browser profile code included in the backup catalog.",
+  profile: buildHubDirectoryProfileColumnDescription("Browser profile code included in the backup catalog."),
   group: "Profile group for backup filters and bulk actions.",
   status: "Manual backup controls — trigger an instant v2 Snapshot or restore from Latest / Previous slot.",
   backupSlots: "Total independent backup copies stored for this profile (up to 2 rotating v2 slots: Latest + Previous).",
@@ -153,6 +158,7 @@ const BACKUP_COLUMN_HINT_DESCRIPTIONS: Record<StealthBackupColumnKey, string> = 
 };
 
 const BACKUP_COLUMN_HINT_LINES: Partial<Record<StealthBackupColumnKey, HubDirectoryColumnHintLine[]>> = {
+  profile: HUB_DIRECTORY_PROFILE_POOL_HINT_LINES,
   createdAt: HUB_ACTIVITY_AGE_HINT_LINES,
   updated: HUB_ACTIVITY_AGE_HINT_LINES,
 };

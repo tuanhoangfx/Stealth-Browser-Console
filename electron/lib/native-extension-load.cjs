@@ -103,29 +103,118 @@ function defaultCloakCacheDir() {
   return null;
 }
 
+const OPERATOR_UNPACKED_PEER_ID = "ckalnmjdalpecadefcppeohmdgocgjlj";
+const BUNDLED_OPERATOR_SLOT = "e0002-browser-operator";
+
+function copyBundledTreeToDest(srcDir, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const from = path.join(srcDir, entry.name);
+    const to = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      copyBundledTreeToDest(from, to);
+    } else if (entry.isFile()) {
+      fs.writeFileSync(to, fs.readFileSync(from));
+    }
+  }
+}
+
+function bundledOperatorCandidates() {
+  const override = String(process.env.STEALTH_OPERATOR_BUNDLE_DIR || "").trim();
+  const resPath = typeof process.resourcesPath === "string" ? process.resourcesPath : "";
+  const dirs = [
+    override,
+    resPath ? path.join(resPath, "bundled-extensions.asar", BUNDLED_OPERATOR_SLOT, "unpacked") : "",
+    resPath ? path.join(resPath, "bundled-extensions", BUNDLED_OPERATOR_SLOT, "unpacked") : "",
+    path.resolve(__dirname, "..", "..", "build", "bundled-extensions", BUNDLED_OPERATOR_SLOT, "unpacked"),
+  ].filter(Boolean);
+  const asars = [
+    String(process.env.STEALTH_OPERATOR_BUNDLE_ASAR || "").trim(),
+    resPath ? path.join(resPath, "bundled-extensions.asar") : "",
+    path.resolve(__dirname, "..", "..", "build", "bundled-extensions.asar"),
+  ].filter(Boolean);
+  return { dirs, asars };
+}
+
+function seedOperatorFromBundle(stageDest) {
+  if (!stageDest) return null;
+  const { compareExtensionVersions } = require("./webstore-extension.cjs");
+  const { dirs, asars } = bundledOperatorCandidates();
+  const curVer = String(readJson(path.join(stageDest, "manifest.json"))?.version || "").trim();
+
+  for (const bundleDir of dirs) {
+    const bundleManifest = path.join(bundleDir, "manifest.json");
+    if (!fs.existsSync(bundleManifest)) continue;
+    const bundleVer = String(readJson(bundleManifest)?.version || "").trim();
+    if (!curVer || (bundleVer && compareExtensionVersions(bundleVer, curVer) > 0)) {
+      copyBundledTreeToDest(bundleDir, stageDest);
+    }
+    if (fs.existsSync(path.join(stageDest, "manifest.json"))) return path.resolve(stageDest);
+  }
+
+  for (const asarPath of asars) {
+    if (!fs.existsSync(asarPath)) continue;
+    try {
+      const asar = require("@electron/asar");
+      const prefix = `/${BUNDLED_OPERATOR_SLOT}/unpacked/`;
+      const manifestEntry = `${prefix}manifest.json`;
+      const entries = asar.listFiles(asarPath);
+      if (!entries.includes(manifestEntry)) continue;
+      const bundleManifest = JSON.parse(asar.extractFile(asarPath, manifestEntry.slice(1)).toString("utf8"));
+      const bundleVer = String(bundleManifest?.version || "").trim();
+      if (!curVer || (bundleVer && compareExtensionVersions(bundleVer, curVer) > 0)) {
+        for (const entry of entries) {
+          if (!entry.startsWith(prefix)) continue;
+          const rel = entry.slice(prefix.length);
+          if (!rel) continue;
+          const stat = asar.statFile(asarPath, entry.slice(1));
+          const outPath = path.join(stageDest, rel);
+          if (stat?.files) {
+            fs.mkdirSync(outPath, { recursive: true });
+          } else {
+            fs.mkdirSync(path.dirname(outPath), { recursive: true });
+            fs.writeFileSync(outPath, asar.extractFile(asarPath, entry.slice(1)));
+          }
+        }
+      }
+      if (fs.existsSync(path.join(stageDest, "manifest.json"))) return path.resolve(stageDest);
+    } catch {
+      /* ignore optional @electron/asar absence when running inside packaged app.asar without devDeps */
+    }
+  }
+
+  return fs.existsSync(path.join(stageDest, "manifest.json")) ? path.resolve(stageDest) : null;
+}
+
 /** Extensions this profile should load — from prefs (+ E0001 if enabled and missing). */
 function resolveOperatorExtensionDir() {
   if (String(process.env.STEALTH_OPERATOR_EXTENSION || "1") === "0") return null;
   const override = String(process.env.STEALTH_OPERATOR_EXTENSION_DIR || "").trim();
+  if (override && fs.existsSync(path.join(override, "manifest.json"))) {
+    return path.resolve(override);
+  }
   let stageFallback = "";
   try {
     const { operatorStableRoot } = require("./operator-extension-stage.cjs");
-    stageFallback = path.join(operatorStableRoot(), "ckalnmjdalpecadefcppeohmdgocgjlj");
+    stageFallback = path.join(operatorStableRoot(), OPERATOR_UNPACKED_PEER_ID);
   } catch {
     /* ignore */
   }
-  const candidates = [
-    override,
-    path.resolve(__dirname, "../../../../Extension/E0002-browser-operator"),
-    process.env.STEALTH_WORKSPACE_ROOT
-      ? path.resolve(process.env.STEALTH_WORKSPACE_ROOT, "Extension", "E0002-browser-operator")
-      : "",
-    path.resolve("E:/Dev/Extension/E0002-browser-operator"),
-    stageFallback,
-  ].filter(Boolean);
-  for (const dir of candidates) {
+  const skipWorkspace = String(process.env.STEALTH_OPERATOR_SKIP_WORKSPACE || "") === "1";
+  const workspaceCandidates = skipWorkspace
+    ? []
+    : [
+        path.resolve(__dirname, "../../../../Extension/E0002-browser-operator"),
+        process.env.STEALTH_WORKSPACE_ROOT
+          ? path.resolve(process.env.STEALTH_WORKSPACE_ROOT, "Extension", "E0002-browser-operator")
+          : "",
+        path.resolve("E:/Dev/Extension/E0002-browser-operator"),
+      ].filter(Boolean);
+  for (const dir of workspaceCandidates) {
     if (fs.existsSync(path.join(dir, "manifest.json"))) return path.resolve(dir);
   }
+  const seeded = seedOperatorFromBundle(stageFallback);
+  if (seeded) return seeded;
   return null;
 }
 
@@ -643,6 +732,7 @@ module.exports = {
   isStoreCacheExtensionPath,
   isCloakbrowserStagePath,
   resolveOperatorExtensionDir,
+  seedOperatorFromBundle,
   readProfileExtensionSources,
   resolveNativeExtensionDirs,
   splitNativeExtensionDirs,

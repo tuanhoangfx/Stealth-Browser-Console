@@ -477,12 +477,57 @@ async function syncProfilePlatformsToP0020IfChanged({
         const fbRows = await fbRes.json();
         if (Array.isArray(fbRows) && fbRows.length > 0) {
           const existingIds = new Set(rows.map((r) => r.id));
+          let verifiedLiveFbForRebind = null;
           for (const fr of fbRows) {
             if (!fr || !fr.id || existingIds.has(fr.id)) continue;
             const curBrowser = String(fr.browser || "").trim();
             if (!curBrowser || curBrowser.padStart(4, "0") === code) {
               rows.push(fr);
               existingIds.add(fr.id);
+            } else if (
+              !/^[89]\d{3}$/.test(code) &&
+              !/^8\d{3}$/.test(curBrowser.padStart(4, "0")) &&
+              String(fr.stealth_status || "").toLowerCase() !== "logged_in" &&
+              String(fr?.stealth_snapshot?.status || "").toLowerCase() !== "logged_in"
+            ) {
+              if (verifiedLiveFbForRebind === null) {
+                const fbHttp = await verifyFacebookCookiesLiveViaHttp(pairs, 5000).catch(() => null);
+                verifiedLiveFbForRebind = Boolean(fbHttp?.loggedIn);
+              }
+              if (verifiedLiveFbForRebind) {
+                fr._autoRebindToProfileCode = code;
+                rows.push(fr);
+                existingIds.add(fr.id);
+              }
+            }
+          }
+        } else if (Array.isArray(fbRows) && fbRows.length === 0 && !/^[89]\d{3}$/.test(code)) {
+          const fbHttp = await verifyFacebookCookiesLiveViaHttp(pairs, 5000).catch(() => null);
+          if (fbHttp?.loggedIn) {
+            const createRes = await fetch(`${cfg.url}/rest/v1/twofa_accounts?select=${selectCols}`, {
+              method: "POST",
+              headers: {
+                ...headers,
+                "Content-Type": "application/json",
+                Prefer: "return=representation",
+              },
+              body: JSON.stringify({
+                user_id: userId,
+                service: "Facebook",
+                account: liveFbCUser,
+                service_uid: liveFbCUser,
+                browser: code,
+                ownership: "usable",
+                status: "active",
+              }),
+              signal: AbortSignal.timeout(6000),
+            }).catch(() => null);
+            if (createRes?.ok) {
+              const createdRows = await createRes.json().catch(() => null);
+              const created = Array.isArray(createdRows) && createdRows[0] ? createdRows[0] : null;
+              if (created?.id) {
+                rows.push(created);
+              }
             }
           }
         }
@@ -1146,38 +1191,13 @@ async function syncProfilePlatformsToP0020IfChanged({
     );
 
   const msFamilyRows = rows.filter((r) => isMicrosoftFamilyService(r?.service));
-  const profileMicrosoftAliasEmails = new Set();
-  if (msFamilyRows.length > 1) {
-    const passCounts = new Map();
-    const recCounts = new Map();
-    for (const mr of msFamilyRows) {
-      const p = String(mr?.password || "").trim();
-      if (p) passCounts.set(p, (passCounts.get(p) || 0) + 1);
-      const rec = normalizeComparableEmail(mr?.mail_recover);
-      if (rec) recCounts.set(rec, (recCounts.get(rec) || 0) + 1);
-    }
-    const hasAnyExplicitAlias = msFamilyRows.some((mr) => {
-      const snap = mr?.stealth_snapshot && typeof mr.stealth_snapshot === "object" ? mr.stealth_snapshot : {};
-      return Boolean(snap.independent_service_alias) || Boolean(snap.shared_microsoft_credential_primary);
-    });
-    for (const mr of msFamilyRows) {
-      const em = normalizeComparableEmail(mr?.account);
-      if (!em) continue;
-      const p = String(mr?.password || "").trim();
-      const rec = normalizeComparableEmail(mr?.mail_recover);
-      const sharesBothCreds = Boolean(p && (passCounts.get(p) || 0) > 1 && rec && (recCounts.get(rec) || 0) > 1);
-      const sharesAnyCredWithExplicitAlias =
-        hasAnyExplicitAlias && Boolean((p && (passCounts.get(p) || 0) > 1) || (rec && (recCounts.get(rec) || 0) > 1));
-      const snap = mr?.stealth_snapshot && typeof mr.stealth_snapshot === "object" ? mr.stealth_snapshot : {};
-      const isExplicitAliasRow =
-        Boolean(snap.independent_service_alias) ||
-        Boolean(snap.shared_microsoft_credential_primary) ||
-        String(mr?.service || "").trim().toLowerCase() === "microsoft office";
-      if (sharesBothCreds || sharesAnyCredWithExplicitAlias || isExplicitAliasRow) {
-        profileMicrosoftAliasEmails.add(em);
-      }
-    }
-  }
+  const verifiedMsBrowserEmail = normalizeComparableEmail(
+    (Array.isArray(cachedMicrosoftHttpVerify?.verifiedEmails) ? cachedMicrosoftHttpVerify.verifiedEmails[0] : "") ||
+      cachedMicrosoftHttpVerify?.verifiedEmail ||
+      msLiveTargetState?.verifiedEmail ||
+      "",
+  );
+  const profileMicrosoftAliasEmails = buildProfileMicrosoftAliasEmails(msFamilyRows, verifiedMsBrowserEmail);
 
   for (const row of rows) {
     const svc = String(row.service || "").trim();
@@ -1356,8 +1376,16 @@ async function syncProfilePlatformsToP0020IfChanged({
       hasVerifiedThreadsAuth,
     } = probeState);
 
+    const rowStatusPre = String(row.status || "").trim().toLowerCase();
+    const hasForcedStatusChange = Boolean(
+      fbForcedOverride?.rowStatus &&
+        rowStatusPre !== fbForcedOverride.rowStatus &&
+        (fbForcedOverride.rowStatus === "appeal" ||
+          fbForcedOverride.appealRejected === true ||
+          !["disable", "banned", "appeal"].includes(rowStatusPre)),
+    );
     if (
-      (!fbForcedOverride || fbForcedOverride.status === "not_logged_in") &&
+      (!fbForcedOverride || (fbForcedOverride.status === "not_logged_in" && !hasForcedStatusChange)) &&
       (shouldPreserveChallengedState(row, match.loggedIn, {
         isLiveWindow,
         hasVerifiedGoogleLiveTab,
@@ -1427,9 +1455,14 @@ async function syncProfilePlatformsToP0020IfChanged({
 
     const rowStatus = String(row.status || "").trim().toLowerCase();
     const curRowBrowser = String(row.browser || "").trim();
+    const isFbLiveRebind =
+      svcLower === "facebook" &&
+      hasVerifiedFacebookAuth &&
+      row._autoRebindToProfileCode === code &&
+      curRowBrowser.padStart(4, "0") !== code;
     const needsBrowserAssignmentUpdate =
       match.loggedIn &&
-      !curRowBrowser &&
+      (!curRowBrowser || isFbLiveRebind) &&
       ((svcLower === "facebook" && hasVerifiedFacebookAuth) ||
         (isGoogleFamilyService(svcLower) && hasVerifiedGoogleAuth) ||
         (isMicrosoftFamilyService(svcLower) && hasVerifiedMicrosoftAuth) ||
@@ -1478,9 +1511,9 @@ async function syncProfilePlatformsToP0020IfChanged({
       Boolean(fbForcedOverride?.rowStatus) &&
       rowStatus !== fbForcedOverride.rowStatus &&
       !isProtectedCheckPhoneVsAbuseError &&
-      rowStatus !== "disable" &&
-      rowStatus !== "banned" &&
-      rowStatus !== "appeal";
+      (fbForcedOverride.rowStatus === "appeal" ||
+        (fbForcedOverride.appealRejected === true && rowStatus === "appeal") ||
+        (rowStatus !== "disable" && rowStatus !== "banned" && rowStatus !== "appeal"));
 
     const needsAccountMismatchSnapshotUpdate =
       match.resultCode === "account_mismatch" &&
@@ -1530,6 +1563,26 @@ async function syncProfilePlatformsToP0020IfChanged({
           (svcLower === "tiktok" && !String(row.tt_username || "").trim() && (cachedTikTokHttpVerify?.tiktokUsername || curSnap?.tiktok_username))),
     );
 
+    const needsClaudeCfClearanceBackfill = Boolean(
+      svcLower === "claude" &&
+        (match.loggedIn || fbForcedOverride?.appealSubmitted) &&
+        Array.isArray(pairs) &&
+        pairs.some((c) => c?.name === "cf_clearance" && c?.value && /claude\.ai/i.test(String(c?.domain || c?.host_key || ""))) &&
+        !(Array.isArray(row.stealth_cookies) && row.stealth_cookies.some((c) => c?.name === "cf_clearance" && c?.value)),
+    );
+    const needsFbSessionCookieBackfill = Boolean(
+      svcLower === "facebook" &&
+        match.loggedIn &&
+        Array.isArray(pairs) &&
+        pairs.some((c) => c?.name === "c_user" && c?.value) &&
+        pairs.some((c) => c?.name === "xs" && c?.value) &&
+        !(
+          Array.isArray(row.stealth_cookies) &&
+          row.stealth_cookies.some((c) => c?.name === "c_user" && c?.value) &&
+          row.stealth_cookies.some((c) => c?.name === "xs" && String(c?.value || "").trim().length > 15)
+        ),
+    );
+
     // Change-only check: skip PATCH if P0020 already has the exact clean status & liveCdp state (unless closing with fresh decrypted cookies)!
     if (
       curStatus === targetStatus &&
@@ -1545,6 +1598,8 @@ async function syncProfilePlatformsToP0020IfChanged({
       !needsAccountMismatchSnapshotUpdate &&
       !needsMailCloudUpdate &&
       !needsDetailColumnBackfill &&
+      !needsClaudeCfClearanceBackfill &&
+      !needsFbSessionCookieBackfill &&
       !(isExplicitClose && match.loggedIn && hasFreshDecryptedPairs)
     ) {
       resolvedRows.push(row);
@@ -1689,6 +1744,14 @@ async function syncProfilePlatformsToP0020IfChanged({
               patchBody.stealth_snapshot,
               latestRow.stealth_snapshot,
             );
+            const rowReadUpdatedMs = Date.parse(String(row.updated_at || "")) || 0;
+            const latestRowUpdatedMs = Date.parse(String(latestRow.updated_at || "")) || 0;
+            if (
+              latestRowUpdatedMs > rowReadUpdatedMs &&
+              Object.prototype.hasOwnProperty.call(patchBody, "note")
+            ) {
+              delete patchBody.note;
+            }
             if (
               latestRow.mail_forward &&
               !patchBody.mail_forward &&
@@ -1896,7 +1959,83 @@ function shouldSuppressStaleGoogleLoggedOutTarget(
   return hasCoherentGoogleLsidAndSid(candidateGoogleCookies);
 }
 
+function buildProfileMicrosoftAliasEmails(msFamilyRows, verifiedBrowserEmail = "") {
+  const profileMicrosoftAliasEmails = new Set();
+  if (!Array.isArray(msFamilyRows) || msFamilyRows.length <= 1) {
+    return profileMicrosoftAliasEmails;
+  }
+  const cleanBrowserEmail = normalizeComparableEmail(verifiedBrowserEmail);
+  const browserPrimaryRow = cleanBrowserEmail
+    ? msFamilyRows.find((mr) => normalizeComparableEmail(mr?.account) === cleanBrowserEmail)
+    : null;
+  const browserPrimaryVerifiedAliases = new Set(
+    Array.isArray(browserPrimaryRow?.stealth_snapshot?.verified_aliases)
+      ? browserPrimaryRow.stealth_snapshot.verified_aliases
+          .map((a) => normalizeComparableEmail(a))
+          .filter(Boolean)
+      : [],
+  );
+
+  const isStandaloneIsolatedRow = (mr) => {
+    const em = normalizeComparableEmail(mr?.account);
+    const snap = mr?.stealth_snapshot && typeof mr.stealth_snapshot === "object" ? mr.stealth_snapshot : {};
+    if (cleanBrowserEmail && em === cleanBrowserEmail) return false;
+    if (cleanBrowserEmail && browserPrimaryVerifiedAliases.has(em)) return false;
+    const sharedPrim = normalizeComparableEmail(snap.shared_microsoft_credential_primary);
+    const msGraphVerified = normalizeComparableEmail(snap.ms_graph_verified_account);
+    if (cleanBrowserEmail && sharedPrim && sharedPrim !== cleanBrowserEmail) return true;
+    if (cleanBrowserEmail && msGraphVerified && msGraphVerified !== cleanBrowserEmail) return true;
+    if (snap.independent_service_alias === false) return true;
+    if (snap.standalone_microsoft_account === true) {
+      if (!cleanBrowserEmail) return true;
+      if (!sharedPrim || sharedPrim !== cleanBrowserEmail) return true;
+    }
+    return false;
+  };
+
+  const passCounts = new Map();
+  const recCounts = new Map();
+  const eligibleRows = msFamilyRows.filter((mr) => !isStandaloneIsolatedRow(mr));
+  for (const mr of eligibleRows) {
+    const p = String(mr?.password || "").trim();
+    if (p) passCounts.set(p, (passCounts.get(p) || 0) + 1);
+    const rec = normalizeComparableEmail(mr?.mail_recover);
+    if (rec) recCounts.set(rec, (recCounts.get(rec) || 0) + 1);
+  }
+  const hasAnyExplicitAlias = eligibleRows.some((mr) => {
+    const snap = mr?.stealth_snapshot && typeof mr.stealth_snapshot === "object" ? mr.stealth_snapshot : {};
+    return Boolean(snap.independent_service_alias) || Boolean(snap.shared_microsoft_credential_primary);
+  });
+  for (const mr of eligibleRows) {
+    const em = normalizeComparableEmail(mr?.account);
+    if (!em) continue;
+    if (
+      cleanBrowserEmail &&
+      browserPrimaryVerifiedAliases.size > 0 &&
+      em !== cleanBrowserEmail &&
+      !browserPrimaryVerifiedAliases.has(em)
+    ) {
+      continue;
+    }
+    const p = String(mr?.password || "").trim();
+    const rec = normalizeComparableEmail(mr?.mail_recover);
+    const sharesBothCreds = Boolean(p && (passCounts.get(p) || 0) > 1 && rec && (recCounts.get(rec) || 0) > 1);
+    const sharesAnyCredWithExplicitAlias =
+      hasAnyExplicitAlias && Boolean((p && (passCounts.get(p) || 0) > 1) || (rec && (recCounts.get(rec) || 0) > 1));
+    const snap = mr?.stealth_snapshot && typeof mr.stealth_snapshot === "object" ? mr.stealth_snapshot : {};
+    const isExplicitAliasRow =
+      Boolean(snap.independent_service_alias) ||
+      Boolean(snap.shared_microsoft_credential_primary) ||
+      String(mr?.service || "").trim().toLowerCase() === "microsoft office";
+    if (sharesBothCreds || sharesAnyCredWithExplicitAlias || isExplicitAliasRow) {
+      profileMicrosoftAliasEmails.add(em);
+    }
+  }
+  return profileMicrosoftAliasEmails;
+}
+
 module.exports = {
+  buildProfileMicrosoftAliasEmails,
   buildMailCookieTelemetryMetadata,
   normalizeComparableEmail,
   areComparableEmailsEqual,

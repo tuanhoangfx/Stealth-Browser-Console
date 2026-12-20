@@ -116,10 +116,14 @@ const installResources =
   "C:\\Users\\CzP\\AppData\\Local\\Programs\\stealth-browser-console\\resources";
 const hotPatchRoot = path.join(installResources, "hot-patch");
 
+async function loadDesktopHotPatchHelpers() {
+  const helperUrl = pathToFileURL(path.resolve(srcRoot, "..", "scripts", "lib", "desktop-hot-patch.mjs")).href;
+  return import(helperUrl);
+}
+
 async function updateStagedAsarFromHotPatch() {
   try {
-    const helperUrl = pathToFileURL(path.resolve(srcRoot, "..", "scripts", "lib", "desktop-hot-patch.mjs")).href;
-    const { stageAsarFromHotPatch } = await import(helperUrl);
+    const { stageAsarFromHotPatch } = await loadDesktopHotPatchHelpers();
     return stageAsarFromHotPatch({
       resourcesDir: installResources,
       hotPatchRoot,
@@ -135,12 +139,23 @@ async function updateStagedAsarFromHotPatch() {
   }
 }
 
-async function main() {
+function resolveSyncHotPatchMode(argv = process.argv, env = process.env) {
+  const devOnly = argv.includes("--dev-only");
   const releaseProd =
-    process.argv.includes("--release-prod") ||
-    process.env.STEALTH_RELEASE_PROD === "1";
-  const applyDevWorker =
-    process.argv.includes("--dev-only") || !releaseProd;
+    !devOnly &&
+    (argv.includes("--release-prod") ||
+      argv.includes("--apply-prod") ||
+      env.STEALTH_RELEASE_PROD === "1" ||
+      env.STEALTH_APPLY_PROD === "1");
+  return {
+    devOnly,
+    releaseProd,
+    applyDevWorker: devOnly || !releaseProd,
+  };
+}
+
+async function main() {
+  const { releaseProd, applyDevWorker } = resolveSyncHotPatchMode(process.argv, process.env);
 
   if (!releaseProd) {
     // Dev-Only mode: NEVER touch C:\Users\CzP\AppData\Local\Programs\stealth-browser-console\resources\hot-patch
@@ -275,8 +290,14 @@ function syncTargetAtomicIfChanged(from, to, filter) {
 }
 
     // Copy package.json FIRST so concurrent workers calling resolveHotPatchRoot() never treat a freshly created hot-patch dir as unversioned and quarantine/delete it mid-sync.
+    const {
+      atomicSyncDistToHotPatch,
+      pruneOrphanFiles,
+      evictStaleDesktopBackgroundDaemons,
+    } = await loadDesktopHotPatchHelpers();
     const targets = ["package.json", "tool.manifest.json", "CHANGELOG.md", "electron", "dist"];
     const synced = [];
+    let prunedElectronOrphans = 0;
     const syncFilter = (src) => {
       const norm = src.replace(/\\/g, "/");
       if (norm.includes("/packaged-node_modules")) return false;
@@ -287,7 +308,15 @@ function syncTargetAtomicIfChanged(from, to, filter) {
       const from = path.join(srcRoot, rel);
       const to = path.join(hotPatchRoot, rel);
       if (!fs.existsSync(from)) continue;
+      if (rel === "dist") {
+        const distRes = atomicSyncDistToHotPatch({ fromDist: from, hotPatchRoot });
+        if (distRes.staged) synced.push(rel);
+        continue;
+      }
       syncTargetAtomicIfChanged(from, to, syncFilter);
+      if (rel === "electron") {
+        prunedElectronOrphans = pruneOrphanFiles(from, to, syncFilter).removedCount;
+      }
       synced.push(rel);
     }
     const staleHotPatchPackagedNm = path.join(hotPatchRoot, "electron", "packaged-node_modules");
@@ -374,6 +403,22 @@ function syncTargetAtomicIfChanged(from, to, filter) {
         /* ignore */
       }
     }
+
+    let patchedVersion = "";
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(srcRoot, "package.json"), "utf8"));
+      patchedVersion = String(pkg?.version || "");
+    } catch {
+      /* ignore */
+    }
+    const daemonEviction =
+      typeof evictStaleDesktopBackgroundDaemons === "function"
+        ? evictStaleDesktopBackgroundDaemons({
+            devRoot: path.resolve(srcRoot, "..", ".."),
+            code: "P0003",
+            version: patchedVersion,
+          })
+        : { ok: true, skipped: true };
 
     const results = {};
     const extensionsReload = {};
@@ -465,9 +510,11 @@ function syncTargetAtomicIfChanged(from, to, filter) {
           ok: true,
           hotPatchRoot,
           synced,
+          prunedElectronOrphans,
           unpackedCloakSynced,
           bundledExtensionsSynced,
           stagedAsar: stagedAsarResult,
+          daemonEviction,
           hotReload: results,
           extensionsReload,
           liveHealthCheck,
@@ -484,7 +531,7 @@ function syncTargetAtomicIfChanged(from, to, filter) {
   }
 }
 
-module.exports = { ensureUnpackedCloakbrowserSynced };
+module.exports = { ensureUnpackedCloakbrowserSynced, resolveSyncHotPatchMode };
 
 if (require.main === module) {
   main().catch((err) => {

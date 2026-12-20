@@ -238,6 +238,19 @@ describe("recaptcha-vision-solver SSOT (ok 1, ok 2, ok 3)", () => {
     assert.equal(res.ok, true);
     assert.match(res.qrUrl, /confirmqrcode/);
     assert.equal(typeof res.bridgeStatus?.adbConnected, "boolean");
+
+    const hungRes = await handleGoogleQrChallengeViaCdp(cdpSend, {
+      code: "0108",
+      adbTimeoutMs: 30,
+      bridgeModOverride: {
+        inspectAndProvisionMobileStealthNode: () => new Promise(() => {}),
+        generateAndroidAntidetectIdentity: () => ({ model: "Pixel 6a", imei: "123" }),
+      },
+    });
+    assert.equal(hungRes.ok, true);
+    assert.equal(hungRes.bridgeStatus?.timedOut, true);
+    assert.equal(hungRes.bridgeStatus?.adbDispatch?.ok, false);
+    assert.match(String(hungRes.bridgeStatus?.reason || ""), /adb_bridge_timeout_30ms/);
   });
 
   it("locates Arkose FunCaptcha and Facebook checkpoint frames in Page.getFrameTree (ok 3)", () => {

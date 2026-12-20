@@ -16,17 +16,17 @@ describe("hub-auth-relay", () => {
 
   it("allowlists only Hub auth and czpgo mirror hosts", () => {
     assert.equal(isAllowedHubAuthHost("hub-api.infi28.com"), true);
-    assert.equal(isAllowedHubAuthHost("api.infi.io.vn"), true);
+    assert.equal(isAllowedHubAuthHost("api.infi28.com"), true);
+    assert.equal(isAllowedHubAuthHost("api.infi.io.vn"), false);
     assert.equal(isAllowedHubAuthHost("hub.czpgo.workers.dev"), true);
     assert.equal(isAllowedHubAuthHost("evil.example.com"), false);
   });
 
-  it("expands candidate URLs across infi28.com, infi.io.vn, and czpgo mirror", () => {
+  it("expands candidate URLs across infi28.com and czpgo mirror", () => {
     assert.deepEqual(
       buildRelayCandidateUrls("https://hub-api.infi28.com/auth/v1/token?grant_type=password"),
       [
         "https://hub-api.infi28.com/auth/v1/token?grant_type=password",
-        "https://hub-api.infi.io.vn/auth/v1/token?grant_type=password",
         "https://hub.czpgo.workers.dev/__infi_proxy/hub-api.infi28.com/auth/v1/token?grant_type=password",
       ],
     );
@@ -107,7 +107,7 @@ describe("hub-auth-relay", () => {
       {
         netFetch: async (url) => {
           visited.push(url);
-          if (visited.length < 3) {
+          if (visited.length < 2) {
             return new Response("error code: 1033", { status: 530 });
           }
           return new Response(JSON.stringify({ access_token: "mirror-ok" }), { status: 200 });
@@ -116,7 +116,7 @@ describe("hub-auth-relay", () => {
     );
     assert.equal(out.ok, true);
     assert.equal(out.status, 200);
-    assert.equal(visited.length, 3);
-    assert.match(visited[2], /hub\.czpgo\.workers\.dev\/__infi_proxy/);
+    assert.equal(visited.length, 2);
+    assert.match(visited[1], /hub\.czpgo\.workers\.dev\/__infi_proxy/);
   });
 });

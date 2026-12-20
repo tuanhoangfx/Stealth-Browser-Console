@@ -75,6 +75,12 @@
   display: contents;
 }
 
+.twofa-account-detail-modal .hub-adm-section-block--plan .hub-adm-section-block__rows > .hub-chart-card--hero {
+  grid-column: 1 / -1;
+  min-width: 0;
+  width: 100%;
+}
+
 .twofa-account-detail-modal .hub-adm-section-block--plan .hub-adm-form-row--detail-line .hub-adm-inline-field--readonly > :is(.hub-adm-inline-field__label, .hub-directory-popover-anchor),
 .twofa-account-detail-modal .hub-adm-section-block--plan .hub-adm-form-row--detail-line .hub-adm-inline-field--readonly > .hub-adm-inline-field__value,
 .twofa-account-detail-modal .hub-adm-section-block--plan .hub-adm-form-row--detail-line .hub-adm-inline-field--click-filter > :is(.hub-adm-inline-field__label, .hub-directory-popover-anchor),
@@ -582,7 +588,7 @@
   margin-right: 0.22rem;
   padding: 0.04rem 0.26rem;
   border-radius: 0.22rem;
-  font-size: 10px;
+  font-size: calc(var(--hub-adm-type-size, 12px) - 2px);
   font-weight: 700;
   line-height: 1.1;
   user-select: none;
@@ -654,6 +660,18 @@
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
+}
+
+.twofa-adm-log-row--detail .twofa-adm-log-inline-val--compact {
+  flex: 0 0 auto;
+}
+
+.twofa-adm-log-row--detail .twofa-adm-log-inline-val--old:not(.twofa-adm-log-inline-val--compact) {
+  min-width: min(3.75rem, 100%);
+}
+
+.twofa-adm-log-row--detail .twofa-adm-log-inline-val--new {
+  flex: 1 1 6rem;
 }
 
 .twofa-adm-log-row--detail .twofa-adm-log-inline-val__wrap {

@@ -18,14 +18,19 @@ import {
 } from "./site-cookie-cleaner.js";
 import { bindingRoleInfo as resolveBindingRoleInfo } from "./route-access.js";
 import { bindingRouteKey } from "./vault-api.js";
-import { bindHubAuthLogoutChip, updateHubAuthLogoutChip } from "./hub-auth-logout-chip.js";
-import {
-  renderRouteStatusChipHtml,
-  resolveExtensionRouteStatusDisplay,
-} from "./hub-route-status-chip.js";
 import {
   bindHubWorkspaceUserModal,
   closeHubWorkspaceUserModal,
+  mountHubExtensionApplyProgressModal,
+  mountHubExtensionAuthGateModal,
+  mountHubExtensionChrome,
+  mountHubExtensionCookieImportModal,
+  mountHubExtensionDirectoryTable,
+  mountHubExtensionFilterBar,
+  mountHubExtensionNewRouteModal,
+  mountHubExtensionSettingsModal,
+  mountHubExtensionTablePager,
+  mountHubWorkspaceUserModal,
   openHubWorkspaceUserModal,
   populateHubWorkspaceUserModal,
   renderHubUserModalLog,
@@ -34,23 +39,38 @@ import {
   COOKIE_BRIDGE_ROUTE_TABLE_COLUMN_HINTS,
   COOKIE_BRIDGE_ROUTE_TABLE_HEADER_EMOJI,
   COOKIE_BRIDGE_ROUTE_TABLE_HEADER_ICONS,
-  mountDirectoryColumnHints,
 } from "./hub-directory-column-hints.js";
 import { HUB_ROUTE_STATUS_ICON_SVGS } from "./hub-route-status-icons.js";
-import { isHubTechnicalAuthEmail, looksLikeEmail } from "./vendor/hub-identity/hub-login.js";
+import {
+  hubDisplayEmail,
+  hubWorkspaceIdentityLabel,
+  isHubTechnicalAuthEmail,
+  looksLikeEmail,
+} from "./vendor/hub-identity/hub-login.js";
 import {
   formatAuthGateError,
   formatSyncError,
   isAuthTransportError,
   isJwtExpired,
   parseApiErrorBody,
+  probeExtensionHubEndpoints,
+  probeExtensionMaintenanceBanner,
   refreshAuthIfNeeded,
   requestHubPasswordReset,
+  shouldProbeExtensionHubAuth,
   signInWorkspaceDual,
   updateExtensionUserPassword,
   userHeaders,
+  userProfileFieldsFromAuthUser,
 } from "./auth-session.js";
-import { resolveHubUserModalProfile } from "./hub-workspace-profile-role.js";
+import {
+  fetchWorkspaceUserActivityLog,
+  mergeUserActivityLogs,
+  normalizeUserActivityLog,
+  persistWorkspaceUserActivityLog,
+  resolveHubUserModalProfile,
+  updateWorkspaceOwnProfile,
+} from "./hub-workspace-profile-role.js";
 import { bindCookieSharePanel, cookieShareQueryForWeb } from "./cookie-share-panel.js";
 import {
   applyMultipleVaultsDirectFromPopup,
@@ -72,102 +92,57 @@ import {
   readHubUserZoomPct,
 } from "./hub-user-zoom-lite.js";
 
+import {
+  resolveExtensionRouteStatusDisplay,
+} from "./hub-route-status-chip.js";
+import {
+  hydrateHubDomIcons,
+  renderHubIconHtml,
+} from "./hub-vanilla/hub-icon-hydration-vanilla.mjs";
+
 initHubUserZoom();
 bindHubUiZoomControl();
 
 function bindHubUiZoomControl() {
-  const slider = document.getElementById("sidebar-zoom-slider");
-  const pctEl = document.getElementById("sidebar-zoom-pct");
-  const stepBtns = document.querySelectorAll(".settings-zoom-step-btn[data-zoom-step]");
-  const resetZoomBtn = document.getElementById("settings-modal-reset-zoom");
-
-  const syncUi = (pct) => {
-    const next = Number(pct) || 90;
-    const idx = hubUserZoomStepIndex(next);
-    const maxIdx = HUB_USER_ZOOM_STEPS.length - 1;
-    const fill = maxIdx > 0 ? (idx / maxIdx) * 100 : 0;
-    if (slider) {
-      slider.value = String(next);
-      slider.style.setProperty("--hub-zoom-fill", `${fill}%`);
-      slider.setAttribute("aria-label", `Display size ${next} percent`);
-    }
-    if (pctEl) pctEl.textContent = `${next}%`;
-    stepBtns.forEach((btn) => {
-      const stepVal = Number(btn.getAttribute("data-zoom-step"));
-      const active = stepVal === next;
-      btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-pressed", active ? "true" : "false");
-    });
-  };
-
-  syncUi(readHubUserZoomPct());
-  slider?.addEventListener("input", () => {
-    syncUi(applyHubUserZoomPct(Number(slider.value)));
-  });
-  stepBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const stepVal = Number(btn.getAttribute("data-zoom-step")) || 90;
-      syncUi(applyHubUserZoomPct(stepVal));
-    });
-  });
-  resetZoomBtn?.addEventListener("click", () => {
-    syncUi(applyHubUserZoomPct(90));
-    showToast("Display zoom reset to 90%.", "info", 2000);
-  });
-  window.addEventListener("hub-user-zoom-change", (event) => {
-    syncUi(event.detail?.pct ?? readHubUserZoomPct());
-  });
+  // Zoom state & controls are reactively managed by HubExtensionSettingsModal (`hub-ui-extension-runtime.mjs`)
+  applyHubUserZoomPct(readHubUserZoomPct());
 }
 
+const sidebarRootEl = document.getElementById("hub-extension-sidebar-root");
+const headerRootEl = document.getElementById("hub-extension-header-root");
 const extensionLoginModal = document.getElementById("extension-login-modal");
-const extensionLoginBackdrop = document.getElementById("extension-login-backdrop");
-const extensionLoginForm = document.getElementById("extension-login-form");
-const extensionLoginEmail = document.getElementById("extension-login-email");
-const extensionLoginPassword = document.getElementById("extension-login-password");
-const extensionLoginError = document.getElementById("extension-login-error");
-const extensionLoginClose = document.getElementById("extension-login-close");
-const extensionLoginSubmit = document.getElementById("extension-login-submit");
-const extensionLoginTabSignin = document.getElementById("extension-login-tab-signin");
-const extensionLoginTabSignup = document.getElementById("extension-login-tab-signup");
-const extensionLoginForgot = document.getElementById("extension-login-forgot");
-const extensionLoginContact = document.getElementById("extension-login-contact");
-const extensionLoginProgress = document.getElementById("extension-login-progress");
-const extensionLoginProgressLabel = document.getElementById("extension-login-progress-label");
 const appShellEl = document.querySelector(".shell");
 
+let chromeController = null;
+let authGateController = null;
 let loginModalResolver = null;
 let sessionReadyCache = false;
 let loginMode = "signin";
+let loginBusyState = false;
+let loginBusyLabel = "Signing in…";
+let loginErrorText = "";
+let loginDiagText = "";
+let loginStatusBannerText = "";
 let initialAuthPromptDone = false;
-
-const tbody = document.getElementById("bindings-body");
-const emptyEl = document.getElementById("empty");
-const openSettingsBtn = document.getElementById("open-settings");
-const headerDirectModeBtn = document.getElementById("header-direct-mode-btn");
-const headerDirectModeLabelEl = document.getElementById("header-direct-mode-label");
-const sidebarUserBtn = document.getElementById("sidebar-user-btn");
+let currentChromeVersion = "";
 
 let swDirectModeActive = false;
+let swDirectReloading = false;
 
 function setDirectModeActive(active) {
   const next = Boolean(active);
-  if (swDirectModeActive === next && headerDirectModeBtn && headerDirectModeBtn.hidden === !next) {
+  if (swDirectModeActive === next && !swDirectReloading) {
     return;
   }
   swDirectModeActive = next;
-  if (!headerDirectModeBtn) return;
-  headerDirectModeBtn.hidden = !next;
-  if (next && !headerDirectModeBtn.disabled && headerDirectModeLabelEl) {
-    headerDirectModeLabelEl.textContent = "Direct · Reload";
-  }
+  if (!next) swDirectReloading = false;
+  syncExtensionChromeUi();
 }
 
 function reloadExtensionWorker() {
-  if (!headerDirectModeBtn || headerDirectModeBtn.disabled) return;
-  headerDirectModeBtn.disabled = true;
-  if (headerDirectModeLabelEl) {
-    headerDirectModeLabelEl.textContent = "Reloading...";
-  }
+  if (!swDirectModeActive || swDirectReloading) return;
+  swDirectReloading = true;
+  syncExtensionChromeUi();
   showToast("Reloading Cookie Bridge worker...", "info", 3000);
   pushTabActivity("Reloading extension worker");
   window.setTimeout(() => {
@@ -178,95 +153,40 @@ function reloadExtensionWorker() {
       }
       window.location.reload();
     } catch (err) {
-      headerDirectModeBtn.disabled = false;
-      if (headerDirectModeLabelEl) {
-        headerDirectModeLabelEl.textContent = "Direct · Reload";
-      }
+      swDirectReloading = false;
+      syncExtensionChromeUi();
       showToast(String(err), "error", 4000);
     }
   }, 80);
 }
 
-headerDirectModeBtn?.addEventListener("click", (event) => {
-  event.preventDefault();
-  reloadExtensionWorker();
-});
-const sidebarUserLabel = document.getElementById("sidebar-user-label");
-const sidebarUserRoleIcon = document.getElementById("sidebar-user-role-icon");
-const routeSearchInput = document.getElementById("route-search");
-const routeSearchClear = document.getElementById("route-search-clear");
-const routeSearchKbdEl = document.getElementById("route-search-kbd");
-const routeSelectionBadgeEl = document.getElementById("route-selection-badge");
-const routeCountEl = document.getElementById("route-count");
-const routeCountTextEl = document.getElementById("route-count-text");
-const routeFilterResetBtnEl = document.getElementById("route-filter-reset-btn");
-const routeFilterResetCountEl = document.getElementById("route-filter-reset-count");
-const routeNewSessionBtnEl = document.getElementById("route-new-session-btn");
-const routeNewSessionLabelEl = document.getElementById("route-new-session-label");
-const routeBulkSyncBtnEl = document.getElementById("route-bulk-sync-btn");
-const routeBulkSyncLabelEl = document.getElementById("route-bulk-sync-label");
-const routeBulkLoadBtnEl = document.getElementById("route-bulk-load-btn");
-const routeBulkLoadLabelEl = document.getElementById("route-bulk-load-label");
+const routeFilterBarRootEl = document.getElementById("route-filter-bar-root");
+const cookieFilterBarRootEl = document.getElementById("cookie-filter-bar-root");
 let bulkRouteOpInFlight = false;
 let createSessionRouteInFlight = false;
+let lastRouteShownCount = 0;
+let lastRouteTotalCount = 0;
+let lastCookieShownCount = 0;
+let lastCookieTotalCount = 0;
+let routeFilterBarController = null;
+let cookieFilterBarController = null;
+let routeTableController = null;
+let cookieTableController = null;
+let routePagerController = null;
+let cookiePagerController = null;
+let settingsModalController = null;
+let applyProgressController = null;
+let cookieImportController = null;
+let routeNewModalController = null;
 const routeTablePagerEl = document.getElementById("route-table-pager");
-const routePagePrevBtn = document.getElementById("route-page-prev");
-const routePageNextBtn = document.getElementById("route-page-next");
-const routePageLabelEl = document.getElementById("route-page-label");
-const tableWrapEl = document.querySelector(".table-wrap");
+const routeTableWrapEl = document.getElementById("route-table-wrap");
 const applyProgressModal = document.getElementById("apply-progress-modal");
-const applyProgressTitle = document.getElementById("apply-progress-title");
-const applyProgressSubtitle = document.getElementById("apply-progress-subtitle");
-const applyStepVault = document.getElementById("apply-step-vault");
-const applyStepWrite = document.getElementById("apply-step-write");
-const applyStepVerify = document.getElementById("apply-step-verify");
-const sidebarNavRoutesBtnEl = document.getElementById("sidebar-nav-routes");
-const sidebarNavCookieBtnEl = document.getElementById("sidebar-nav-cookie");
 const tabPanelRoutesEl = document.getElementById("tab-panel-routes");
 const tabPanelCookieEl = document.getElementById("tab-panel-cookie");
-const headerTabIconEl = document.getElementById("header-tab-icon");
-const headerTabTitleEl = document.getElementById("header-tab-title");
-const cookieJarSearchInputEl = document.getElementById("cookie-jar-search");
-const cookieJarSearchClearEl = document.getElementById("cookie-jar-search-clear");
-const cookieJarSearchKbdEl = document.getElementById("cookie-jar-search-kbd");
-const cookieJarCountEl = document.getElementById("cookie-jar-count");
-const cookieJarCountTextEl = document.getElementById("cookie-jar-count-text");
-const cookieFilterResetBtnEl = document.getElementById("cookie-filter-reset-btn");
-const cookieFilterResetCountEl = document.getElementById("cookie-filter-reset-count");
-const cookieBulkSelectionBadgeEl = document.getElementById("cookie-bulk-selection-badge");
-const cookieBulkImportBtnEl = document.getElementById("cookie-bulk-import-btn");
-const cookieBulkClearSelectedBtnEl = document.getElementById("cookie-bulk-clear-selected-btn");
-const cookieBulkClearSelectedLabelEl = document.getElementById("cookie-bulk-clear-selected-label");
-const cookieBulkClearActiveBtnEl = document.getElementById("cookie-bulk-clear-active-btn");
-const cookieBulkClearActiveLabelEl = document.getElementById("cookie-bulk-clear-active-label");
-const cookieBulkClearActiveDomainEl = document.getElementById("cookie-bulk-clear-active-domain");
-const cookieSelectAllEl = document.getElementById("cookie-select-all");
-const cookieJarBodyEl = document.getElementById("cookie-jar-body");
-const cookieJarEmptyEl = document.getElementById("cookie-jar-empty");
 const cookieJarTableWrapEl = document.getElementById("cookie-table-wrap");
 const cookieJarPagerEl = document.getElementById("cookie-jar-pager");
-const cookiePagePrevBtn = document.getElementById("cookie-page-prev");
-const cookiePageNextBtn = document.getElementById("cookie-page-next");
-const cookiePageMetaEl = document.getElementById("cookie-page-label");
 const cookieImportPanelEl = document.getElementById("cookie-import-panel");
-const cookieImportDomainInputEl = document.getElementById("cookie-import-domain");
-const cookieImportTextareaEl = document.getElementById("cookie-import-textarea");
-const cookieImportReplaceCbEl = document.getElementById("cookie-import-replace-cb");
-const cookieImportStatusEl = document.getElementById("cookie-import-status");
-const cookieImportSubmitBtnEl = document.getElementById("cookie-import-submit");
-const cookieImportCancelBtnEl = document.getElementById("cookie-import-cancel");
-const cookieImportCloseBtnEl = document.getElementById("cookie-import-close");
-const cookieImportPasteBtnEl = document.getElementById("cookie-import-paste-btn");
 const routeNewModalEl = document.getElementById("route-new-modal");
-const routeNewFormEl = document.getElementById("route-new-form");
-const routeNewTitleHeadingEl = document.getElementById("route-new-title");
-const routeNewTitleInputEl = document.getElementById("route-new-title-input");
-const routeNewDomainInputEl = document.getElementById("route-new-domain-input");
-const routeNewDetectedMetaEl = document.getElementById("route-new-detected-meta");
-const routeNewStatusEl = document.getElementById("route-new-status");
-const routeNewSubmitBtnEl = document.getElementById("route-new-submit");
-const routeNewCancelBtnEl = document.getElementById("route-new-cancel");
-const routeNewCloseBtnEl = document.getElementById("route-new-close");
 let pendingNewRouteDraft = null;
 let pendingNewRouteAuth = null;
 const settingsModalEl = document.getElementById("settings-modal");
@@ -303,6 +223,8 @@ let lastVaultOnServer = {};
 let lastNoteSyncedAtByNoteId = {};
 let lastRouteUserActivityByKey = {};
 let lastBannerKey = "";
+let lastRoutePullState = null;
+let directDataPendingPromise = null;
 let currentBrowserId = "";
 let currentUserId = "";
 let currentDataUserId = "";
@@ -312,6 +234,11 @@ let currentUserDisplayLabel = "";
 let currentUserLoginId = "";
 let currentUserFullName = "";
 let currentUserPhone = "";
+let currentUserZalo = "";
+let currentUserTelegram = "";
+let currentUserMeta = "";
+let currentUserNotes = "";
+let currentUserAvatarUrl = "";
 let currentUserRole = "";
 let currentUserProvider = "";
 let currentUserCreatedAt = "";
@@ -481,38 +408,14 @@ function buildSourceFilterOptionsFromBindings(bindings) {
   return catalogOptionsForValues(FILTER_OPTION_CATALOG.source, keys);
 }
 
-function reopenFilterDropdownIfNeeded(container) {
-  if (!container.classList.contains("is-open")) return;
-  const panel = container.querySelector(".filter-dd-panel");
-  const trigger = container.querySelector(".filter-dd-trigger");
-  if (panel) panel.hidden = false;
-  trigger?.setAttribute("aria-expanded", "true");
-  positionOpenFilterPanel(container);
-}
-
-function refreshFilterDropdownDom(filterKey) {
-  document.querySelectorAll(`.route-filter-dd[data-filter="${filterKey}"]`).forEach((el) => {
-    const search = el.querySelector(".filter-dd-search input")?.value || "";
-    const wasOpen = el.classList.contains("is-open");
-    renderFilterDropdown(el, search);
-    if (wasOpen) {
-      el.classList.add("is-open");
-      reopenFilterDropdownIfNeeded(el);
-    }
-  });
-}
-
 function updateFilterOptions(filterKey, nextOptions) {
   const def = FILTER_DEFS[filterKey];
   if (!def) return;
-  const prevValues = def.options.map((option) => option.value).join("\0");
-  const nextValues = nextOptions.map((option) => option.value).join("\0");
   def.options = nextOptions;
   if (routeFilters[filterKey] !== "all") {
     const valid = new Set(nextOptions.map((option) => option.value));
     if (!valid.has(routeFilters[filterKey])) routeFilters[filterKey] = "all";
   }
-  if (prevValues !== nextValues) refreshFilterDropdownDom(filterKey);
 }
 
 function syncDynamicFilterOptions(bindings, vaultOnServer) {
@@ -570,8 +473,8 @@ const FILTER_DEFS = {
   },
 };
 
-function icon(name, className = "ui-icon") {
-  return `<span class="${className}" aria-hidden="true">${ICONS[name] ?? ""}</span>`;
+function icon(name, className = "ui-icon", opts = {}) {
+  return renderHubIconHtml(name, { className, svgIcons: ICONS, ...opts });
 }
 
 function siteIcon(domain) {
@@ -585,140 +488,22 @@ function siteIcon(domain) {
   return { label: hit.label, src };
 }
 
-function parseBuildUpdatedMs(value) {
-  if (value == null || value === "") return null;
-  if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : null;
-  const raw = String(value).trim();
-  if (!raw) return null;
-  const ms = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00` : raw);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-/** Hub chrome age — 5 buckets (HubChromeActivityAge). */
-function headerChromeAgeHubTone(ms, now = Date.now()) {
-  const age = Math.max(0, now - ms);
-  if (age <= ACTIVITY_HOUR_MS) return "age-recent";
-  if (age <= ACTIVITY_DAY_MS) return "age-aging";
-  if (age <= 3 * ACTIVITY_DAY_MS) return "age-days";
-  if (age <= 7 * ACTIVITY_DAY_MS) return "age-week";
-  return "age-stale";
-}
-
-function formatHeaderChromeAgeLabel(ms, now = Date.now()) {
-  const ageMs = Math.max(0, now - ms);
-  const ageSec = Math.floor(ageMs / 1000);
-  if (ageSec < 60) return "Just now";
-  const ageMin = Math.floor(ageSec / 60);
-  if (ageMin < 60) return `${ageMin}m ago`;
-  const ageHr = Math.floor(ageMin / 60);
-  if (ageHr < 24) return `${ageHr}h ago`;
-  return `${Math.floor(ageHr / 24)}d ago`;
-}
-
 function renderVersionMeta(version) {
-  const versionEl = document.getElementById("ver-meta-version");
-  const ageWrap = document.getElementById("ver-meta-age");
-  const ageDot = document.getElementById("ver-meta-age-dot");
-  const ageLabel = document.getElementById("ver-meta-age-label");
-  if (!versionEl) return;
-  const v = version || chrome.runtime.getManifest().version;
-  versionEl.textContent = `v${v}`;
-  const ms = parseBuildUpdatedMs(window.E0001_BUILD?.updated);
-  if (ms == null || !ageWrap || !ageDot || !ageLabel) {
-    if (ageWrap) ageWrap.hidden = true;
-    return;
-  }
-  const tone = headerChromeAgeHubTone(ms);
-  ageLabel.textContent = formatHeaderChromeAgeLabel(ms);
-  ageDot.className = `hub-chrome-activity-age__dot hub-chrome-activity-age__dot--${tone}`;
-  ageWrap.hidden = false;
+  currentChromeVersion = version || chrome.runtime?.getManifest?.()?.version || window.E0001_BUILD?.version || "";
+  syncExtensionChromeUi();
 }
 
 function hydrateStaticIcons() {
-  document.querySelectorAll("[data-icon]").forEach((el) => {
-    const name = el.getAttribute("data-icon");
-    if (!name || el.querySelector(".ui-icon")) return;
-    el.insertAdjacentHTML("afterbegin", icon(name));
-  });
+  hydrateHubDomIcons(document, { svgIcons: ICONS });
 }
 
-function applyDirectoryTableHeaderIcons() {
-  document.querySelectorAll(".routes-table thead th[data-col-hint]").forEach((th) => {
-    const key = th.dataset.colHint;
-    const label = th.querySelector(".th-label");
-    if (!label) return;
-    const emoji = COOKIE_BRIDGE_ROUTE_TABLE_HEADER_EMOJI[key];
-    if (emoji) {
-      if (!label.querySelector(".hub-users-th-emoji")) {
-        label.insertAdjacentHTML(
-          "afterbegin",
-          `<span class="hub-users-th-emoji" aria-hidden="true">${emoji}</span>`,
-        );
-      }
-      return;
-    }
-    const iconName = COOKIE_BRIDGE_ROUTE_TABLE_HEADER_ICONS[key];
-    if (iconName) label.setAttribute("data-icon", iconName);
-  });
-}
-
-function initDirectoryColumnHeaderHints() {
-  mountDirectoryColumnHints(
-    document.querySelector(".routes-table thead"),
-    COOKIE_BRIDGE_ROUTE_TABLE_COLUMN_HINTS,
-    { renderIcon: (name, className) => icon(name, className) },
-  );
-}
-
-function resetFilterPanelPosition(container) {
-  const panel = container?.querySelector(".filter-dd-panel");
-  if (!panel) return;
-  panel.classList.remove("filter-dd-panel--floating");
-  panel.style.left = "";
-  panel.style.top = "";
-  panel.style.width = "";
-  panel.style.maxHeight = "";
-  const list = panel.querySelector(".filter-dd-list");
-  if (list) list.style.maxHeight = "";
-}
-
-function positionOpenFilterPanel(container) {
-  const panel = container.querySelector(".filter-dd-panel");
-  const trigger = container.querySelector(".filter-dd-trigger");
-  if (!panel || !trigger || panel.hidden) return;
-  const rect = trigger.getBoundingClientRect();
-  const panelW = 260;
-  const left = Math.max(8, Math.min(rect.left, window.innerWidth - panelW - 8));
-  const top = rect.bottom + 6;
-  const maxH = Math.min(360, Math.max(160, window.innerHeight - top - 12));
-  panel.classList.add("filter-dd-panel--floating");
-  panel.style.left = `${left}px`;
-  panel.style.top = `${top}px`;
-  panel.style.width = `${panelW}px`;
-  panel.style.maxHeight = `${maxH}px`;
-  const list = panel.querySelector(".filter-dd-list");
-  if (list) list.style.maxHeight = `${Math.max(120, maxH - 52)}px`;
-}
-
-function closeFilterDropdowns(except = null) {
-  document.querySelectorAll(".route-filter-dd.is-open").forEach((el) => {
-    if (except && el === except) return;
-    el.classList.remove("is-open");
-    el.querySelector(".filter-dd-trigger")?.setAttribute("aria-expanded", "false");
-    const panel = el.querySelector(".filter-dd-panel");
-    if (panel) panel.hidden = true;
-    resetFilterPanelPosition(el);
-  });
-  if (!except) document.body.classList.remove("body--filter-dd-open");
-}
-
-function renderHubResultCount(badgeEl, textEl, shown, total, unitLabel) {
-  if (!badgeEl) return;
-  badgeEl.title = `${shown} of ${total} ${unitLabel} shown`;
-  if (textEl) {
-    textEl.innerHTML = `${shown}<span class="hub-result-count__slash">/</span>${total}`;
-  } else {
-    badgeEl.textContent = `${shown}/${total}`;
+function renderHubResultCount(_badgeEl, _textEl, shown, total, unitLabel) {
+  if (unitLabel === "routes") {
+    lastRouteShownCount = shown;
+    lastRouteTotalCount = total;
+  } else if (unitLabel === "sites") {
+    lastCookieShownCount = shown;
+    lastCookieTotalCount = total;
   }
 }
 
@@ -736,46 +521,108 @@ function selectedRouteBindings() {
   return enabledRouteBindings(lastBindings).filter((b) => b.noteId && selectedNoteIds.has(b.noteId));
 }
 
-function syncRouteToolbarUi() {
-  if (routeSearchClear) routeSearchClear.hidden = !routeFilters.query;
-  if (routeSearchKbdEl) routeSearchKbdEl.hidden = Boolean(routeFilters.query);
+function buildRouteFilterBarProps() {
   const activeCount = activeRouteFilterCount();
-  if (routeFilterResetBtnEl) routeFilterResetBtnEl.hidden = activeCount === 0;
-  if (routeFilterResetCountEl) routeFilterResetCountEl.textContent = String(activeCount);
   const selBindings = selectedRouteBindings();
   const selCount = selBindings.length;
   const syncableCount = selBindings.filter((b) => bindingSyncBlockInfo(b).canSync).length;
   const loggedOutBlocked = selBindings.find((b) => bindingSyncBlockInfo(b).tabLoggedOut);
-  if (routeSelectionBadgeEl) {
-    routeSelectionBadgeEl.hidden = selCount === 0;
-    routeSelectionBadgeEl.textContent = `${selCount} selected`;
-  }
-  if (routeNewSessionBtnEl) {
-    routeNewSessionBtnEl.disabled = bulkRouteOpInFlight || createSessionRouteInFlight;
-    routeNewSessionBtnEl.title = activeTabDetectedDomain
-      ? `Review and save a cloud route for active tab (${activeTabDetectedDomain})`
-      : "Review and save a cloud route for the active website tab and account";
-  }
-  if (routeNewSessionLabelEl) {
-    routeNewSessionLabelEl.textContent = createSessionRouteInFlight ? "Preparing..." : "New";
-  }
-  if (routeBulkSyncBtnEl) {
-    routeBulkSyncBtnEl.disabled =
-      bulkRouteOpInFlight || createSessionRouteInFlight || syncableCount === 0;
-    routeBulkSyncBtnEl.title =
-      selCount > 0 && syncableCount === 0 && loggedOutBlocked
-        ? bindingSyncBlockInfo(loggedOutBlocked).reason
-        : "Sync selected writable routes to Cloud Vault";
-  }
-  if (routeBulkSyncLabelEl) {
-    routeBulkSyncLabelEl.textContent = `Sync (${syncableCount})`;
-  }
-  if (routeBulkLoadBtnEl) {
-    routeBulkLoadBtnEl.disabled =
-      bulkRouteOpInFlight || createSessionRouteInFlight || selCount === 0;
-  }
-  if (routeBulkLoadLabelEl) {
-    routeBulkLoadLabelEl.textContent = `Load (${selCount})`;
+  return {
+    search: {
+      id: "route-search",
+      clearId: "route-search-clear",
+      kbdId: "route-search-kbd",
+      placeholder: "Search routes by title, domain, user...",
+      value: routeFilters.query,
+      onChange: (next) => {
+        routeFilters.query = next || "";
+        resetRoutePage();
+        renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
+      },
+    },
+    selectionBadge: {
+      id: "route-selection-badge",
+      selectedCount: selCount,
+    },
+    resultCount: {
+      id: "route-count",
+      textId: "route-count-text",
+      iconName: "route",
+      shown: lastRouteShownCount,
+      total: lastRouteTotalCount,
+      unitLabel: "routes",
+    },
+    filters: [
+      { key: "platform", attrName: "data-filter", ...FILTER_DEFS.platform },
+      { key: "role", attrName: "data-filter", ...FILTER_DEFS.role },
+      { key: "vault", attrName: "data-filter", hidden: true, ...FILTER_DEFS.vault },
+      { key: "source", attrName: "data-filter", hidden: true, ...FILTER_DEFS.source },
+    ],
+    filterValues: { ...routeFilters },
+    onFilterChange: (key, value) => {
+      routeFilters[key] = value || "all";
+      resetRoutePage();
+      renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
+    },
+    resetButton: {
+      id: "route-filter-reset-btn",
+      countId: "route-filter-reset-count",
+      activeCount,
+      onReset: () => resetAllRouteFilters(),
+    },
+    bulkToolbarAriaLabel: "Bulk route actions",
+    bulkActions: [
+      {
+        id: "route-new-session-btn",
+        labelId: "route-new-session-label",
+        className: "cookie-bulk-btn cookie-bulk-btn--new",
+        iconName: "plus",
+        label: createSessionRouteInFlight ? "Preparing..." : "New",
+        disabled: bulkRouteOpInFlight || createSessionRouteInFlight,
+        title: activeTabDetectedDomain
+          ? `Review and save a cloud route for active tab (${activeTabDetectedDomain})`
+          : "Review and save a cloud route for the active website tab and account",
+        onClick: () => {
+          void openNewRouteModalFromActiveSession();
+        },
+      },
+      {
+        id: "route-bulk-sync-btn",
+        labelId: "route-bulk-sync-label",
+        className: "cookie-bulk-btn cookie-bulk-btn--import",
+        iconName: "sync",
+        label: `Sync (${syncableCount})`,
+        disabled: bulkRouteOpInFlight || createSessionRouteInFlight || syncableCount === 0,
+        title:
+          selCount > 0 && syncableCount === 0 && loggedOutBlocked
+            ? bindingSyncBlockInfo(loggedOutBlocked).reason
+            : "Sync selected writable routes to Cloud Vault",
+        onClick: () => {
+          void runBulkSyncSelectedRoutes();
+        },
+      },
+      {
+        id: "route-bulk-load-btn",
+        labelId: "route-bulk-load-label",
+        className: "cookie-bulk-btn cookie-bulk-btn--active",
+        iconName: "download",
+        label: `Load (${selCount})`,
+        disabled: bulkRouteOpInFlight || createSessionRouteInFlight || selCount === 0,
+        title: "Select one or more routes to load Cloud Vault cookies into browser",
+        onClick: () => {
+          void runBulkLoadSelectedRoutes();
+        },
+      },
+    ],
+  };
+}
+
+function syncRouteToolbarUi() {
+  const props = buildRouteFilterBarProps();
+  if (!routeFilterBarController) {
+    routeFilterBarController = mountHubExtensionFilterBar(routeFilterBarRootEl, props);
+  } else {
+    routeFilterBarController.update(props);
   }
 }
 
@@ -785,162 +632,27 @@ function resetAllRouteFilters() {
   routeFilters.role = "all";
   routeFilters.vault = "all";
   routeFilters.source = "all";
-  if (routeSearchInput) routeSearchInput.value = "";
   resetRoutePage();
-  document.querySelectorAll(".route-filter-dd[data-filter]").forEach((el) => renderFilterDropdown(el));
   renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
 }
 
-function renderSharedFilterDropdown(container, search = "", config) {
-  const { key, defs, state, attrName, onSelect } = config;
-  const def = defs[key];
-  if (!def) return;
-  const selected = state[key] || "all";
-  const isActive = selected !== "all";
-  const iconOnly = container.dataset.iconOnly === "true";
-  const selectedOption = def.options.find((option) => option.value === selected);
-  const label = selectedOption ? selectedOption.label : def.label;
-  const triggerTitle = isActive ? `${def.label}: ${label}` : `Filter by ${def.label}`;
-  const filterText = search.trim().toLowerCase();
-  const options = def.options.filter(
-    (option) => !filterText || option.label.toLowerCase().includes(filterText),
-  );
-
-  container.innerHTML = `
-    <button type="button" class="filter-dd-trigger${iconOnly ? " filter-dd-trigger--icon-only" : ""}${isActive ? " is-active" : ""}" title="${escapeHtml(triggerTitle)}" aria-label="${escapeHtml(`${def.label}: ${label}`)}" aria-expanded="false">
-      ${filterOptionGlyph(selectedOption, def)}
-      ${
-        iconOnly
-          ? isActive
-            ? '<span class="filter-dd-count">1</span>'
-            : ""
-          : `<span class="filter-dd-label">${escapeHtml(label)}</span>`
-      }
-      ${icon("chevron", "ui-icon filter-chevron")}
-    </button>
-    <div class="filter-dd-panel" hidden>
-      <div class="filter-dd-search">
-        ${icon("search")}
-        <input type="search" value="${escapeHtml(search)}" placeholder="${escapeHtml(def.searchPlaceholder)}" />
-      </div>
-      <div class="filter-dd-list">
-        <button type="button" class="filter-dd-option ${selected === "all" ? "is-selected" : ""}" data-value="all">
-          <span class="filter-circle">${selected === "all" ? "✓" : ""}</span>
-          ${filterOptionGlyph(null, def)}
-          <span class="filter-option-label">${escapeHtml(def.label)}</span>
-          <span class="filter-option-count">${def.options.length}</span>
-        </button>
-        <div class="filter-dd-divider"></div>
-        ${
-          options.length
-            ? options
-                .map(
-                  (option) => `
-                    <button type="button" class="filter-dd-option ${selected === option.value ? "is-selected" : ""}" data-value="${escapeHtml(option.value)}">
-                      <span class="filter-circle">${selected === option.value ? "✓" : ""}</span>
-                      ${filterOptionGlyph(option, def)}
-                      <span class="filter-option-label">${escapeHtml(option.label)}</span>
-                    </button>
-                  `,
-                )
-                .join("")
-            : '<div class="filter-dd-empty">No matches</div>'
-        }
-      </div>
-    </div>
-  `;
-
-  const trigger = container.querySelector(".filter-dd-trigger");
-  const panel = container.querySelector(".filter-dd-panel");
-  const input = container.querySelector(".filter-dd-search input");
-  trigger?.addEventListener("click", (event) => {
-    event.stopPropagation();
-    const shouldOpen = !container.classList.contains("is-open");
-    closeFilterDropdowns(container);
-    container.classList.toggle("is-open", shouldOpen);
-    trigger.setAttribute("aria-expanded", shouldOpen ? "true" : "false");
-    if (panel) panel.hidden = !shouldOpen;
-    if (shouldOpen) {
-      document.body.classList.add("body--filter-dd-open");
-      window.setTimeout(() => {
-        positionOpenFilterPanel(container);
-        input?.focus();
-      }, 0);
-    } else {
-      resetFilterPanelPosition(container);
-      if (!document.querySelector(".route-filter-dd.is-open")) {
-        document.body.classList.remove("body--filter-dd-open");
-      }
-    }
-  });
-  panel?.addEventListener("click", (event) => event.stopPropagation());
-  input?.addEventListener("input", (event) => {
-    renderSharedFilterDropdown(container, event.target.value || "", config);
-    container.classList.add("is-open");
-    const nextPanel = container.querySelector(".filter-dd-panel");
-    if (nextPanel) nextPanel.hidden = false;
-    container.querySelector(".filter-dd-trigger")?.setAttribute("aria-expanded", "true");
-    const nextInput = container.querySelector(".filter-dd-search input");
-    nextInput?.focus();
-    nextInput?.setSelectionRange(nextInput.value.length, nextInput.value.length);
-  });
-  container.querySelectorAll(".filter-dd-option").forEach((button) => {
-    button.addEventListener("click", () => {
-      state[key] = button.dataset.value || "all";
-      closeFilterDropdowns();
-      document
-        .querySelectorAll(`.route-filter-dd[${attrName}="${key}"]`)
-        .forEach((el) => renderSharedFilterDropdown(el, "", config));
-      onSelect();
-    });
-  });
-}
-
-function renderFilterDropdown(container, search = "") {
-  renderSharedFilterDropdown(container, search, {
-    key: container.dataset.filter,
-    defs: FILTER_DEFS,
-    state: routeFilters,
-    attrName: "data-filter",
-    onSelect: () => {
-      resetRoutePage();
-      renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
-    },
-  });
-}
-
 function initFilterDropdowns() {
-  document.querySelectorAll(".route-filter-dd[data-filter]").forEach((container) => renderFilterDropdown(container));
-  routeFilterResetBtnEl?.addEventListener("click", () => resetAllRouteFilters());
-  document.addEventListener("click", () => closeFilterDropdowns());
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeFilterDropdowns();
-  });
-  document.querySelectorAll(".body-scroll").forEach((scrollEl) => {
-    scrollEl.addEventListener(
-      "scroll",
-      () => {
-        document.querySelectorAll(".route-filter-dd.is-open").forEach((el) => positionOpenFilterPanel(el));
-      },
-      { passive: true },
-    );
-  });
-  window.addEventListener("resize", () => {
-    document.querySelectorAll(".route-filter-dd.is-open").forEach((el) => positionOpenFilterPanel(el));
-  });
+  syncRouteToolbarUi();
 }
+
+applyProgressController = mountHubExtensionApplyProgressModal(applyProgressModal);
 
 function setApplyLocked(locked, binding = null) {
   if (locked) {
     applyLockStartedAt = Date.now();
-    startApplyStageTimeline();
+    const title = binding?.noteTitle || binding?.domain || "selected route";
     document.body.classList.add("is-apply-locked");
-    if (applyProgressTitle) applyProgressTitle.textContent = "Applying cookies";
-    if (applyProgressSubtitle) {
-      const title = binding?.noteTitle || binding?.domain || "selected route";
-      applyProgressSubtitle.textContent = `${title} · keep the browser tab open for about 5 seconds.`;
-    }
-    if (applyProgressModal) applyProgressModal.hidden = false;
+    applyProgressController?.open({
+      title: "Applying cookies",
+      subtitle: `${title} · keep the browser tab open for about 5 seconds.`,
+      stage: "vault",
+    });
+    startApplyStageTimeline();
     return Promise.resolve();
   }
   const elapsed = Date.now() - applyLockStartedAt;
@@ -948,7 +660,7 @@ function setApplyLocked(locked, binding = null) {
   return new Promise((resolve) => {
     window.setTimeout(() => {
       document.body.classList.remove("is-apply-locked");
-      if (applyProgressModal) applyProgressModal.hidden = true;
+      applyProgressController?.close();
       clearApplyStageTimeline();
       resolve();
     }, waitMs);
@@ -961,17 +673,7 @@ function clearApplyStageTimeline() {
 }
 
 function setApplyStage(stage) {
-  const states = {
-    vault: ["is-active", "is-pending", "is-pending"],
-    write: ["is-done", "is-active", "is-pending"],
-    verify: ["is-done", "is-done", "is-active"],
-    done: ["is-done", "is-done", "is-done"],
-  }[stage] ?? ["is-active", "is-pending", "is-pending"];
-  [applyStepVault, applyStepWrite, applyStepVerify].forEach((el, index) => {
-    if (!el) return;
-    el.classList.remove("is-active", "is-done", "is-pending");
-    el.classList.add(states[index]);
-  });
+  applyProgressController?.setStage(stage);
 }
 
 function startApplyStageTimeline() {
@@ -1245,12 +947,37 @@ function updateRoutePager(matchedCount) {
   if (routeTablePagerEl) routeTablePagerEl.hidden = false;
   const rangeStart = total === 0 ? 0 : routePageIndex * MAX_VISIBLE_ROUTES + 1;
   const rangeEnd = total === 0 ? 0 : Math.min(total, (routePageIndex + 1) * MAX_VISIBLE_ROUTES);
-  const page = routePageIndex + 1;
-  if (routePageLabelEl) {
-    routePageLabelEl.textContent = `Page ${page} of ${totalPages} · Showing ${rangeStart}-${rangeEnd} of ${total}`;
+  const pagerProps = {
+    pageIndex: routePageIndex,
+    totalPages,
+    rangeStart,
+    rangeEnd,
+    totalCount: total,
+    pageSize: MAX_VISIBLE_ROUTES,
+    ariaLabel: "Table pages",
+    prevButtonId: "route-page-prev",
+    nextButtonId: "route-page-next",
+    labelElementId: "route-page-label",
+    onPrev: () => {
+      if (routePageIndex <= 0) return;
+      routePageIndex -= 1;
+      renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
+    },
+    onNext: () => {
+      if (routePageIndex >= totalPages - 1) return;
+      routePageIndex += 1;
+      renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
+    },
+    onGoPage: (nextIdx) => {
+      routePageIndex = Math.max(0, Math.min(totalPages - 1, nextIdx));
+      renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
+    },
+  };
+  if (!routePagerController) {
+    routePagerController = mountHubExtensionTablePager(routeTablePagerEl, pagerProps);
+  } else {
+    routePagerController.update(pagerProps);
   }
-  if (routePagePrevBtn) routePagePrevBtn.disabled = routePageIndex <= 0;
-  if (routePageNextBtn) routePageNextBtn.disabled = routePageIndex >= totalPages - 1;
 }
 
 function toastOnce(key, text, type, durationMs) {
@@ -1268,27 +995,82 @@ function formatTabActivityClock(ms) {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
 }
 
-function renderTabActivityLog() {
-  const rows = tabActivityLog
-    .map(
-      (row) =>
-        `<li class="hub-header-ops-panel__item"><time>${escapeHtml(formatTabActivityClock(row.at))}</time><span>${escapeHtml(row.message)}</span></li>`,
-    )
-    .join("");
-  const targets = [
-    ["header-log-empty", "header-log-list"],
-    ["sidebar-log-empty", "sidebar-log-list"],
-  ];
-  for (const [emptyId, listId] of targets) {
-    const emptyEl = document.getElementById(emptyId);
-    const listEl = document.getElementById(listId);
-    if (!listEl) continue;
-    const has = tabActivityLog.length > 0;
-    if (emptyEl) emptyEl.hidden = has;
-    listEl.hidden = !has;
-    listEl.innerHTML = rows;
+const USER_ACCOUNT_LOG_PREFIX = "e0001-user-account-log:";
+
+function readUserAccountLogCache(userId) {
+  const id = String(userId || "").trim();
+  if (!id) return [];
+  try {
+    const raw = window.localStorage.getItem(`${USER_ACCOUNT_LOG_PREFIX}${id}`);
+    return raw ? normalizeUserActivityLog(JSON.parse(raw)) : [];
+  } catch {
+    return [];
   }
-  renderHubUserModalLog(tabActivityLog, { escapeHtml });
+}
+
+function writeUserAccountLogCache(userId, entries) {
+  const id = String(userId || "").trim();
+  if (!id) return;
+  try {
+    window.localStorage.setItem(
+      `${USER_ACCOUNT_LOG_PREFIX}${id}`,
+      JSON.stringify(normalizeUserActivityLog(entries)),
+    );
+  } catch {
+    /* ignore storage quota */
+  }
+}
+
+let activeUserAccountLog = [];
+
+function renderMergedUserAccountModalLog(userId) {
+  const uid = String(userId || currentHubUserId || currentUserId || "").trim();
+  const cached = uid ? readUserAccountLogCache(uid) : [];
+  const base = cached.length ? mergeUserActivityLogs(cached, activeUserAccountLog) : activeUserAccountLog;
+  const shown = base.length ? base : tabActivityLog;
+  renderHubUserModalLog(shown, { escapeHtml });
+}
+
+async function hydrateCloudUserAccountLog(userId) {
+  const uid = String(userId || currentHubUserId || currentUserId || "").trim();
+  if (!uid) return;
+  const cached = readUserAccountLogCache(uid);
+  if (cached.length) {
+    activeUserAccountLog = cached;
+    renderMergedUserAccountModalLog(uid);
+  }
+  const { identity } = await readStoredHubIdentity();
+  if (!identity?.access_token) return;
+  const cloud = await fetchWorkspaceUserActivityLog(identity, uid);
+  const merged = mergeUserActivityLogs(cached, cloud);
+  if (merged.length) {
+    activeUserAccountLog = merged;
+    writeUserAccountLogCache(uid, merged);
+    renderMergedUserAccountModalLog(uid);
+  }
+}
+
+async function commitUserAccountAuditEntry(entry) {
+  const uid = String(currentHubUserId || currentUserId || "").trim();
+  if (!uid || !entry?.message) return;
+  const prev = mergeUserActivityLogs(readUserAccountLogCache(uid), activeUserAccountLog);
+  const optimistic = mergeUserActivityLogs(prev, [entry]);
+  activeUserAccountLog = optimistic;
+  writeUserAccountLogCache(uid, optimistic);
+  renderMergedUserAccountModalLog(uid);
+  const { identity } = await readStoredHubIdentity();
+  if (!identity?.access_token) return;
+  const res = await persistWorkspaceUserActivityLog(identity, uid, prev, entry);
+  if (res?.ok && Array.isArray(res.next)) {
+    activeUserAccountLog = res.next;
+    writeUserAccountLogCache(uid, res.next);
+    renderMergedUserAccountModalLog(uid);
+  }
+}
+
+function renderTabActivityLog() {
+  syncExtensionChromeUi();
+  renderMergedUserAccountModalLog();
 }
 
 function pushTabActivity(message) {
@@ -1445,35 +1227,68 @@ function runApplyVaultForBinding(binding) {
   });
 }
 
-function setLoginMode(mode) {
-  loginMode = mode === "signup" ? "signup" : "signin";
-  extensionLoginTabSignin?.classList.toggle("auth-gate-tab--active", loginMode === "signin");
-  extensionLoginTabSignup?.classList.toggle("auth-gate-tab--active", loginMode === "signup");
-  extensionLoginTabSignin?.setAttribute("aria-selected", loginMode === "signin" ? "true" : "false");
-  extensionLoginTabSignup?.setAttribute("aria-selected", loginMode === "signup" ? "true" : "false");
-  const submitLabel = document.getElementById("extension-login-submit-label");
-  const submitIcon = document.getElementById("extension-login-submit-icon");
-  if (submitLabel) submitLabel.textContent = loginMode === "signup" ? "Sign Up" : "Sign In";
-  if (submitIcon) {
-    const iconName = loginMode === "signup" ? "user" : "lock";
-    submitIcon.setAttribute("data-icon", iconName);
-    submitIcon.innerHTML = icon(iconName);
+function syncAuthGateModalUi() {
+  const props = {
+    brandIconSrc: "icons/e0001.svg",
+    title: "Welcome to Cookie Bridge",
+    toolInfo: "E0001 · Cookie Bridge — cookie routes & vault sync",
+    mode: loginMode,
+    canDismiss: Boolean(activeNavTab === "cookie" || sessionReadyCache),
+    busy: loginBusyState,
+    busyLabel: loginBusyLabel,
+    errorMessage: loginErrorText,
+    diagMessage: loginDiagText,
+    statusBannerMessage: loginStatusBannerText,
+    onModeChange: (nextMode) => setLoginMode(nextMode),
+    onDismiss: () => dismissLoginModal(),
+    onClearMessage: () => clearLoginMessage(),
+    onForgotPassword: (login) => {
+      if (!login) {
+        showLoginMessage("Enter your username, email, or phone first.");
+        return;
+      }
+      setLoginBusy(true, "Sending reset link…");
+      void requestHubPasswordReset(login)
+        .then((msg) => showLoginMessage(msg))
+        .catch((err) => showLoginMessage(formatAuthGateError(err)))
+        .finally(() => setLoginBusy(false));
+    },
+    onSubmit: ({ login, password, mode, contactEmail }) => {
+      if (!login || !password) return;
+      if (mode === "signup" && !looksLikeEmail(login)) {
+        if (!contactEmail || !looksLikeEmail(contactEmail) || isHubTechnicalAuthEmail(contactEmail)) {
+          showLoginMessage("Enter a real contact email — @infix1.io.vn is retired.");
+          return;
+        }
+      }
+      clearLoginMessage();
+      void submitExtensionLogin(login, password, mode, contactEmail).then((res) => {
+        if (res?.ignored) return;
+        if (res.ok) {
+          completeLoginSuccess(res, login);
+          return;
+        }
+        void readStoredHubIdentity().then(({ identity, auth }) => {
+          if (identityIsLive(identity)) {
+            applyIdentitySession(identity, auth);
+            completeLoginSuccess(successFromIdentity(identity), login);
+            return;
+          }
+          showLoginMessage(res.error);
+        });
+      });
+    },
+  };
+  if (authGateController) {
+    authGateController.update(props);
+  } else {
+    authGateController = mountHubExtensionAuthGateModal(extensionLoginModal, props);
   }
-  if (extensionLoginForgot) extensionLoginForgot.hidden = loginMode !== "signin";
-  if (extensionLoginPassword) {
-    extensionLoginPassword.autocomplete = loginMode === "signup" ? "new-password" : "current-password";
-  }
-  syncSignupContactField();
-  if (extensionLoginForm) extensionLoginForm.hidden = false;
 }
 
-function syncSignupContactField() {
-  if (!extensionLoginContact) return;
-  const login = extensionLoginEmail?.value?.trim() ?? "";
-  const show = loginMode === "signup" && !looksLikeEmail(login);
-  extensionLoginContact.hidden = !show;
-  extensionLoginContact.required = show;
-  if (!show) extensionLoginContact.value = "";
+function setLoginMode(mode) {
+  loginMode = mode === "signup" ? "signup" : "signin";
+  syncAuthGateModalUi();
 }
 
 function isLoginModalOpen() {
@@ -1485,38 +1300,27 @@ function updateAuthChrome(ready) {
     sessionReadyCache = true;
     appShellEl?.classList.remove("shell--auth-locked");
     if (isLoginModalOpen() && !loginModalResolver) hideLoginModal();
+    syncAuthGateModalUi();
     return;
   }
   sessionReadyCache = false;
   if (activeNavTab === "cookie") {
     appShellEl?.classList.remove("shell--auth-locked");
     if (isLoginModalOpen()) hideLoginModal();
+    syncAuthGateModalUi();
     return;
   }
   appShellEl?.classList.add("shell--auth-locked");
+  syncAuthGateModalUi();
 }
 
 function switchNavTab(nextTab) {
   const tab = nextTab === "cookie" ? "cookie" : "routes";
   activeNavTab = tab;
   const isCookie = tab === "cookie";
-  sidebarNavRoutesBtnEl?.classList.toggle("is-active", !isCookie);
-  if (sidebarNavRoutesBtnEl) {
-    if (!isCookie) sidebarNavRoutesBtnEl.setAttribute("aria-current", "page");
-    else sidebarNavRoutesBtnEl.removeAttribute("aria-current");
-  }
-  sidebarNavCookieBtnEl?.classList.toggle("is-active", isCookie);
-  if (sidebarNavCookieBtnEl) {
-    if (isCookie) sidebarNavCookieBtnEl.setAttribute("aria-current", "page");
-    else sidebarNavCookieBtnEl.removeAttribute("aria-current");
-  }
   if (tabPanelRoutesEl) tabPanelRoutesEl.hidden = isCookie;
   if (tabPanelCookieEl) tabPanelCookieEl.hidden = !isCookie;
-  if (headerTabTitleEl) headerTabTitleEl.textContent = isCookie ? "Cookie" : "Routes";
-  if (headerTabIconEl) {
-    headerTabIconEl.setAttribute("data-icon", isCookie ? "cookie" : "route");
-    headerTabIconEl.innerHTML = icon(isCookie ? "cookie" : "route");
-  }
+  syncExtensionChromeUi();
   if (isCookie) {
     hideLoginModal();
     appShellEl?.classList.remove("shell--auth-locked");
@@ -1547,12 +1351,18 @@ function applySessionReadyFromStatus(data) {
 }
 
 function hideLoginModal() {
+  authGateController?.close();
   if (extensionLoginModal) extensionLoginModal.hidden = true;
   if (sessionReadyCache || activeNavTab === "cookie") {
     appShellEl?.classList.remove("shell--auth-locked");
   }
-  setLoginBusy(false);
-  clearLoginMessage();
+  loginBusyState = false;
+  loginErrorText = "";
+  loginDiagText = "";
+  loginStatusBannerText = "";
+  loginBannerProbeSeq += 1;
+  loginDiagProbeSeq += 1;
+  syncAuthGateModalUi();
 }
 
 function dismissLoginModal() {
@@ -1563,9 +1373,51 @@ function dismissLoginModal() {
   done?.(false);
 }
 
+function ensureE0001PopupP0003SsoBar(p0003Status) {
+  const modal = document.getElementById("extension-login-modal");
+  if (!modal) return;
+  const card = modal.querySelector(".hub-auth-card") || modal.firstElementChild;
+  if (!card) return;
+  let bar = document.getElementById("e0001-popup-p0003-sso-bar");
+  const show = Boolean(p0003Status?.hasP0003Account && !p0003Status?.blocked8xxx);
+  if (!show) {
+    if (bar) bar.hidden = true;
+    return;
+  }
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "e0001-popup-p0003-sso-bar";
+    bar.style.cssText =
+      "margin-top:10px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.16);display:flex;flex-direction:column;gap:6px;";
+    bar.innerHTML =
+      '<button type="button" id="e0001-popup-p0003-sso-btn" style="width:100%;height:34px;border-radius:8px;border:1px solid rgba(99,102,241,0.45);background:rgba(99,102,241,0.16);color:#c7d2fe;font-size:12px;font-weight:600;cursor:pointer;"></button>';
+    card.appendChild(bar);
+    const btn = document.getElementById("e0001-popup-p0003-sso-btn");
+    btn?.addEventListener("click", () => {
+      if (loginInFlight) return;
+      setLoginBusy(true, "Signing in from P0003…");
+      chrome.runtime.sendMessage({ type: "E0001_AUTH_SIGN_IN_WITH_P0003" }, (res) => {
+        const err = chrome.runtime.lastError;
+        if (err || !res?.ok) {
+          setLoginBusy(false);
+          showLoginMessage(err?.message || res?.error || "Could not sign in with P0003 account.");
+          return;
+        }
+        completeLoginSuccess(res, res.userLoginId || res.userEmail || "P0003");
+      });
+    });
+  }
+  bar.hidden = false;
+  const btn = document.getElementById("e0001-popup-p0003-sso-btn");
+  if (btn) {
+    const label = p0003Status.displayLabel || p0003Status.accountEmail || "P0003";
+    btn.textContent = `Continue with P0003 (${label})`;
+  }
+}
+
 function showLoginModal() {
   return new Promise((resolve) => {
-    if (!extensionLoginModal || !extensionLoginForm) {
+    if (!extensionLoginModal) {
       resolve(false);
       return;
     }
@@ -1574,18 +1426,39 @@ function showLoginModal() {
       return;
     }
     loginModalResolver = resolve;
-    setLoginMode("signin");
-    if (extensionLoginError) {
-      extensionLoginError.hidden = true;
-      extensionLoginError.textContent = "";
-    }
-    extensionLoginModal.hidden = false;
+    loginMode = "signin";
+    loginErrorText = "";
+    loginDiagText = "";
+    loginStatusBannerText = "";
+    syncAuthGateModalUi();
+    authGateController?.open();
     appShellEl?.classList.add("shell--auth-locked");
-    window.setTimeout(() => extensionLoginEmail?.focus(), 50);
+    chrome.runtime.sendMessage({ type: "E0001_AUTH_P0003_STATUS" }, (p0003) => {
+      if (!chrome.runtime.lastError && p0003) {
+        ensureE0001PopupP0003SsoBar(p0003);
+      }
+    });
+    const bannerSeq = ++loginBannerProbeSeq;
+    void probeExtensionMaintenanceBanner()
+      .then((status) => {
+        if (
+          bannerSeq !== loginBannerProbeSeq ||
+          extensionLoginModal.hidden ||
+          !status?.outage ||
+          !status.message
+        ) {
+          return;
+        }
+        loginStatusBannerText = status.message;
+        syncAuthGateModalUi();
+      })
+      .catch(() => {});
   });
 }
 
 let loginInFlight = false;
+let loginDiagProbeSeq = 0;
+let loginBannerProbeSeq = 0;
 let adoptLoginFromStorage = null;
 
 const STORAGE_IDENTITY = "e0001-hub-identity-v1";
@@ -1597,30 +1470,48 @@ const STORAGE_LAST_ROUTE_PULL = "e0001-last-route-pull";
 const HUB_SIGNIN_FAILED_MESSAGE = "Sign-in failed. Please try again.";
 
 function clearLoginMessage() {
-  if (!extensionLoginError) return;
-  extensionLoginError.hidden = true;
-  extensionLoginError.textContent = "";
+  loginDiagProbeSeq += 1;
+  loginErrorText = "";
+  loginDiagText = "";
+  syncAuthGateModalUi();
 }
 
 function setLoginBusy(busy, label) {
-  if (extensionLoginSubmit) extensionLoginSubmit.disabled = busy;
-  if (extensionLoginProgress) extensionLoginProgress.hidden = !busy;
+  loginBusyState = Boolean(busy);
+  if (label) loginBusyLabel = label;
   if (busy) {
-    clearLoginMessage();
-    if (extensionLoginProgressLabel && label) {
-      extensionLoginProgressLabel.textContent = label;
-    }
+    loginDiagProbeSeq += 1;
+    loginErrorText = "";
+    loginDiagText = "";
   }
+  syncAuthGateModalUi();
 }
 
 function showLoginMessage(text) {
   if (loginInFlight) return;
-  setLoginBusy(false);
-  if (!extensionLoginError) return;
+  loginBusyState = false;
   const raw = text == null ? "" : text;
   const message = String(raw).trim() === "" ? "" : formatAuthGateError(raw, loginMode);
-  extensionLoginError.textContent = message;
-  extensionLoginError.hidden = !message;
+  loginErrorText = message;
+  loginDiagText = "";
+  syncAuthGateModalUi();
+  if (message && shouldProbeExtensionHubAuth(message)) {
+    const seq = ++loginDiagProbeSeq;
+    loginDiagText = "Checking hub-api vs api.infi28.com…";
+    syncAuthGateModalUi();
+    void probeExtensionHubEndpoints()
+      .then((diag) => {
+        if (seq !== loginDiagProbeSeq || !loginErrorText) return;
+        loginDiagText = diag.summary;
+        syncAuthGateModalUi();
+      })
+      .catch(() => {
+        if (seq === loginDiagProbeSeq) {
+          loginDiagText = "";
+          syncAuthGateModalUi();
+        }
+      });
+  }
 }
 
 function identityIsLive(identity) {
@@ -1632,6 +1523,37 @@ function applyIdentitySession(identity, auth = null) {
   if (!src) return false;
   sessionReadyCache = true;
   initialAuthPromptDone = true;
+  const idClaims = identity?.access_token ? userProfileFieldsFromAuthUser(null, identity.access_token) : {};
+  const authClaims = auth?.access_token ? userProfileFieldsFromAuthUser(null, auth.access_token) : {};
+  const loginId = hubWorkspaceIdentityLabel({
+    loginId:
+      identity?.user_login_id ||
+      idClaims.user_login_id ||
+      auth?.user_login_id ||
+      authClaims.user_login_id ||
+      "",
+    contactEmail: identity?.user_email_label || idClaims.user_email_label || auth?.user_email_label || "",
+    authEmail: identity?.user_email || auth?.user_email || src.user_email || "",
+  });
+  const fullName =
+    identity?.user_full_name ||
+    idClaims.user_full_name ||
+    auth?.user_full_name ||
+    authClaims.user_full_name ||
+    "";
+  const emailLabel =
+    identity?.user_email_label ||
+    idClaims.user_email_label ||
+    auth?.user_email_label ||
+    authClaims.user_email_label ||
+    hubDisplayEmail({ authEmail: identity?.user_email || auth?.user_email || src.user_email || "" });
+  const displayLabel =
+    identity?.user_display_label ||
+    idClaims.user_display_label ||
+    fullName ||
+    loginId ||
+    emailLabel ||
+    "";
   applyHeaderUserFromStatus({
     sessionReady: true,
     hasJwt: true,
@@ -1639,14 +1561,16 @@ function applyIdentitySession(identity, auth = null) {
     userId: src.user_id || "",
     dataUserId: auth?.user_id || "",
     hubIdentityUserId: identity?.user_id || "",
-    userEmail: identity?.user_email_label || identity?.user_email || auth?.user_email || "",
-    userDisplayLabel:
-      identity?.user_display_label || identity?.user_login_id || src.user_email || "",
-    userLoginId: identity?.user_login_id || "",
-    userRole: src.user_role || "",
-    userProvider: src.user_provider || "",
-    userCreatedAt: src.user_created_at || "",
-    userLastSignInAt: src.user_last_sign_in_at || "",
+    userEmail: emailLabel,
+    userDisplayLabel: displayLabel,
+    userLoginId: loginId,
+    userFullName: fullName,
+    userPhone: identity?.user_phone || idClaims.user_phone || auth?.user_phone || authClaims.user_phone || "",
+    userRole: src.user_role || idClaims.user_role || authClaims.user_role || "",
+    userProvider: src.user_provider || idClaims.user_provider || authClaims.user_provider || "",
+    userCreatedAt: src.user_created_at || idClaims.user_created_at || authClaims.user_created_at || "",
+    userLastSignInAt:
+      src.user_last_sign_in_at || idClaims.user_last_sign_in_at || authClaims.user_last_sign_in_at || "",
   });
   updateAuthChrome(true);
   return true;
@@ -1664,12 +1588,30 @@ function readStoredHubIdentity() {
 }
 
 function successFromIdentity(identity, extra = {}) {
+  const claims = identity?.access_token ? userProfileFieldsFromAuthUser(null, identity.access_token) : {};
+  const loginId = hubWorkspaceIdentityLabel({
+    loginId: identity?.user_login_id || claims.user_login_id || "",
+    contactEmail: identity?.user_email_label || claims.user_email_label || "",
+    authEmail: identity?.user_email || "",
+  });
+  const emailLabel =
+    identity?.user_email_label ||
+    claims.user_email_label ||
+    hubDisplayEmail({ authEmail: identity?.user_email || "" });
+  const displayLabel =
+    identity?.user_display_label ||
+    claims.user_display_label ||
+    identity?.user_full_name ||
+    claims.user_full_name ||
+    loginId ||
+    emailLabel ||
+    "";
   return {
     ok: true,
     adopted: true,
-    userEmail: identity?.user_email_label || identity?.user_email || "",
-    userDisplayLabel: identity?.user_display_label || identity?.user_login_id || "",
-    userLoginId: identity?.user_login_id || null,
+    userEmail: emailLabel,
+    userDisplayLabel: displayLabel,
+    userLoginId: loginId || null,
     userId: identity?.user_id || null,
     ...extra,
   };
@@ -1681,21 +1623,33 @@ function completeLoginSuccess(res, login) {
   sessionReadyCache = true;
   initialAuthPromptDone = true;
   updateAuthChrome(true);
-  if (extensionLoginPassword) extensionLoginPassword.value = "";
+  const pwEl = document.getElementById("extension-login-password");
+  if (pwEl instanceof HTMLInputElement) {
+    pwEl.value = "";
+    pwEl.dispatchEvent(new Event("input", { bubbles: true }));
+  }
   const done = loginModalResolver;
   loginModalResolver = null;
   done?.(true);
+  const signedInLabel =
+    hubWorkspaceIdentityLabel({
+      loginId: res.userLoginId || login,
+      contactEmail: res.userEmail,
+      authEmail: res.userEmail,
+    }) ||
+    res.userDisplayLabel ||
+    login;
+  const displayNoticeLabel =
+    res.userDisplayLabel && !isHubTechnicalAuthEmail(res.userDisplayLabel)
+      ? res.userDisplayLabel
+      : signedInLabel;
   const warnText = res.warning ? formatAuthGateError(res.warning, loginMode) : "";
   if (warnText && warnText !== HUB_SIGNIN_FAILED_MESSAGE) {
     showToast(`Signed in (Hub). ${warnText}`, "warn", 6000);
   } else {
-    showToast(
-      `Signed in as ${res.userDisplayLabel || res.userLoginId || login}`,
-      "success",
-      3200,
-    );
+    showToast(`Signed in as ${displayNoticeLabel}`, "success", 3200);
   }
-  pushTabActivity(`Signed in as ${res.userDisplayLabel || res.userLoginId || login}`);
+  pushTabActivity(`Signed in as ${displayNoticeLabel}`);
   pullCloudRoutesThenPaint();
 }
 
@@ -1745,15 +1699,9 @@ function submitExtensionLogin(login, password, mode = "signin", contactEmail = "
 
     const runDirectPopupAuthFallback = () => {
       setDirectModeActive(true);
-      void readStoredHubIdentity().then(({ identity }) => {
-        if (identityIsLive(identity)) {
-          finish(successFromIdentity(identity));
-          return;
-        }
-        void signInDirectInPopupFallback(login, password, mode)
-          .then((fallbackRes) => finish(fallbackRes))
-          .catch((fallbackErr) => finish({ ok: false, error: formatSyncError(fallbackErr) }));
-      });
+      void signInDirectInPopupFallback(login, password, mode)
+        .then((fallbackRes) => finish(fallbackRes))
+        .catch((fallbackErr) => finish({ ok: false, error: formatSyncError(fallbackErr) }));
     };
 
     const send = (attempt) => {
@@ -1782,13 +1730,64 @@ function submitExtensionLogin(login, password, mode = "signin", contactEmail = "
   });
 }
 
+async function waitForPendingDirectDataAuth(timeoutMs = 8_000) {
+  if (!directDataPendingPromise) return null;
+  let timer = null;
+  try {
+    const res = await Promise.race([
+      directDataPendingPromise,
+      new Promise((resolve) => {
+        timer = window.setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+    return res?.session || null;
+  } catch {
+    return null;
+  } finally {
+    if (timer) window.clearTimeout(timer);
+  }
+}
+
+function mergeResolvedProfileIntoSession(session, profile) {
+  if (!session || !profile) return session;
+  return {
+    ...session,
+    ...(profile.userLoginId ? { user_login_id: profile.userLoginId } : {}),
+    ...(profile.userDisplayLabel ? { user_display_label: profile.userDisplayLabel } : {}),
+    ...(profile.userFullName ? { user_full_name: profile.userFullName } : {}),
+    ...(profile.userEmailLabel ? { user_email_label: profile.userEmailLabel } : {}),
+    ...(profile.userPhone ? { user_phone: profile.userPhone } : {}),
+    user_role: profile.userRole,
+    user_provider: profile.userProvider,
+    user_created_at: profile.userCreatedAt,
+    user_last_sign_in_at: profile.userLastSignInAt,
+  };
+}
+
 async function pullCloudRoutesDirectFromPopup(authOverride = null) {
+  let rawAuth = authOverride || null;
   try {
     const stored = await chrome.storage.local.get([STORAGE_AUTH, STORAGE_BINDINGS]);
-    const rawAuth = authOverride || stored?.[STORAGE_AUTH] || null;
+    rawAuth = rawAuth || stored?.[STORAGE_AUTH] || null;
+    if ((!rawAuth?.access_token || isJwtExpired(rawAuth)) && directDataPendingPromise) {
+      const pendingSession = await waitForPendingDirectDataAuth();
+      if (pendingSession?.access_token) rawAuth = pendingSession;
+    }
     const auth = rawAuth ? await refreshAuthIfNeeded(rawAuth, STORAGE_AUTH) : null;
     if (!auth?.supabase_url || !auth?.supabase_anon_key || !auth?.access_token || isJwtExpired(auth)) {
-      return { ok: false, error: "Session is not ready for cloud routes." };
+      const errMsg = "Data Box session is not ready for cloud routes.";
+      const pullErrState = {
+        at: new Date().toISOString(),
+        ok: false,
+        count: 0,
+        source: "direct:popup",
+        userId: null,
+        error: errMsg,
+      };
+      lastRoutePullState = pullErrState;
+      await chrome.storage.local.set({ [STORAGE_LAST_ROUTE_PULL]: pullErrState }).catch(() => null);
+      renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
+      return { ok: false, error: errMsg };
     }
     const base = String(auth.supabase_url).replace(/\/$/, "");
     const fetchWithBudget = async (url, init) => {
@@ -1855,50 +1854,78 @@ async function pullCloudRoutesDirectFromPopup(authOverride = null) {
         canManage: Boolean(row.can_manage ?? row.access_role !== "member"),
       });
     }
+    const pullOkState = {
+      at: new Date().toISOString(),
+      ok: true,
+      count: merged.length,
+      source: `${source}:popup`,
+      userId: auth.user_id ?? null,
+      error: null,
+    };
+    lastRoutePullState = pullOkState;
     await chrome.storage.local.set({
       [STORAGE_BINDINGS]: merged,
-      [STORAGE_LAST_ROUTE_PULL]: {
-        at: new Date().toISOString(),
-        ok: true,
-        count: merged.length,
-        source: `${source}:popup`,
-        userId: auth.user_id ?? null,
-        error: null,
-      },
+      [STORAGE_LAST_ROUTE_PULL]: pullOkState,
     });
     await hydrateRoutesFromStorage();
     return { ok: true, count: merged.length };
   } catch (err) {
-    return { ok: false, error: formatSyncError(err) };
+    const errMsg = formatSyncError(err);
+    const pullErrState = {
+      at: new Date().toISOString(),
+      ok: false,
+      count: 0,
+      source: "direct:popup",
+      userId: rawAuth?.user_id ?? null,
+      error: errMsg,
+    };
+    lastRoutePullState = pullErrState;
+    await chrome.storage.local.set({ [STORAGE_LAST_ROUTE_PULL]: pullErrState }).catch(() => null);
+    renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
+    return { ok: false, error: errMsg };
   }
 }
 
 async function signInDirectInPopupFallback(login, password, mode = "signin") {
   const { identity, data, dataError, dataPending } = await signInWorkspaceDual(login, password, mode);
+  lastBindings = [];
+  lastBindingStatus = {};
+  lastVaultOnServer = {};
+  lastNoteSyncedAtByNoteId = {};
+  lastRouteUserActivityByKey = {};
+  lastRoutePullState = null;
+  selectedNoteId = null;
+  selectedNoteIds.clear();
+  currentDataUserId = data?.user_id || "";
+  if (!data) {
+    await chrome.storage.local.remove([
+      STORAGE_AUTH,
+      STORAGE_BINDINGS,
+      STORAGE_BINDING_STATUS,
+      STORAGE_SELECTED_BINDING,
+      STORAGE_LAST_ROUTE_PULL,
+    ]);
+  } else {
+    await chrome.storage.local.remove([
+      STORAGE_BINDINGS,
+      STORAGE_BINDING_STATUS,
+      STORAGE_SELECTED_BINDING,
+      STORAGE_LAST_ROUTE_PULL,
+    ]);
+  }
   const writes = { [STORAGE_IDENTITY]: identity };
   if (data) writes[STORAGE_AUTH] = data;
   await chrome.storage.local.set(writes);
   applyIdentitySession(identity, data);
+  renderBindingsTable([], {}, {});
 
   void resolveHubUserModalProfile(identity, data)
     .then(async (profile) => {
       if (!profile) return;
-      const nextIdentity = {
-        ...identity,
-        user_role: profile.userRole,
-        user_provider: profile.userProvider,
-        user_created_at: profile.userCreatedAt,
-        user_last_sign_in_at: profile.userLastSignInAt,
-      };
+      const nextIdentity = mergeResolvedProfileIntoSession(identity, profile);
       const nextWrites = { [STORAGE_IDENTITY]: nextIdentity };
       if (data) {
-        nextWrites[STORAGE_AUTH] = {
-          ...data,
-          user_role: profile.userRole,
-          user_provider: profile.userProvider,
-          user_created_at: profile.userCreatedAt,
-          user_last_sign_in_at: profile.userLastSignInAt,
-        };
+        nextWrites[STORAGE_AUTH] = mergeResolvedProfileIntoSession(data, profile);
       }
       await chrome.storage.local.set(nextWrites);
       applyIdentitySession(nextIdentity, nextWrites[STORAGE_AUTH] || data);
@@ -1906,36 +1933,62 @@ async function signInDirectInPopupFallback(login, password, mode = "signin") {
     .catch(() => null);
 
   if (dataPending) {
-    void dataPending
-      .then(async ({ session: pendingData }) => {
-        if (!pendingData) return;
+    const trackedPending = dataPending
+      .then(async ({ session: pendingData, error: pendingError }) => {
+        if (!pendingData) {
+          const errMsg = pendingError || "Data Box session failed — re-link or sign in again.";
+          const pullErrState = {
+            at: new Date().toISOString(),
+            ok: false,
+            count: 0,
+            source: "auth:dataPending",
+            userId: null,
+            error: errMsg,
+          };
+          lastRoutePullState = pullErrState;
+          await chrome.storage.local.set({ [STORAGE_LAST_ROUTE_PULL]: pullErrState }).catch(() => null);
+          renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
+          if (pendingError) showToast(formatAuthGateError(pendingError), "warn", 6000);
+          return { session: null, error: pendingError };
+        }
+        currentDataUserId = pendingData.user_id || "";
+        await chrome.storage.local.set({ [STORAGE_AUTH]: pendingData });
+        applyIdentitySession(identity, pendingData);
+        await pullCloudRoutesDirectFromPopup(pendingData);
         const pendingProfile = await resolveHubUserModalProfile(identity, pendingData).catch(() => null);
-        const storedData = pendingProfile
-          ? {
-              ...pendingData,
-              user_role: pendingProfile.userRole,
-              user_provider: pendingProfile.userProvider,
-              user_created_at: pendingProfile.userCreatedAt,
-              user_last_sign_in_at: pendingProfile.userLastSignInAt,
-            }
-          : pendingData;
-        await chrome.storage.local.set({ [STORAGE_AUTH]: storedData });
-        await pullCloudRoutesDirectFromPopup(storedData);
+        if (pendingProfile) {
+          const storedData = mergeResolvedProfileIntoSession(pendingData, pendingProfile);
+          await chrome.storage.local.set({ [STORAGE_AUTH]: storedData });
+          applyIdentitySession(identity, storedData);
+        }
+        return { session: pendingData, error: null };
       })
-      .catch(() => null);
-  } else if (data) {
-    void pullCloudRoutesDirectFromPopup(data);
+      .catch(() => ({ session: null, error: null }))
+      .finally(() => {
+        if (directDataPendingPromise === trackedPending) {
+          directDataPendingPromise = null;
+        }
+      });
+    directDataPendingPromise = trackedPending;
+  } else {
+    directDataPendingPromise = null;
+    if (data) void pullCloudRoutesDirectFromPopup(data);
   }
 
   return {
     ok: true,
     directFallback: true,
-    userEmail: identity.user_email,
+    userEmail:
+      identity.user_email_label || hubDisplayEmail({ authEmail: identity.user_email }) || "",
     userLoginId: identity.user_login_id || null,
     userDisplayLabel:
-      identity.user_display_label || identity.user_login_id || identity.user_email || "",
+      identity.user_display_label ||
+      identity.user_login_id ||
+      identity.user_email_label ||
+      hubDisplayEmail({ authEmail: identity.user_email }) ||
+      "",
     userId: identity.user_id,
-    warning: data
+    warning: data || (dataPending && !dataError)
       ? null
       : dataError ||
         "Signed in on Tool Hub. Cookie cloud sync needs Data Box when the project is active.",
@@ -1962,10 +2015,13 @@ async function hydrateSessionFromStorage() {
 function hydrateRoutesFromStorage() {
   return new Promise((resolve) => {
     chrome.storage.local.get(
-      [STORAGE_BINDINGS, STORAGE_BINDING_STATUS, STORAGE_SELECTED_BINDING],
+      [STORAGE_BINDINGS, STORAGE_BINDING_STATUS, STORAGE_SELECTED_BINDING, STORAGE_LAST_ROUTE_PULL],
       (items) => {
         const list = Array.isArray(items?.[STORAGE_BINDINGS]) ? items[STORAGE_BINDINGS] : [];
         lastBindings = list;
+        if (items?.[STORAGE_LAST_ROUTE_PULL] !== undefined) {
+          lastRoutePullState = items[STORAGE_LAST_ROUTE_PULL] ?? null;
+        }
         lastBindingStatus =
           items?.[STORAGE_BINDING_STATUS] && typeof items[STORAGE_BINDING_STATUS] === "object"
             ? items[STORAGE_BINDING_STATUS]
@@ -2346,24 +2402,24 @@ async function syncSingleBindingSmart(binding) {
 }
 
 function setNewRouteModalStatus(text = "", isError = false) {
-  if (!routeNewStatusEl) return;
-  const msg = String(text ?? "").trim();
-  routeNewStatusEl.hidden = !msg;
-  routeNewStatusEl.textContent = msg;
-  routeNewStatusEl.style.color = isError ? "#fca5a5" : "#a7f3d0";
+  routeNewModalController?.setStatus(text, isError);
 }
 
 function closeNewRouteModal() {
-  if (!routeNewModalEl) return;
-  routeNewModalEl.hidden = true;
   pendingNewRouteDraft = null;
   pendingNewRouteAuth = null;
-  setNewRouteModalStatus("");
-  if (routeNewSubmitBtnEl) {
-    routeNewSubmitBtnEl.disabled = false;
-    routeNewSubmitBtnEl.textContent = "Save";
-  }
+  routeNewModalController?.close();
 }
+
+routeNewModalController = mountHubExtensionNewRouteModal(routeNewModalEl, {
+  onClose: () => {
+    pendingNewRouteDraft = null;
+    pendingNewRouteAuth = null;
+  },
+  onSubmit: ({ title, domain }) => {
+    void runSubmitNewRouteModal(title, domain);
+  },
+});
 
 async function openNewRouteModalFromActiveSession() {
   if (createSessionRouteInFlight || bulkRouteOpInFlight) return;
@@ -2410,70 +2466,47 @@ async function openNewRouteModalFromActiveSession() {
 
     pendingNewRouteDraft = draft;
     pendingNewRouteAuth = auth;
-    if (routeNewTitleHeadingEl) {
-      routeNewTitleHeadingEl.textContent = draft.existingBinding
-        ? "Update Existing Cloud Route"
-        : "New Cloud Route";
+    const parts = [
+      draft.platformLabel || draft.host || "Site",
+      `${draft.cookieCount ?? 0} cookies`,
+    ];
+    if (draft.accountIdentity) parts.push(draft.accountIdentity);
+    if (draft.existingBinding) {
+      parts.push("Matches existing route — Save updates & syncs");
+    } else {
+      parts.push("Click Save to create & sync");
     }
-    if (routeNewTitleInputEl) routeNewTitleInputEl.value = draft.noteTitle || "";
-    if (routeNewDomainInputEl) routeNewDomainInputEl.value = draft.canonicalDomain || "";
-    if (routeNewDetectedMetaEl) {
-      const parts = [
-        draft.platformLabel || draft.host || "Site",
-        `${draft.cookieCount ?? 0} cookies`,
-      ];
-      if (draft.accountIdentity) parts.push(draft.accountIdentity);
-      if (draft.existingBinding) {
-        parts.push("Matches existing route — Save updates & syncs");
-      } else {
-        parts.push("Click Save to create & sync");
-      }
-      routeNewDetectedMetaEl.textContent = parts.join(" · ");
-      routeNewDetectedMetaEl.classList.toggle(
-        "route-new-detected-meta--existing",
-        Boolean(draft.existingBinding),
-      );
-    }
-    setNewRouteModalStatus("");
-    if (routeNewSubmitBtnEl) {
-      routeNewSubmitBtnEl.disabled = false;
-      routeNewSubmitBtnEl.textContent = "Save";
-    }
-    if (routeNewModalEl) {
-      routeNewModalEl.hidden = false;
-      window.setTimeout(() => {
-        routeNewTitleInputEl?.focus();
-        routeNewTitleInputEl?.select();
-      }, 0);
-    }
+    routeNewModalController?.open({
+      heading: draft.existingBinding ? "Update Existing Cloud Route" : "New Cloud Route",
+      detectedMeta: parts.join(" · "),
+      isExistingMatch: Boolean(draft.existingBinding),
+      title: draft.noteTitle || "",
+      domain: draft.canonicalDomain || "",
+    });
   } finally {
     createSessionRouteInFlight = false;
     syncRouteToolbarUi();
   }
 }
 
-async function runSubmitNewRouteModal(event) {
-  event?.preventDefault?.();
+async function runSubmitNewRouteModal(rawTitle, rawDomain) {
   if (!pendingNewRouteDraft || !pendingNewRouteAuth || createSessionRouteInFlight) return;
-  const editedTitle = String(routeNewTitleInputEl?.value ?? "").trim();
-  const editedDomain = String(routeNewDomainInputEl?.value ?? "").trim();
+  const editedTitle = String(rawTitle ?? "").trim();
+  const editedDomain = String(rawDomain ?? "").trim();
   if (!editedTitle) {
     setNewRouteModalStatus("Enter a route title before saving.", true);
-    routeNewTitleInputEl?.focus();
+    document.getElementById("route-new-title-input")?.focus();
     return;
   }
   if (!editedDomain) {
     setNewRouteModalStatus("Enter a target domain (e.g. .flow.google.com).", true);
-    routeNewDomainInputEl?.focus();
+    document.getElementById("route-new-domain-input")?.focus();
     return;
   }
 
   createSessionRouteInFlight = true;
   syncRouteToolbarUi();
-  if (routeNewSubmitBtnEl) {
-    routeNewSubmitBtnEl.disabled = true;
-    routeNewSubmitBtnEl.textContent = "Saving...";
-  }
+  routeNewModalController?.setBusy(true);
   setNewRouteModalStatus("Saving route & syncing cookies to Cloud Vault...");
 
   try {
@@ -2505,11 +2538,8 @@ async function runSubmitNewRouteModal(event) {
     });
 
     if (!res?.ok) {
+      routeNewModalController?.setBusy(false);
       setNewRouteModalStatus(res?.error || "Unable to save cloud route.", true);
-      if (routeNewSubmitBtnEl) {
-        routeNewSubmitBtnEl.disabled = false;
-        routeNewSubmitBtnEl.textContent = "Save";
-      }
       pushTabActivity(`New route failed: ${res?.error || "unknown"}`);
       return;
     }
@@ -2542,27 +2572,10 @@ async function runSubmitNewRouteModal(event) {
     refresh(null, { requestTool: false, light: true });
   } finally {
     createSessionRouteInFlight = false;
+    routeNewModalController?.setBusy(false);
     syncRouteToolbarUi();
   }
 }
-
-routeNewSessionBtnEl?.addEventListener("click", () => {
-  void openNewRouteModalFromActiveSession();
-});
-routeNewFormEl?.addEventListener("submit", (event) => {
-  void runSubmitNewRouteModal(event);
-});
-routeNewCancelBtnEl?.addEventListener("click", closeNewRouteModal);
-routeNewCloseBtnEl?.addEventListener("click", closeNewRouteModal);
-routeNewModalEl?.addEventListener("click", (event) => {
-  if (event.target === routeNewModalEl) closeNewRouteModal();
-});
-routeBulkSyncBtnEl?.addEventListener("click", () => {
-  void runBulkSyncSelectedRoutes();
-});
-routeBulkLoadBtnEl?.addEventListener("click", () => {
-  void runBulkLoadSelectedRoutes();
-});
 
 function openSiteForDomain(domain) {
   if (!domain) return;
@@ -2637,33 +2650,13 @@ function buildCookiePlatformOptions(sites) {
     .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
 }
 
-function renderCookieFilterDropdown(container, search = "") {
-  renderSharedFilterDropdown(container, search, {
-    key: container.dataset.cookieFilter,
-    defs: COOKIE_FILTER_DEFS,
-    state: cookieFilters,
-    attrName: "data-cookie-filter",
-    onSelect: () => {
-      cookieJarPageIndex = 0;
-      renderCookieJarTable();
-    },
-  });
-}
-
 function syncCookieDynamicFilterOptions(sites) {
   const nextPlatforms = buildCookiePlatformOptions(sites);
   const def = COOKIE_FILTER_DEFS.platform;
-  const prevValues = def.options.map((o) => o.value).join("\0");
-  const nextValues = nextPlatforms.map((o) => o.value).join("\0");
   def.options = nextPlatforms;
   if (cookieFilters.platform !== "all") {
     const valid = new Set(nextPlatforms.map((o) => o.value));
     if (!valid.has(cookieFilters.platform)) cookieFilters.platform = "all";
-  }
-  if (prevValues !== nextValues) {
-    document
-      .querySelectorAll('.cookie-filter-dd[data-cookie-filter="platform"]')
-      .forEach((el) => renderCookieFilterDropdown(el));
   }
 }
 
@@ -2722,14 +2715,42 @@ function cookieSiteMatchesFilters(site) {
 }
 
 function updateCookieJarPager(totalItems) {
-  if (!cookieJarPagerEl || !cookiePageMetaEl || !cookiePagePrevBtn || !cookiePageNextBtn) return;
+  if (!cookieJarPagerEl) return;
   const pageCount = Math.max(1, Math.ceil(totalItems / MAX_VISIBLE_COOKIE_ROWS));
   if (cookieJarPageIndex >= pageCount) cookieJarPageIndex = Math.max(0, pageCount - 1);
   const startIdx = totalItems > 0 ? cookieJarPageIndex * MAX_VISIBLE_COOKIE_ROWS + 1 : 0;
   const endIdx = Math.min(totalItems, (cookieJarPageIndex + 1) * MAX_VISIBLE_COOKIE_ROWS);
-  cookiePageMetaEl.textContent = `Page ${cookieJarPageIndex + 1} of ${pageCount} · Showing ${startIdx}-${endIdx} of ${totalItems}`;
-  cookiePagePrevBtn.disabled = cookieJarPageIndex <= 0;
-  cookiePageNextBtn.disabled = cookieJarPageIndex >= pageCount - 1;
+  const pagerProps = {
+    pageIndex: cookieJarPageIndex,
+    totalPages: pageCount,
+    rangeStart: startIdx,
+    rangeEnd: endIdx,
+    totalCount: totalItems,
+    pageSize: MAX_VISIBLE_COOKIE_ROWS,
+    ariaLabel: "Cookie pages",
+    prevButtonId: "cookie-page-prev",
+    nextButtonId: "cookie-page-next",
+    labelElementId: "cookie-page-label",
+    onPrev: () => {
+      if (cookieJarPageIndex <= 0) return;
+      cookieJarPageIndex -= 1;
+      renderCookieJarTable();
+    },
+    onNext: () => {
+      if (cookieJarPageIndex >= pageCount - 1) return;
+      cookieJarPageIndex += 1;
+      renderCookieJarTable();
+    },
+    onGoPage: (nextIdx) => {
+      cookieJarPageIndex = Math.max(0, Math.min(pageCount - 1, nextIdx));
+      renderCookieJarTable();
+    },
+  };
+  if (!cookiePagerController) {
+    cookiePagerController = mountHubExtensionTablePager(cookieJarPagerEl, pagerProps);
+  } else {
+    cookiePagerController.update(pagerProps);
+  }
 }
 
 function formatSiteMaxExpiryLabel(site) {
@@ -2779,92 +2800,141 @@ function formatCompactSsoScopeLabel(site) {
   return firstSegment.length <= 10 ? firstSegment : `${site.scopes.length} SSO`;
 }
 
-function cookieSiteMarkerHtml(site) {
-  const brand = siteIcon(site.domain);
-  const tone = site.isActiveTab
-    ? "source"
-    : site.isOpenTab
-      ? "ready"
-      : site.cookieCount > 0
-        ? "pending"
-        : "pending";
-  const title = brand?.label || site.domain || "Site";
-  const img = brand
-    ? `<img src="${escapeHtml(brand.src)}" alt="${escapeHtml(brand.label)}" loading="lazy" referrerpolicy="no-referrer" />`
-    : icon("cookie");
-  return `<span class="route-site-marker" title="${escapeHtml(title)}">${img}<span class="route-status-dot route-status-dot--${tone}"></span></span>`;
-}
-
-function cookieSiteStatusChipHtml(site) {
+function cookieSiteStatusDisplay(site) {
   if (site.isActiveTab) {
-    return renderRouteStatusChipHtml(
-      { label: "Active", tone: "ok", icon: "check", title: `Currently active tab (${site.domain})` },
-      icon,
-    );
+    return { label: "Active", tone: "ok", icon: "check", title: `Currently active tab (${site.domain})` };
   }
   if (site.isOpenTab) {
-    return renderRouteStatusChipHtml(
-      { label: "Open", tone: "ready", icon: "route", title: `Open in ${site.openTabCount || 1} browser tab(s)` },
-      icon,
-    );
+    return { label: "Open", tone: "ready", icon: "route", title: `Open in ${site.openTabCount || 1} browser tab(s)` };
   }
   if (site.cookieCount > 0) {
-    return renderRouteStatusChipHtml(
-      { label: "Stored", tone: "warn", icon: "vault", title: `${site.cookieCount} cookie(s) stored in browser jar` },
-      icon,
-    );
+    return { label: "Stored", tone: "warn", icon: "vault", title: `${site.cookieCount} cookie(s) stored in browser jar` };
   }
-  return renderRouteStatusChipHtml(
-    { label: "Clean", tone: "pending", icon: "clock", title: "0 cookies stored" },
-    icon,
-  );
+  return { label: "Clean", tone: "pending", icon: "clock", title: "0 cookies stored" };
+}
+
+function buildCookieFilterBarProps() {
+  const selCount = selectedCookieSites.size;
+  const activeFilterN = activeCookieFilterCount();
+  return {
+    search: {
+      id: "cookie-jar-search",
+      clearId: "cookie-jar-search-clear",
+      kbdId: "cookie-jar-search-kbd",
+      placeholder: "Search sites by domain, SSO family, cookie name...",
+      value: cookieFilters.query,
+      onChange: (next) => {
+        cookieFilters.query = next || "";
+        cookieJarPageIndex = 0;
+        renderCookieJarTable();
+      },
+    },
+    selectionBadge: {
+      id: "cookie-bulk-selection-badge",
+      selectedCount: selCount,
+    },
+    resultCount: {
+      id: "cookie-jar-count",
+      textId: "cookie-jar-count-text",
+      iconName: "cookie",
+      shown: lastCookieShownCount,
+      total: lastCookieTotalCount,
+      unitLabel: "sites",
+    },
+    filters: [
+      { key: "platform", attrName: "data-cookie-filter", extraClassName: "cookie-filter-dd", ...COOKIE_FILTER_DEFS.platform },
+      { key: "tab", attrName: "data-cookie-filter", extraClassName: "cookie-filter-dd", ...COOKIE_FILTER_DEFS.tab },
+      { key: "sso", attrName: "data-cookie-filter", extraClassName: "cookie-filter-dd", hidden: true, ...COOKIE_FILTER_DEFS.sso },
+      { key: "cookies", attrName: "data-cookie-filter", extraClassName: "cookie-filter-dd", hidden: true, ...COOKIE_FILTER_DEFS.cookies },
+    ],
+    filterValues: { ...cookieFilters },
+    onFilterChange: (key, value) => {
+      cookieFilters[key] = value || "all";
+      cookieJarPageIndex = 0;
+      renderCookieJarTable();
+    },
+    resetButton: {
+      id: "cookie-filter-reset-btn",
+      countId: "cookie-filter-reset-count",
+      activeCount: activeFilterN,
+      onReset: () => {
+        cookieFilters.query = "";
+        cookieFilters.platform = "all";
+        cookieFilters.tab = "all";
+        cookieFilters.sso = "all";
+        cookieFilters.cookies = "all";
+        cookieJarPageIndex = 0;
+        renderCookieJarTable();
+      },
+    },
+    bulkToolbarAriaLabel: "Bulk site cookie actions",
+    bulkActions: [
+      {
+        id: "cookie-bulk-import-btn",
+        className: "cookie-bulk-btn cookie-bulk-btn--import",
+        iconName: "save",
+        label: "Import",
+        title: "Import or update cookies from Cookie-Editor JSON or name=value header",
+        onClick: () => {
+          const firstSelected = selectedCookieSites.size === 1 ? [...selectedCookieSites][0] : "";
+          openCookieImportModal(firstSelected || activeTabDetectedDomain);
+        },
+      },
+      {
+        id: "cookie-bulk-clear-selected-btn",
+        labelId: "cookie-bulk-clear-selected-label",
+        className: "cookie-bulk-btn cookie-bulk-btn--danger",
+        iconName: "trash",
+        label: `Clear (${selCount})`,
+        disabled: clearSiteInFlight || selCount === 0,
+        title: "Select one or more sites in the table to clear their cookies & web storage",
+        onClick: () => {
+          void runBulkClearSelectedSites();
+        },
+      },
+      {
+        id: "cookie-bulk-clear-active-btn",
+        labelId: "cookie-bulk-clear-active-label",
+        className: "cookie-bulk-btn cookie-bulk-btn--active",
+        iconName: "bolt",
+        label: activeTabDetectedDomain ? "Clear" : "Clear Active",
+        disabled: clearSiteInFlight || !activeTabDetectedDomain,
+        title: activeTabDetectedDomain
+          ? `Clear all cookies & web storage for active tab (${activeTabDetectedDomain})`
+          : "Open a web tab to clear its cookies",
+        domainBadge: {
+          id: "cookie-bulk-clear-active-domain",
+          text: activeTabDetectedDomain || "",
+          hidden: !activeTabDetectedDomain,
+        },
+        onClick: () => {
+          void runClearSiteCookies(activeTabDetectedDomain);
+        },
+      },
+    ],
+  };
 }
 
 function syncCookieSelectAllAndBulkUi() {
-  if (cookieSelectAllEl) {
-    const domains = visibleCookieSiteDomains;
-    const selectedVisible = domains.filter((d) => selectedCookieSites.has(d));
-    cookieSelectAllEl.checked = domains.length > 0 && selectedVisible.length === domains.length;
-    cookieSelectAllEl.indeterminate =
-      selectedVisible.length > 0 && selectedVisible.length < domains.length;
-  }
-  if (cookieJarSearchClearEl) cookieJarSearchClearEl.hidden = !cookieFilters.query;
-  if (cookieJarSearchKbdEl) cookieJarSearchKbdEl.hidden = Boolean(cookieFilters.query);
-  const selCount = selectedCookieSites.size;
-  if (cookieBulkSelectionBadgeEl) {
-    cookieBulkSelectionBadgeEl.hidden = selCount === 0;
-    cookieBulkSelectionBadgeEl.textContent = `${selCount} selected`;
-  }
-  if (cookieBulkClearSelectedBtnEl) {
-    cookieBulkClearSelectedBtnEl.disabled = clearSiteInFlight || selCount === 0;
-  }
-  if (cookieBulkClearSelectedLabelEl) {
-    cookieBulkClearSelectedLabelEl.textContent = `Clear (${selCount})`;
-  }
-  if (cookieBulkClearActiveBtnEl) {
-    cookieBulkClearActiveBtnEl.disabled = clearSiteInFlight || !activeTabDetectedDomain;
-    cookieBulkClearActiveBtnEl.title = activeTabDetectedDomain
-      ? `Clear all cookies & web storage for active tab (${activeTabDetectedDomain})`
-      : "Open a web tab to clear its cookies";
-  }
-  if (cookieBulkClearActiveLabelEl) {
-    cookieBulkClearActiveLabelEl.textContent = activeTabDetectedDomain ? "Clear" : "Clear Active";
-  }
-  if (cookieBulkClearActiveDomainEl) {
-    cookieBulkClearActiveDomainEl.hidden = !activeTabDetectedDomain;
-    cookieBulkClearActiveDomainEl.textContent = activeTabDetectedDomain || "";
-  }
-  const activeFilterN = activeCookieFilterCount();
-  if (cookieFilterResetBtnEl) {
-    cookieFilterResetBtnEl.hidden = activeFilterN === 0;
-  }
-  if (cookieFilterResetCountEl) {
-    cookieFilterResetCountEl.textContent = String(activeFilterN);
+  const props = buildCookieFilterBarProps();
+  if (!cookieFilterBarController) {
+    cookieFilterBarController = mountHubExtensionFilterBar(cookieFilterBarRootEl, props);
+  } else {
+    cookieFilterBarController.update(props);
   }
 }
 
+const COOKIE_JAR_TABLE_COLUMNS = [
+  { key: "route", label: "Site", colClassName: "col-route", emoji: "🌐" },
+  { key: "status", label: "Status", colClassName: "col-status", emoji: "🚦" },
+  { key: "actions", label: "Actions", colClassName: "col-actions", emoji: "⚡" },
+  { key: "cookies", label: "Cookies", colClassName: "col-cookies", emoji: "🍪" },
+  { key: "sso", label: "Scope", colClassName: "col-sso", emoji: "🔗" },
+  { key: "loaded", label: "Expires", colClassName: "col-loaded", emoji: "⏱️" },
+];
+
 function renderCookieJarTable() {
-  if (!cookieJarBodyEl || !cookieJarEmptyEl) return;
+  if (!cookieJarTableWrapEl) return;
   syncCookieDynamicFilterOptions(cookieSiteItems);
   const filtered = cookieSiteItems.filter((site) => cookieSiteMatchesFilters(site));
 
@@ -2873,35 +2943,23 @@ function renderCookieJarTable() {
   const visible = filtered.slice(start, start + MAX_VISIBLE_COOKIE_ROWS);
   visibleCookieSiteDomains = visible.map((s) => s.domain);
 
-  renderHubResultCount(cookieJarCountEl, cookieJarCountTextEl, filtered.length, cookieSiteItems.length, "sites");
-  cookieJarTableWrapEl?.classList.toggle("table-wrap--max-five", visible.length > 0);
-  cookieJarBodyEl.innerHTML = "";
-  cookieJarEmptyEl.hidden = visible.length > 0;
+  renderHubResultCount(null, null, filtered.length, cookieSiteItems.length, "sites");
+  syncCookieSelectAllAndBulkUi();
 
-  if (!visible.length) {
-    cookieJarEmptyEl.innerHTML = cookieSiteItems.length
-      ? "No sites match your search or filters."
-      : "No cookies or open websites found in browser jar.";
-    syncCookieSelectAllAndBulkUi();
-    return;
-  }
+  const selectedVisible = visibleCookieSiteDomains.filter((d) => selectedCookieSites.has(d));
+  const allSelected =
+    visibleCookieSiteDomains.length > 0 && selectedVisible.length === visibleCookieSiteDomains.length;
+  const indeterminate =
+    selectedVisible.length > 0 && selectedVisible.length < visibleCookieSiteDomains.length;
 
-  visible.forEach((site, rowIndex) => {
-    const tr = document.createElement("tr");
+  const tableRows = visible.map((site) => {
     const isSelected = selectedCookieSites.has(site.domain);
-    tr.setAttribute("aria-selected", isSelected ? "true" : "false");
-    if (isSelected) tr.className = "row-selected";
-
-    const markerHtml = cookieSiteMarkerHtml(site);
-    const cookieSummaryHtml = [
-      `<span class="route-cookie"><span class="route-cookie-label">Jar</span><span class="route-cookie-count">${site.cookieCount}</span></span>`,
-      `<span class="cookies-sep" aria-hidden="true">·</span>`,
-      `<span class="route-cookie" title="${site.httpOnlyCount} HttpOnly cookie(s)"><span class="route-cookie-label">HO</span><span class="route-cookie-count">${site.httpOnlyCount}</span></span>`,
-    ].join("");
+    const brand = siteIcon(site.domain);
+    const dotTone = site.isActiveTab ? "source" : site.isOpenTab ? "ready" : "pending";
+    const statusDisplay = cookieSiteStatusDisplay(site);
     const cookieCellTitle = site.cookieNames?.length
       ? `${site.cookieCount} cookies (${site.httpOnlyCount} HttpOnly, ${site.secureCount} Secure, ${site.sessionCount} Session, ${site.chipsCount} CHIPS): ${site.cookieNames.slice(0, 12).join(", ")}`
       : "0 cookies in jar";
-
     const ssoLabel = formatCompactSsoScopeLabel(site);
     const ssoTitle = site.isMultiSso
       ? `${site.familyLabel ? `${site.familyLabel} — ` : ""}Clears across related SSO domains: ${site.scopes.map((s) => s.replace(/^\./, "")).join(", ")}`
@@ -2910,86 +2968,154 @@ function renderCookieJarTable() {
       ? "cookie-site-sso-badge"
       : "cookie-site-sso-badge cookie-site-sso-badge--single";
 
-    const statusChipHtml = cookieSiteStatusChipHtml(site);
-    const expiresLabel = formatSiteMaxExpiryLabel(site);
-    const expiresTitle = formatSiteExpiryTitle(site);
-    const uidBadgeHtml = site.sessionHint
-      ? `<span class="cookie-site-uid-badge" title="${escapeHtml(`Detected session: ${site.sessionHint}`)}">${escapeHtml(site.sessionHint)}</span>`
-      : "";
+    return {
+      id: site.domain,
+      selected: isSelected,
+      selectAriaLabel: `Select ${site.domain}`,
+      checkboxClassName: "cookie-site-select",
+      checkboxDataAttrs: {
+        "data-site-domain": site.domain,
+      },
+      cells: {
+        route: {
+          kind: "route-title",
+          marker: {
+            title: brand?.label || site.domain || "Site",
+            brandSrc: brand?.src || null,
+            brandLabel: brand?.label || "",
+            fallbackIconName: "cookie",
+            dotTone,
+          },
+          label: site.domain,
+          labelTitle: site.openTabTitle ? `${site.domain} — ${site.openTabTitle}` : site.domain,
+          uidBadge: site.sessionHint
+            ? { text: site.sessionHint, title: `Detected session: ${site.sessionHint}` }
+            : null,
+          openButton: {
+            title: `Open ${site.domain}`,
+            onClick: () => openSiteForDomain(site.domain),
+          },
+        },
+        status: {
+          kind: "status",
+          label: statusDisplay.label,
+          tone: statusDisplay.tone,
+          iconName: statusDisplay.icon,
+          title: statusDisplay.title,
+        },
+        actions: {
+          kind: "actions",
+          buttons: [
+            {
+              key: "copy",
+              className: "route-action cookie-site-copy",
+              iconName: "copy",
+              label: "Copy",
+              disabled: site.cookieCount <= 0,
+              title: `Export Cookie-Editor JSON for ${site.domain}`,
+              onClick: () => {
+                void runExportSiteCookies(site.domain);
+              },
+            },
+            {
+              key: "update",
+              className: "route-action cookie-site-update",
+              iconName: "save",
+              label: "Update",
+              title: `Import or update cookies (JSON or header) for ${site.domain}`,
+              onClick: () => openCookieImportModal(site.domain),
+            },
+            {
+              key: "clear",
+              className: "route-action cookie-site-clear",
+              iconName: "trash",
+              label: "Clear",
+              disabled: clearSiteInFlight,
+              title: `Clear all cookies & web storage for ${site.domain}`,
+              onClick: () => {
+                void runClearSiteCookies(site.domain);
+              },
+            },
+          ],
+        },
+        cookies: {
+          kind: "cookie-pair",
+          cellTitle: cookieCellTitle,
+          left: { label: "Jar", count: site.cookieCount },
+          right: {
+            label: "HO",
+            count: site.httpOnlyCount,
+            title: `${site.httpOnlyCount} HttpOnly cookie(s)`,
+          },
+        },
+        sso: {
+          kind: "badge",
+          text: ssoLabel,
+          badgeClassName: ssoBadgeClass,
+          badgeTitle: ssoTitle,
+        },
+        loaded: {
+          kind: "text",
+          tdClassName: "col-loaded loaded-cell",
+          cellTitle: formatSiteExpiryTitle(site),
+          text: formatSiteMaxExpiryLabel(site),
+        },
+      },
+    };
+  });
 
-    tr.innerHTML = `
-      <td class="hub-users-col--select">
-        <label class="hub-users-select-row">
-          <input type="checkbox" class="hub-checkbox hub-users-checkbox cookie-site-select" data-site-domain="${escapeHtml(site.domain)}" ${isSelected ? "checked" : ""} aria-label="Select ${escapeHtml(site.domain)}" />
-        </label>
-      </td>
-      <td class="col-route">
-        <div class="route-cell">
-          ${markerHtml}
-          <span class="route-note" title="${escapeHtml(site.openTabTitle ? `${site.domain} — ${site.openTabTitle}` : site.domain)}">${escapeHtml(site.domain)}</span>
-          ${uidBadgeHtml}
-          <button type="button" class="row-open" title="Open ${escapeHtml(site.domain)}">${icon("external")}</button>
-        </div>
-      </td>
-      <td class="col-status">${statusChipHtml}</td>
-      <td class="col-actions">
-        <div class="route-actions">
-          <button type="button" class="route-action cookie-site-copy" ${site.cookieCount <= 0 ? "disabled" : ""} title="Export Cookie-Editor JSON for ${escapeHtml(site.domain)}">${icon("copy")}<span>Copy</span></button>
-          <button type="button" class="route-action cookie-site-update" title="Import or update cookies (JSON or header) for ${escapeHtml(site.domain)}">${icon("save")}<span>Update</span></button>
-          <button type="button" class="route-action cookie-site-clear" ${clearSiteInFlight ? "disabled" : ""} title="Clear all cookies &amp; web storage for ${escapeHtml(site.domain)}">${icon("trash")}<span>Clear</span></button>
-        </div>
-      </td>
-      <td class="col-cookies" title="${escapeHtml(cookieCellTitle)}"><span class="cookies-cell">${cookieSummaryHtml}</span></td>
-      <td class="col-sso"><span class="${ssoBadgeClass}" title="${escapeHtml(ssoTitle)}">${escapeHtml(ssoLabel)}</span></td>
-      <td class="col-loaded loaded-cell" title="${escapeHtml(expiresTitle)}">${escapeHtml(expiresLabel)}</td>
-    `;
-
-    attachRouteIconFallback(tr);
-    tr.querySelector(".row-open")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openSiteForDomain(site.domain);
-    });
-    tr.querySelector(".cookie-site-copy")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void runExportSiteCookies(site.domain);
-    });
-    tr.querySelector(".cookie-site-update")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openCookieImportModal(site.domain);
-    });
-    tr.querySelector(".cookie-site-clear")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void runClearSiteCookies(site.domain);
-    });
-    tr.querySelector(".cookie-site-select")?.addEventListener("click", (e) => e.stopPropagation());
-    tr.querySelector(".cookie-site-select")?.addEventListener("change", (event) => {
-      event.stopPropagation();
+  const tableProps = {
+    tableId: "cookie-jar-table",
+    tableClassName:
+      "routes-table cookie-jar-table hub-users-table hub-users-table--cookie-sites hub-users-table--directory",
+    tbodyId: "cookie-jar-body",
+    selectAllId: "cookie-select-all",
+    selectAllAriaLabel: "Select all sites",
+    allSelected,
+    indeterminate,
+    columns: COOKIE_JAR_TABLE_COLUMNS,
+    rows: tableRows,
+    padToRowCount: MAX_VISIBLE_COOKIE_ROWS,
+    maxFiveActive: visible.length > 0,
+    emptyId: "cookie-jar-empty",
+    showEmpty: visible.length === 0,
+    emptyLines: [
+      cookieSiteItems.length
+        ? "No sites match your search or filters."
+        : "No cookies or open websites found in browser jar.",
+    ],
+    onToggleSelectAll: (checked) => {
       const next = new Set(selectedCookieSites);
-      if (event.shiftKey && lastSelectedCookieSiteIndex >= 0) {
+      if (checked) {
+        for (const dom of visibleCookieSiteDomains) next.add(dom);
+      } else {
+        for (const dom of visibleCookieSiteDomains) next.delete(dom);
+      }
+      selectedCookieSites = next;
+      renderCookieJarTable();
+    },
+    onToggleRow: (domain, rowIndex, checked, shiftKey) => {
+      const next = new Set(selectedCookieSites);
+      if (shiftKey && lastSelectedCookieSiteIndex >= 0) {
         const sIdx = Math.min(lastSelectedCookieSiteIndex, rowIndex);
         const eIdx = Math.max(lastSelectedCookieSiteIndex, rowIndex);
         for (const dom of visibleCookieSiteDomains.slice(sIdx, eIdx + 1)) next.add(dom);
-      } else if (event.target.checked) {
-        next.add(site.domain);
+      } else if (checked) {
+        next.add(domain);
       } else {
-        next.delete(site.domain);
+        next.delete(domain);
       }
       selectedCookieSites = next;
       lastSelectedCookieSiteIndex = rowIndex;
       renderCookieJarTable();
-    });
-    cookieJarBodyEl.appendChild(tr);
-  });
+    },
+  };
 
-  const padCount = visible.length ? Math.max(0, MAX_VISIBLE_COOKIE_ROWS - visible.length) : 0;
-  for (let i = 0; i < padCount; i += 1) {
-    const pad = document.createElement("tr");
-    pad.className = "hub-users-row hub-users-row--pad";
-    pad.setAttribute("aria-hidden", "true");
-    pad.innerHTML = `<td colspan="7"></td>`;
-    cookieJarBodyEl.appendChild(pad);
+  if (cookieTableController) {
+    cookieTableController.update(tableProps);
+  } else {
+    cookieTableController = mountHubExtensionDirectoryTable(cookieJarTableWrapEl, tableProps);
   }
-  syncCookieSelectAllAndBulkUi();
 }
 
 async function refreshCurrentSiteBar() {
@@ -3121,48 +3247,34 @@ async function runExportSiteCookies(domain) {
 }
 
 function setCookieImportStatus(msg = "", isError = false) {
-  if (!cookieImportStatusEl) return;
-  if (!msg) {
-    cookieImportStatusEl.hidden = true;
-    cookieImportStatusEl.textContent = "";
-    cookieImportStatusEl.style.color = "";
-    return;
-  }
-  cookieImportStatusEl.hidden = false;
-  cookieImportStatusEl.textContent = msg;
-  cookieImportStatusEl.style.color = isError ? "#fca5a5" : "#a7f3d0";
+  cookieImportController?.setStatus(msg, isError);
 }
 
+cookieImportController = mountHubExtensionCookieImportModal(cookieImportPanelEl, {
+  onSubmit: ({ domain, rawJson, replaceExisting }) => {
+    void runSubmitCookieImportModal(domain, rawJson, replaceExisting);
+  },
+});
+
 function openCookieImportModal(domain = "") {
-  if (!cookieImportPanelEl) return;
   const prefill = String(domain || activeTabDetectedDomain || "").trim();
-  if (cookieImportDomainInputEl) cookieImportDomainInputEl.value = prefill;
-  if (cookieImportTextareaEl) cookieImportTextareaEl.value = "";
-  if (cookieImportReplaceCbEl) cookieImportReplaceCbEl.checked = false;
-  setCookieImportStatus("");
-  cookieImportPanelEl.hidden = false;
-  window.setTimeout(() => {
-    if (prefill) cookieImportTextareaEl?.focus();
-    else cookieImportDomainInputEl?.focus();
-  }, 0);
+  cookieImportController?.open({ domain: prefill });
 }
 
 function closeCookieImportModal() {
-  if (!cookieImportPanelEl) return;
-  cookieImportPanelEl.hidden = true;
-  setCookieImportStatus("");
+  cookieImportController?.close();
 }
 
-async function runSubmitCookieImportModal() {
-  const domain = String(cookieImportDomainInputEl?.value ?? "").trim();
-  const rawJson = String(cookieImportTextareaEl?.value ?? "").trim();
-  const replaceExisting = Boolean(cookieImportReplaceCbEl?.checked);
+async function runSubmitCookieImportModal(domainArg, rawJsonArg, replaceExistingArg) {
+  const domain = String(domainArg ?? "").trim();
+  const rawJson = String(rawJsonArg ?? "").trim();
+  const replaceExisting = Boolean(replaceExistingArg);
   if (!rawJson) {
     setCookieImportStatus("Paste Cookie-Editor JSON or a name=value cookie string first.", true);
-    cookieImportTextareaEl?.focus();
+    document.getElementById("cookie-import-textarea")?.focus();
     return;
   }
-  if (cookieImportSubmitBtnEl) cookieImportSubmitBtnEl.disabled = true;
+  cookieImportController?.setBusy(true);
   setCookieImportStatus("Applying cookies to browser jar...");
   try {
     const res = await importSiteCookiesFromJsonForDirectory(domain, rawJson, {
@@ -3187,95 +3299,12 @@ async function runSubmitCookieImportModal() {
   } catch (err) {
     setCookieImportStatus(err?.message || String(err), true);
   } finally {
-    if (cookieImportSubmitBtnEl) cookieImportSubmitBtnEl.disabled = false;
+    cookieImportController?.setBusy(false);
   }
 }
 
 function bindCurrentSiteCleanerBar() {
-  sidebarNavRoutesBtnEl?.addEventListener("click", () => {
-    switchNavTab("routes");
-  });
-  sidebarNavCookieBtnEl?.addEventListener("click", () => {
-    switchNavTab("cookie");
-  });
-  document.querySelectorAll(".cookie-filter-dd").forEach((el) => renderCookieFilterDropdown(el));
-  cookieFilterResetBtnEl?.addEventListener("click", () => {
-    cookieFilters.query = "";
-    cookieFilters.platform = "all";
-    cookieFilters.tab = "all";
-    cookieFilters.sso = "all";
-    cookieFilters.cookies = "all";
-    if (cookieJarSearchInputEl) cookieJarSearchInputEl.value = "";
-    if (cookieJarSearchClearEl) cookieJarSearchClearEl.hidden = true;
-    cookieJarPageIndex = 0;
-    document.querySelectorAll(".cookie-filter-dd").forEach((el) => renderCookieFilterDropdown(el));
-    renderCookieJarTable();
-  });
-  cookieSelectAllEl?.addEventListener("change", (event) => {
-    const next = new Set(selectedCookieSites);
-    if (event.target.checked) {
-      for (const dom of visibleCookieSiteDomains) next.add(dom);
-    } else {
-      for (const dom of visibleCookieSiteDomains) next.delete(dom);
-    }
-    selectedCookieSites = next;
-    renderCookieJarTable();
-  });
-  cookieBulkImportBtnEl?.addEventListener("click", () => {
-    const firstSelected = selectedCookieSites.size === 1 ? [...selectedCookieSites][0] : "";
-    openCookieImportModal(firstSelected || activeTabDetectedDomain);
-  });
-  cookieImportCloseBtnEl?.addEventListener("click", closeCookieImportModal);
-  cookieImportCancelBtnEl?.addEventListener("click", closeCookieImportModal);
-  cookieImportPanelEl?.addEventListener("click", (event) => {
-    if (event.target === cookieImportPanelEl) closeCookieImportModal();
-  });
-  cookieImportPasteBtnEl?.addEventListener("click", async () => {
-    try {
-      const clip = await navigator.clipboard.readText();
-      if (clip && cookieImportTextareaEl) {
-        cookieImportTextareaEl.value = clip.trim();
-        setCookieImportStatus("Pasted from clipboard.");
-      } else {
-        setCookieImportStatus("Clipboard is empty.", true);
-      }
-    } catch {
-      setCookieImportStatus("Press Ctrl+V in the box below to paste.", true);
-      cookieImportTextareaEl?.focus();
-    }
-  });
-  cookieImportSubmitBtnEl?.addEventListener("click", () => {
-    void runSubmitCookieImportModal();
-  });
-  cookieBulkClearSelectedBtnEl?.addEventListener("click", () => {
-    void runBulkClearSelectedSites();
-  });
-  cookieBulkClearActiveBtnEl?.addEventListener("click", () => {
-    void runClearSiteCookies(activeTabDetectedDomain);
-  });
-  cookieJarSearchInputEl?.addEventListener("input", (event) => {
-    cookieFilters.query = event.target.value || "";
-    if (cookieJarSearchClearEl) cookieJarSearchClearEl.hidden = !cookieFilters.query;
-    cookieJarPageIndex = 0;
-    renderCookieJarTable();
-  });
-  cookieJarSearchClearEl?.addEventListener("click", () => {
-    cookieFilters.query = "";
-    if (cookieJarSearchInputEl) cookieJarSearchInputEl.value = "";
-    if (cookieJarSearchClearEl) cookieJarSearchClearEl.hidden = true;
-    cookieJarPageIndex = 0;
-    renderCookieJarTable();
-    cookieJarSearchInputEl?.focus();
-  });
-  cookiePagePrevBtn?.addEventListener("click", () => {
-    if (cookieJarPageIndex <= 0) return;
-    cookieJarPageIndex -= 1;
-    renderCookieJarTable();
-  });
-  cookiePageNextBtn?.addEventListener("click", () => {
-    cookieJarPageIndex += 1;
-    renderCookieJarTable();
-  });
+  syncCookieSelectAllAndBulkUi();
 }
 
 function routeMatchesFilters(binding, status, vaultProbe) {
@@ -3308,10 +3337,20 @@ function routeMatchesFilters(binding, status, vaultProbe) {
   return haystack.includes(query);
 }
 
+const ROUTE_TABLE_COLUMNS = [
+  { key: "route", label: "Route", colClassName: "col-route", emoji: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_EMOJI.route, iconName: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_ICONS.route, hintKey: "route" },
+  { key: "actions", label: "Actions", colClassName: "col-actions", emoji: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_EMOJI.actions, iconName: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_ICONS.actions, hintKey: "actions" },
+  { key: "synced", label: "Synced", colClassName: "col-synced", emoji: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_EMOJI.synced, iconName: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_ICONS.synced, hintKey: "synced" },
+  { key: "loaded", label: "Loaded", colClassName: "col-loaded", emoji: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_EMOJI.loaded, iconName: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_ICONS.loaded, hintKey: "loaded" },
+  { key: "status", label: "Status", colClassName: "col-status", emoji: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_EMOJI.status, iconName: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_ICONS.status, hintKey: "status" },
+  { key: "user", label: "User", colClassName: "col-user", emoji: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_EMOJI.user, iconName: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_ICONS.user, hintKey: "user" },
+  { key: "cookies", label: "Cookies", colClassName: "col-cookies", emoji: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_EMOJI.cookies, iconName: COOKIE_BRIDGE_ROUTE_TABLE_HEADER_ICONS.cookies, hintKey: "cookies" },
+];
+
 function renderBindingsTable(bindings, bindingStatus, vaultOnServer) {
+  if (!routeTableWrapEl) return;
   syncDynamicFilterOptions(bindings, vaultOnServer);
   const enabled = enabledRouteBindings(bindings);
-  tbody.innerHTML = "";
   lastBindingStatus = bindingStatus ?? {};
   lastVaultOnServer = vaultOnServer ?? {};
 
@@ -3352,169 +3391,234 @@ function renderBindingsTable(bindings, bindingStatus, vaultOnServer) {
   updateRoutePager(matchedCount);
   const pageStart = routePageIndex * MAX_VISIBLE_ROUTES;
   const visibleRows = sortedRows.slice(pageStart, pageStart + MAX_VISIBLE_ROUTES);
-  tableWrapEl?.classList.toggle("table-wrap--max-five", visibleRows.length > 0);
 
   visibleRouteNoteIds = visibleRows.map((row) => row.noteId).filter(Boolean);
   selectedNoteIds = new Set([...selectedNoteIds].filter((id) => visibleRouteNoteIds.includes(id)));
   if (selectedNoteId && !selectedNoteIds.has(selectedNoteId)) {
     selectedNoteId = selectedNoteIds.values().next().value || null;
   }
-  emptyEl.hidden = visibleRows.length > 0;
+
+  let emptyLines = ["No routes yet.", "Open Tool → Cookie sync to add routes."];
   if (!visibleRows.length) {
-    emptyEl.innerHTML = enabled.length
-      ? "No routes match search or filters."
-      : "No routes yet.<br />Open Tool → Cookie sync to add routes.";
+    if (enabled.length) {
+      emptyLines = ["No routes match search or filters."];
+    } else if (lastRoutePullState?.ok === false && lastRoutePullState?.error) {
+      emptyLines = ["Unable to load cloud routes.", shortError(lastRoutePullState.error)];
+    } else if (
+      (sessionReadyCache || currentUserLoginId || currentHubUserId) &&
+      !currentDataUserId &&
+      !directDataPendingPromise
+    ) {
+      emptyLines = [
+        "Data Box session is not linked.",
+        "Sign Out and Sign In again, or open Tool → Cookie sync.",
+      ];
+    }
   }
-  renderHubResultCount(routeCountEl, routeCountTextEl, matchedCount, enabled.length, "routes");
+  renderHubResultCount(null, null, matchedCount, enabled.length, "routes");
   syncRouteToolbarUi();
   renderHeaderCenterStats(enabled, lastBindingStatus);
 
-  visibleRows.forEach((b, rowIndex) => {
+  const selectedVisible = visibleRouteNoteIds.filter((id) => selectedNoteIds.has(id));
+  const allSelected =
+    visibleRouteNoteIds.length > 0 && selectedVisible.length === visibleRouteNoteIds.length;
+  const indeterminate =
+    selectedVisible.length > 0 && selectedVisible.length < visibleRouteNoteIds.length;
+
+  const tableRows = visibleRows.map((b, idx) => {
     const key = bindingKey(b);
     const st = readRouteStatus(bindingStatus, b);
-    const tr = document.createElement("tr");
     const isSelected = Boolean(b.noteId && selectedNoteIds.has(b.noteId));
-    tr.setAttribute("aria-selected", isSelected ? "true" : "false");
-    if (isSelected) tr.className = "row-selected";
-
-    let statusChipHtml = renderRouteStatusChipHtml(resolveExtensionRouteStatusDisplay(st), icon);
-
+    const statusDisplay = resolveExtensionRouteStatusDisplay(st);
     const noteLabel = b.noteTitle?.trim() || (b.noteId ? `${b.noteId.slice(0, 8)}…` : "—");
     const host = b.domain.replace(/^\./, "");
     const vaultProbe = vaultOnServer?.[key] ?? vaultOnServer?.[b.syncId] ?? {};
     const userActivity =
       lastRouteUserActivityByKey[key] ?? lastRouteUserActivityByKey[bindingRouteKey(b)] ?? null;
-    const userHtml = formatRouteUserCell(b, st, userActivity);
     const userTitle = routeOwnerTitle(b, vaultProbe, st, userActivity) || formatVaultUser(vaultProbe, st);
     const roleInfo = bindingRoleInfo(b);
     const syncInfo = bindingSyncBlockInfo(b);
     const vaultN = vaultProbe?.hasVault ? vaultProbe.cookieCount : null;
     const lineN = typeof st.cookies === "number" ? st.cookies : typeof st.lines === "number" ? st.lines : null;
-    const loadedAt = formatActivityTimeHtml(st.loadedAt);
+    const loadedTime = formatActivityTimeLabel(st.loadedAt);
     const synced = resolveSyncedDisplay(
       st,
       vaultProbe,
       lastNoteSyncedAtByNoteId[b.noteId],
       userActivity,
     );
-    const markerHtml = routeSiteMarkerHtml(b, st, vaultProbe);
+    const syncedTime = synced.iso ? formatActivityTimeLabel(synced.iso) : { label: "—", toneClass: "offline" };
+    const siteBrand = siteIcon(b?.domain);
+    const dotTone = routeDotTone(b, st, vaultProbe);
     const spaIdentityLabel =
       typeof st.storageEmail === "string" && st.storageEmail.trim()
         ? st.storageEmail.trim()
         : typeof st.storageUid === "string" && st.storageUid.trim()
           ? `UID ${st.storageUid.trim().slice(0, 10)}`
           : "";
-    const spaIdentityBadgeHtml = spaIdentityLabel
-      ? `<span class="cookie-site-uid-badge" title="SPA Auth Session: ${escapeHtml(spaIdentityLabel)}">${escapeHtml(spaIdentityLabel)}</span>`
-      : "";
     const storageN = typeof st.storageCount === "number" && st.storageCount > 0 ? st.storageCount : 0;
-    const cookieHtml = [
-      `<span class="route-cookie" title="${storageN > 0 ? `Includes ${storageN} SPA auth storage items (IndexedDB / localStorage)` : ""}"><span class="route-cookie-label">Jar</span><span class="route-cookie-count">${lineN ?? "—"}${storageN > 0 ? "+SPA" : ""}</span></span>`,
-      `<span class="cookies-sep" aria-hidden="true">·</span>`,
-      `<span class="route-cookie"><span class="route-cookie-label">Vault</span><span class="route-cookie-count">${vaultN ?? "—"}</span></span>`,
-    ].join("");
 
-    tr.innerHTML = `
-      <td class="hub-users-col--select">
-        <label class="hub-users-select-row">
-          <input type="checkbox" class="hub-checkbox hub-users-checkbox route-select" ${isSelected ? "checked" : ""} aria-label="Select ${escapeHtml(noteLabel)}" />
-        </label>
-      </td>
-      <td class="col-route">
-        <div class="route-cell">
-          ${markerHtml}
-          <span class="route-note">${escapeHtml(noteLabel)}</span>
-          ${spaIdentityBadgeHtml}
-          <button type="button" class="row-open" title="Open ${escapeHtml(host)}">${icon("external")}</button>
-        </div>
-      </td>
-      <td class="col-actions">
-        <div class="route-actions">
-          <button type="button" class="route-action route-sync${syncInfo.tabLoggedOut ? " route-sync--tab-logged-out" : ""}" ${syncInfo.canSync ? "" : "disabled"} title="${escapeHtml(syncInfo.reason)}">${icon("sync")}<span>Sync</span></button>
-          <button type="button" class="route-action route-load">${icon("download")}<span>Load</span></button>
-          ${
-            roleInfo.ownsRoute && b.noteId
-              ? `<button type="button" class="route-action route-share" title="Share Username">${icon("userPlus")}<span>Share</span></button>`
-              : ""
-          }
-        </div>
-      </td>
-      <td class="col-synced synced-cell">${synced.iso ? formatActivityTimeHtml(synced.iso) : "—"}</td>
-      <td class="col-loaded loaded-cell">${loadedAt}</td>
-      <td class="col-status">${statusChipHtml}</td>
-      <td class="col-user synced-at">${userHtml}</td>
-      <td class="col-cookies"><span class="cookies-cell">${cookieHtml}</span></td>
-    `;
+    const actionButtons = [
+      {
+        key: "sync",
+        className: `route-action route-sync${syncInfo.tabLoggedOut ? " route-sync--tab-logged-out" : ""}`,
+        iconName: "sync",
+        label: "Sync",
+        disabled: !syncInfo.canSync,
+        title: syncInfo.reason,
+        onClick: () => runSyncNowForBinding(b),
+      },
+      {
+        key: "load",
+        className: "route-action route-load",
+        iconName: "download",
+        label: "Load",
+        onClick: () => runApplyVaultForBinding(b),
+      },
+    ];
+    if (roleInfo.ownsRoute && b.noteId) {
+      actionButtons.push({
+        key: "share",
+        className: "route-action route-share",
+        iconName: "userPlus",
+        label: "Share",
+        title: "Share Username",
+        onClick: () => {
+          void cookieSharePanel.open(b);
+        },
+      });
+    }
 
-    attachRouteIconFallback(tr);
-    tr.querySelector(".row-open")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openSiteForDomain(b.domain);
-    });
-    tr.querySelector(".route-load")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      runApplyVaultForBinding(b);
-    });
-    tr.querySelector(".route-sync")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      runSyncNowForBinding(b);
-    });
-    tr.querySelector(".route-share")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void cookieSharePanel.open(b);
-    });
-    tr.querySelector(".route-select")?.addEventListener("click", (event) => event.stopPropagation());
-    tr.querySelector(".route-select")?.addEventListener("change", (event) => {
-      event.stopPropagation();
-      if (!b.noteId) return;
+    let trTitle = "";
+    if (st.ok && st.empty) {
+      trTitle = "Open ↗, log in, then Sync now.";
+    } else if (st.ok === false && st.error) {
+      trTitle = st.error;
+    }
+
+    return {
+      id: b.noteId || `${key}-${idx}`,
+      selected: isSelected,
+      selectAriaLabel: `Select ${noteLabel}`,
+      trTitle: trTitle || undefined,
+      checkboxClassName: "route-select",
+      cells: {
+        route: {
+          kind: "route-title",
+          marker: {
+            title: siteBrand?.label || b?.domain || "Route",
+            brandSrc: siteBrand?.src || null,
+            brandLabel: siteBrand?.label || "",
+            fallbackIconName: "route",
+            dotTone,
+          },
+          label: noteLabel,
+          uidBadge: spaIdentityLabel
+            ? { text: spaIdentityLabel, title: `SPA Auth Session: ${spaIdentityLabel}` }
+            : null,
+          openButton: {
+            title: `Open ${host}`,
+            onClick: () => openSiteForDomain(b.domain),
+          },
+        },
+        actions: {
+          kind: "actions",
+          buttons: actionButtons,
+        },
+        synced: {
+          kind: "timestamp",
+          tdClassName: "col-synced synced-cell",
+          label: syncedTime.label,
+          toneClass: syncedTime.toneClass,
+        },
+        loaded: {
+          kind: "timestamp",
+          tdClassName: "col-loaded loaded-cell",
+          label: loadedTime.label,
+          toneClass: loadedTime.toneClass,
+        },
+        status: {
+          kind: "status",
+          label: statusDisplay.label,
+          tone: statusDisplay.tone,
+          iconName: statusDisplay.icon,
+          title: statusDisplay.title,
+        },
+        user: {
+          kind: "text",
+          tdClassName: "col-user synced-at",
+          cellTitle: userTitle,
+          text: formatRouteOwner(b),
+          spanClassName: "hub-directory-body-value",
+        },
+        cookies: {
+          kind: "cookie-pair",
+          left: {
+            label: "Jar",
+            count: `${lineN ?? "—"}${storageN > 0 ? "+SPA" : ""}`,
+            title:
+              storageN > 0
+                ? `Includes ${storageN} SPA auth storage items (IndexedDB / localStorage)`
+                : undefined,
+          },
+          right: {
+            label: "Vault",
+            count: vaultN ?? "—",
+          },
+        },
+      },
+    };
+  });
+
+  const tableProps = {
+    tableClassName:
+      "routes-table hub-users-table hub-users-table--cookie-routes hub-users-table--directory",
+    tbodyId: "bindings-body",
+    selectAllId: "route-select-all",
+    selectAllAriaLabel: "Select all routes",
+    allSelected,
+    indeterminate,
+    columns: ROUTE_TABLE_COLUMNS,
+    columnHints: COOKIE_BRIDGE_ROUTE_TABLE_COLUMN_HINTS,
+    renderHintIcon: (name, cls) => icon(name, cls),
+    rows: tableRows,
+    padToRowCount: MAX_VISIBLE_ROUTES,
+    maxFiveActive: visibleRows.length > 0,
+    emptyId: "empty",
+    showEmpty: visibleRows.length === 0,
+    emptyLines,
+    onToggleSelectAll: (checked) => {
+      if (checked) selectedNoteIds = new Set(visibleRouteNoteIds);
+      else selectedNoteIds = new Set();
+      setPrimarySelectedNoteId([...selectedNoteIds][0] || null);
+      renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
+    },
+    onToggleRow: (_rowId, rowIndex, checked, shiftKey) => {
+      const targetBinding = visibleRows[rowIndex];
+      if (!targetBinding?.noteId) return;
       const next = new Set(selectedNoteIds);
-      if (event.shiftKey && lastSelectedRouteIndex >= 0) {
+      if (shiftKey && lastSelectedRouteIndex >= 0) {
         const start = Math.min(lastSelectedRouteIndex, rowIndex);
         const end = Math.max(lastSelectedRouteIndex, rowIndex);
         for (const id of visibleRouteNoteIds.slice(start, end + 1)) next.add(id);
-      } else if (event.target.checked) next.add(b.noteId);
-      else next.delete(b.noteId);
+      } else if (checked) {
+        next.add(targetBinding.noteId);
+      } else {
+        next.delete(targetBinding.noteId);
+      }
       selectedNoteIds = next;
       lastSelectedRouteIndex = rowIndex;
-      setPrimarySelectedNoteId(event.target.checked ? b.noteId : [...next][0] || null);
+      setPrimarySelectedNoteId(checked ? targetBinding.noteId : [...next][0] || null);
       renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
-    });
-    if (st.ok && st.empty) {
-      tr.title = "Open ↗, log in, then Sync now.";
-    }
-    if (st.ok === false && st.error) {
-      tr.title = st.error;
-    }
-    tbody.appendChild(tr);
-  });
-  const padCount = visibleRows.length ? Math.max(0, MAX_VISIBLE_ROUTES - visibleRows.length) : 0;
-  for (let i = 0; i < padCount; i += 1) {
-    const pad = document.createElement("tr");
-    pad.className = "hub-users-row hub-users-row--pad";
-    pad.setAttribute("aria-hidden", "true");
-    pad.innerHTML = `<td colspan="8"></td>`;
-    tbody.appendChild(pad);
+    },
+  };
+
+  if (routeTableController) {
+    routeTableController.update(tableProps);
+  } else {
+    routeTableController = mountHubExtensionDirectoryTable(routeTableWrapEl, tableProps);
   }
-  syncRouteSelectAllCheckbox();
   ensureActivityRelativeTick();
-}
-
-function syncRouteSelectAllCheckbox() {
-  const el = document.getElementById("route-select-all");
-  if (!el) return;
-  const ids = visibleRouteNoteIds;
-  const selectedVisible = ids.filter((id) => selectedNoteIds.has(id));
-  el.checked = ids.length > 0 && selectedVisible.length === ids.length;
-  el.indeterminate = selectedVisible.length > 0 && selectedVisible.length < ids.length;
-}
-
-function bindRouteSelectAll() {
-  document.getElementById("route-select-all")?.addEventListener("change", (event) => {
-    if (event.target.checked) selectedNoteIds = new Set(visibleRouteNoteIds);
-    else selectedNoteIds = new Set();
-    setPrimarySelectedNoteId([...selectedNoteIds][0] || null);
-    renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
-  });
 }
 
 function escapeHtml(s) {
@@ -3535,6 +3639,11 @@ function applyHeaderUserFromStatus(data) {
   if (data.userLoginId !== undefined) currentUserLoginId = data.userLoginId || "";
   if (data.userFullName !== undefined) currentUserFullName = data.userFullName || "";
   if (data.userPhone !== undefined) currentUserPhone = data.userPhone || "";
+  if (data.userZalo !== undefined) currentUserZalo = data.userZalo || "";
+  if (data.userTelegram !== undefined) currentUserTelegram = data.userTelegram || "";
+  if (data.userMeta !== undefined) currentUserMeta = data.userMeta || "";
+  if (data.userNotes !== undefined) currentUserNotes = data.userNotes || "";
+  if (data.userAvatarUrl !== undefined) currentUserAvatarUrl = data.userAvatarUrl || "";
   if (data.userDisplayLabel !== undefined || data.userLoginId !== undefined || data.userEmail !== undefined) {
     currentUserDisplayLabel =
       data.userDisplayLabel || data.userLoginId || currentUserEmail || "";
@@ -3543,27 +3652,17 @@ function applyHeaderUserFromStatus(data) {
   if (data.userProvider !== undefined) currentUserProvider = data.userProvider || "";
   if (data.userCreatedAt !== undefined) currentUserCreatedAt = data.userCreatedAt || "";
   if (data.userLastSignInAt !== undefined) currentUserLastSignInAt = data.userLastSignInAt || "";
-  const hasUser = Boolean(currentUserId || currentUserLoginId || currentUserDisplayLabel || currentUserEmail);
-  updateHubAuthLogoutChip({
-    emailEl: sidebarUserLabel,
-    identityBtn: sidebarUserBtn,
-    roleIconEl: sidebarUserRoleIcon,
-    roleIconClassName: "hub-sidebar-footer-btn__icon",
-    email: sidebarUsernameLabel(),
-    roleKey: currentUserRole,
-    linked: hasUser,
-    canLogout: Boolean(hasUser || data?.hasJwt || data?.sessionReady),
-    renderIconHtml: (name, className) => icon(name, className),
-  });
+  syncExtensionChromeUi();
 }
 
-/** Sidebar User row — Username only (never display name / email). */
+/** Sidebar User row — Username only (never display name / opaque auth email). */
 function sidebarUsernameLabel() {
-  const login = String(currentUserLoginId || "").trim();
-  if (login && !looksLikeEmail(login)) return login;
-  const email = String(currentUserEmail || "").trim();
-  if (looksLikeEmail(email)) return email.split("@")[0] || "User";
-  return login || "User";
+  const resolved = hubWorkspaceIdentityLabel({
+    loginId: currentUserLoginId,
+    contactEmail: currentUserEmail,
+    authEmail: currentUserEmail,
+  });
+  return resolved || "User";
 }
 
 function cachedUserModalData() {
@@ -3573,6 +3672,11 @@ function cachedUserModalData() {
     userLoginId: currentUserLoginId,
     userFullName: currentUserFullName,
     userPhone: currentUserPhone,
+    userZalo: currentUserZalo,
+    userTelegram: currentUserTelegram,
+    userMeta: currentUserMeta,
+    userNotes: currentUserNotes,
+    userAvatarUrl: currentUserAvatarUrl,
     userId: currentHubUserId || currentUserId,
     userRole: currentUserRole,
     userProvider: currentUserProvider,
@@ -3582,6 +3686,9 @@ function cachedUserModalData() {
 }
 
 function renderStatus(data) {
+  if (data?.routeCloudPull || data?.lastRoutePull) {
+    lastRoutePullState = data.routeCloudPull || data.lastRoutePull;
+  }
   if (data?.light) {
     applyHeaderUserFromStatus(data);
     renderVersionMeta(data?.version);
@@ -3658,8 +3765,9 @@ const userModalEl = document.getElementById("user-modal");
 function withModalIcons(data) {
   return {
     ...(data || {}),
-    renderIconHtml: (name, className = "ui-icon") => icon(name, className),
-    workspaceNote: "Workspace data syncs per signed-in user on the Home Server data API.",
+    renderIconHtml: (name, className = "ui-icon", opts = {}) => icon(name, className, opts),
+    workspaceNote:
+      "Workspace data syncs per signed-in user on the Home Server data API. Role syncs from Tool Hub when signed in.",
   };
 }
 
@@ -3668,10 +3776,12 @@ function openUserModal() {
   openHubWorkspaceUserModal(userModalEl);
   populateHubWorkspaceUserModal(withModalIcons(cachedUserModalData()));
   renderTabActivityLog();
+  void hydrateCloudUserAccountLog(currentHubUserId || currentUserId);
   chrome.runtime.sendMessage({ type: "GET_STATUS", light: true }, (data) => {
     if (chrome.runtime.lastError || !data) return;
     applyHeaderUserFromStatus(data);
     populateHubWorkspaceUserModal(withModalIcons(data));
+    void hydrateCloudUserAccountLog(data.hubIdentityUserId || data.userId);
   });
 }
 
@@ -3714,17 +3824,25 @@ function doLogout() {
   currentUserProvider = "";
   currentUserCreatedAt = "";
   currentUserLastSignInAt = "";
+  currentUserZalo = "";
+  currentUserTelegram = "";
+  currentUserMeta = "";
+  currentUserNotes = "";
+  currentUserAvatarUrl = "";
+  lastBindings = [];
+  lastBindingStatus = {};
+  lastVaultOnServer = {};
+  lastNoteSyncedAtByNoteId = {};
+  lastRouteUserActivityByKey = {};
+  lastRoutePullState = null;
+  directDataPendingPromise = null;
+  selectedNoteId = null;
+  selectedNoteIds.clear();
   sessionReadyCache = false;
   initialAuthPromptDone = false;
+  renderBindingsTable([], {}, {});
   updateAuthChrome(false);
-  updateHubAuthLogoutChip({
-    emailEl: sidebarUserLabel,
-    identityBtn: sidebarUserBtn,
-    email: "User",
-    linked: false,
-    canLogout: false,
-    renderIconHtml: (name, className) => icon(name, className),
-  });
+  syncExtensionChromeUi();
   populateHubWorkspaceUserModal(withModalIcons({}));
   void showLoginModal();
   chrome.runtime.sendMessage({ type: "LOG_OUT" }, (res) => {
@@ -3801,9 +3919,13 @@ function refresh(done, opts = {}) {
           setDirectModeActive(true);
           renderVersionMeta(window.E0001_BUILD?.version);
           void hydrateSessionFromStorage()
-            .then((ready) => {
+            .then(async (ready) => {
               maybePromptLoginOnLoad(ready || sessionReadyCache);
-              return hydrateRoutesFromStorage();
+              const hasLocalRoutes = await hydrateRoutesFromStorage();
+              if (ready && (!hasLocalRoutes || opts.light !== true || opts.pullRoutes === true)) {
+                await pullCloudRoutesDirectFromPopup().catch(() => null);
+              }
+              return hasLocalRoutes;
             })
             .finally(() => done?.(null));
           return;
@@ -3826,46 +3948,19 @@ function refresh(done, opts = {}) {
   send(0);
 }
 
-routeSearchInput?.addEventListener("input", (event) => {
-  routeFilters.query = event.target.value || "";
-  if (routeSearchClear) routeSearchClear.hidden = !routeFilters.query;
-  resetRoutePage();
-  renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
-});
-
-routeSearchClear?.addEventListener("click", () => {
-  routeFilters.query = "";
-  if (routeSearchInput) routeSearchInput.value = "";
-  routeSearchClear.hidden = true;
-  routeSearchInput?.focus();
-  resetRoutePage();
-  renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
-});
-
-routePagePrevBtn?.addEventListener("click", () => {
-  if (routePageIndex <= 0) return;
-  routePageIndex -= 1;
-  renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
-});
-
-routePageNextBtn?.addEventListener("click", () => {
-  routePageIndex += 1;
-  renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
-});
-
 window.addEventListener("keydown", (event) => {
+  const liveCookieSearchEl = document.getElementById("cookie-jar-search");
+  const liveRouteSearchEl = document.getElementById("route-search");
   if (event.key === "Escape") {
     const active = document.activeElement;
-    if (active === cookieJarSearchInputEl && cookieFilters.query) {
+    if (active === liveCookieSearchEl && cookieFilters.query) {
       cookieFilters.query = "";
-      cookieJarSearchInputEl.value = "";
       cookieJarPageIndex = 0;
       renderCookieJarTable();
       return;
     }
-    if (active === routeSearchInput && routeFilters.query) {
+    if (active === liveRouteSearchEl && routeFilters.query) {
       routeFilters.query = "";
-      routeSearchInput.value = "";
       resetRoutePage();
       renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
       return;
@@ -3881,11 +3976,11 @@ window.addEventListener("keydown", (event) => {
   }
   const focusActiveSearch = () => {
     if (activeNavTab === "cookie") {
-      cookieJarSearchInputEl?.focus();
-      cookieJarSearchInputEl?.select();
+      liveCookieSearchEl?.focus();
+      liveCookieSearchEl?.select();
     } else {
-      routeSearchInput?.focus();
-      routeSearchInput?.select();
+      liveRouteSearchEl?.focus();
+      liveRouteSearchEl?.select();
     }
   };
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -3938,10 +4033,8 @@ window.addEventListener("mouseup", () => {
   isRouteDragging = false;
 });
 
-applyDirectoryTableHeaderIcons();
+mountHubWorkspaceUserModal(userModalEl);
 hydrateStaticIcons();
-initDirectoryColumnHeaderHints();
-bindRouteSelectAll();
 initFilterDropdowns();
 bindCurrentSiteCleanerBar();
 refreshCurrentSiteBar();
@@ -3956,7 +4049,11 @@ hydrateSessionFromStorage()
     refresh(null, { light: true });
     refreshCurrentSiteBar();
     chrome.storage.local.get(STORAGE_AUTH, (items) => {
-      if (items?.[STORAGE_AUTH]?.access_token) pullCloudRoutesThenPaint();
+      if (items?.[STORAGE_AUTH]?.access_token) {
+        pullCloudRoutesThenPaint();
+      } else if (sessionReadyCache && directDataPendingPromise) {
+        pullCloudRoutesThenPaint();
+      }
     });
   });
 
@@ -4019,39 +4116,40 @@ function openCookieBridgeWebSettings(event) {
   });
 }
 
+settingsModalController = mountHubExtensionSettingsModal(settingsModalEl, {
+  webSectionTocLabel: "Web Tool",
+  webSectionHeading: "Cookie Bridge Web",
+  webSectionDescription: "Manage cloud routes, vault sync passwords, and user sharing in Data Box.",
+  openWebButtonLabel: "Open Cookie Bridge Web",
+  onOpenWeb: () => openCookieBridgeWebSettings(),
+});
+
 function openSettingsModal(event) {
   event?.preventDefault();
-  if (!settingsModalEl) {
+  if (!settingsModalEl || !settingsModalController) {
     openCookieBridgeWebSettings(event);
     return;
   }
-  settingsModalEl.hidden = false;
+  settingsModalController.open();
 }
 
 function closeSettingsModal() {
-  if (!settingsModalEl) return;
-  settingsModalEl.hidden = true;
+  settingsModalController?.close();
 }
 
-openSettingsBtn?.addEventListener("click", openSettingsModal);
-document.getElementById("sidebar-settings-btn")?.addEventListener("click", openSettingsModal);
-document.getElementById("settings-modal-close")?.addEventListener("click", closeSettingsModal);
-document.getElementById("settings-modal-footer-close")?.addEventListener("click", closeSettingsModal);
-document.getElementById("settings-modal-open-web")?.addEventListener("click", openCookieBridgeWebSettings);
-settingsModalEl?.addEventListener("click", (event) => {
-  if (event.target === settingsModalEl) closeSettingsModal();
-});
-document.querySelectorAll("[data-settings-section]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const secId = btn.getAttribute("data-settings-section");
-    document.querySelectorAll("[data-settings-section]").forEach((b) => {
-      b.classList.toggle("is-active", b === btn);
+function openCookieBridgeInFullTab() {
+  const tabUrl =
+    typeof chrome !== "undefined" && chrome.runtime?.getURL
+      ? chrome.runtime.getURL("popup.html?mode=tab")
+      : "popup.html?mode=tab";
+  if (typeof chrome !== "undefined" && chrome.tabs?.create) {
+    chrome.tabs.create({ url: tabUrl }, () => {
+      window.close();
     });
-    if (secId) {
-      document.getElementById(secId)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  });
-});
+    return;
+  }
+  window.open(tabUrl, "_blank", "noopener,noreferrer");
+}
 
 function openUserFromChrome() {
   const cachedReady = Boolean(
@@ -4072,26 +4170,7 @@ function openUserFromChrome() {
   });
 }
 
-bindHubAuthLogoutChip({
-  identityBtn: sidebarUserBtn,
-  onOpenUser: () => openUserFromChrome(),
-  onLogout: () => doLogout(),
-});
-const popupOpenedAt = Date.now();
-function tickSessionClock() {
-  const el = document.getElementById("header-session-clock");
-  if (!el) return;
-  const sec = Math.floor((Date.now() - popupOpenedAt) / 1000);
-  const mm = String(Math.floor(sec / 60)).padStart(2, "0");
-  const ss = String(sec % 60).padStart(2, "0");
-  el.textContent = `${mm}:${ss}`;
-}
-tickSessionClock();
-window.setInterval(tickSessionClock, 1000);
-
-function renderHeaderCenterStats(bindings, bindingStatus) {
-  const el = document.getElementById("header-center-stats");
-  if (!el) return;
+function computeHeaderCenterStats(bindings = enabledRouteBindings(lastBindings), bindingStatus = lastBindingStatus) {
   const list = Array.isArray(bindings) ? bindings : [];
   let ready = 0;
   for (const binding of list) {
@@ -4100,54 +4179,112 @@ function renderHeaderCenterStats(bindings, bindingStatus) {
   }
   const routeEmoji = COOKIE_BRIDGE_ROUTE_TABLE_HEADER_EMOJI.route;
   const readyEmoji = COOKIE_BRIDGE_ROUTE_TABLE_HEADER_EMOJI.status;
-  el.innerHTML = [
-    `<span class="app-tab-header-stat-line" title="Routes"><span class="app-tab-header-stat-emoji" aria-hidden="true">${routeEmoji}</span><span class="app-tab-header-stat-value">${list.length}</span></span>`,
-    `<span class="app-tab-header-rule" aria-hidden="true"></span>`,
-    `<span class="app-tab-header-stat-line" title="Ready"><span class="app-tab-header-stat-emoji" aria-hidden="true">${readyEmoji}</span><span class="app-tab-header-stat-value">${ready}</span></span>`,
-  ].join("");
-}
-
-function bindHeaderOpsPanels() {
-  const pairs = [
-    ["header-notify-btn", "header-notify-panel"],
-    ["header-log-btn", "header-log-panel"],
-    ["sidebar-log-btn", "sidebar-log-panel"],
+  return [
+    { title: "Routes", emoji: routeEmoji, value: list.length },
+    { title: "Ready", emoji: readyEmoji, value: ready },
   ];
-  const closeAll = () => {
-    for (const [btnId, panelId] of pairs) {
-      document.getElementById(panelId)?.setAttribute("hidden", "");
-      document.getElementById(btnId)?.setAttribute("aria-expanded", "false");
-    }
-  };
-  for (const [btnId, panelId] of pairs) {
-    document.getElementById(btnId)?.addEventListener("click", (event) => {
-      event.stopPropagation();
-      const panel = document.getElementById(panelId);
-      const open = panel && !panel.hasAttribute("hidden");
-      closeAll();
-      if (!open && panel) {
-        panel.removeAttribute("hidden");
-        document.getElementById(btnId)?.setAttribute("aria-expanded", "true");
-      }
-    });
-    document.getElementById(panelId)?.addEventListener("click", (event) => event.stopPropagation());
-  }
-  document.addEventListener("click", closeAll);
 }
 
-bindHeaderOpsPanels();
+function renderHeaderCenterStats() {
+  syncExtensionChromeUi();
+}
+
+function syncExtensionChromeUi() {
+  const isCookie = activeNavTab === "cookie";
+  const hasUser = Boolean(
+    currentUserId || currentUserLoginId || currentUserDisplayLabel || currentUserEmail,
+  );
+  const logEntries = tabActivityLog.map((row) => ({
+    time: formatTabActivityClock(row.at),
+    message: row.message,
+  }));
+  const version =
+    currentChromeVersion ||
+    chrome.runtime?.getManifest?.()?.version ||
+    window.E0001_BUILD?.version ||
+    "";
+
+  const sidebarProps = {
+    ariaLabel: "Cookie Bridge navigation",
+    brandIconSrc: "icons/e0001.svg",
+    brandTitle: "Cookie Bridge",
+    navItems: [
+      { id: "sidebar-nav-routes", key: "routes", label: "Routes", iconName: "route" },
+      { id: "sidebar-nav-cookie", key: "cookie", label: "Cookie", iconName: "cookie" },
+    ],
+    activeNavKey: activeNavTab,
+    onSelectNav: (key) => switchNavTab(key),
+    userChip: {
+      label: sidebarUsernameLabel(),
+      roleKey: hasUser ? currentUserRole : "user",
+      avatarUrl: hasUser ? currentUserAvatarUrl : "",
+      linked: hasUser,
+      onOpenUser: () => openUserFromChrome(),
+    },
+    logItems: logEntries,
+    logEmptyText: "No tab activity yet.",
+    onOpenSettings: () => openSettingsModal(),
+  };
+
+  const headerProps = {
+    tabTitle: isCookie ? "Cookie" : "Routes",
+    tabIconName: isCookie ? "cookie" : "route",
+    version,
+    buildUpdated: window.E0001_BUILD?.updated ?? null,
+    centerStatsAriaLabel: "Routes summary",
+    centerStats: computeHeaderCenterStats(),
+    directMode: {
+      active: swDirectModeActive,
+      reloading: swDirectReloading,
+      title:
+        "Direct Mode active (MV3 worker offline — Sync & Load still work). Click to reload extension worker.",
+      onReload: () => reloadExtensionWorker(),
+    },
+    logItems: logEntries,
+    logEmptyText: "No tab activity yet.",
+    openTabTitle: "Open Cookie Bridge in full browser tab",
+    settingsTitle: "Settings — open Cookie Bridge on Web",
+    onOpenTab: () => openCookieBridgeInFullTab(),
+    onOpenSettings: () => openSettingsModal(),
+  };
+
+  if (chromeController) {
+    chromeController.update({ sidebar: sidebarProps, header: headerProps });
+  } else {
+    chromeController = mountHubExtensionChrome({
+      sidebarEl: sidebarRootEl,
+      headerEl: headerRootEl,
+      sidebar: sidebarProps,
+      header: headerProps,
+    });
+  }
+}
+
 bindHubWorkspaceUserModal({
   modalEl: userModalEl,
   onClose: () => closeUserModal(),
   onRefresh: () => refreshSessionFromTool(),
   onSignOut: () => doLogout(),
-  onSave: async ({ pendingPassword }) => {
+  onSave: async ({ pendingPassword, profilePatch }) => {
     const pwd = String(pendingPassword || "").trim();
-    if (!pwd) {
-      showToast("Saved.", "success", 2000);
+    const patch = profilePatch && typeof profilePatch === "object" ? profilePatch : null;
+    const profileDirty = Boolean(
+      patch &&
+        ((patch.username !== undefined && patch.username !== currentUserLoginId) ||
+          (patch.contactEmail !== undefined && patch.contactEmail !== currentUserEmail) ||
+          (patch.avatarUrl !== undefined && patch.avatarUrl !== currentUserAvatarUrl) ||
+          patch.fullName !== currentUserFullName ||
+          patch.phone !== currentUserPhone ||
+          patch.zalo !== (currentUserZalo || currentUserPhone) ||
+          patch.telegram !== currentUserTelegram ||
+          patch.meta !== currentUserMeta ||
+          patch.notes !== currentUserNotes),
+    );
+    if (!pwd && !profileDirty) {
+      showToast("No pending changes.", "success", 2000);
       return;
     }
-    if (pwd.length < 6) {
+    if (pwd && pwd.length < 6) {
       showToast("Password must be at least 6 characters.", "error", 4500);
       return;
     }
@@ -4155,79 +4292,96 @@ bindHubWorkspaceUserModal({
     saveBtn?.setAttribute("disabled", "");
     saveBtn?.classList.add("hub-tool-detail-modal__confirm--disabled");
     const { identity, auth } = await readStoredHubIdentity();
-    const res = await updateExtensionUserPassword(pwd, {
-      identity,
-      auth,
-      loginId: currentUserLoginId,
-      identityStorageKey: STORAGE_IDENTITY,
-      authStorageKey: STORAGE_AUTH,
-    });
-    if (!res.ok) {
-      saveBtn?.removeAttribute("disabled");
-      saveBtn?.classList.remove("hub-tool-detail-modal__confirm--disabled");
-      showToast(res.message || "Unable to save password.", "error", 5000);
-      return;
+
+    if (profileDirty && patch) {
+      const targetUserId = currentHubUserId || identity?.user_id || currentUserId;
+      const profRes = await updateWorkspaceOwnProfile(identity, targetUserId, patch);
+      if (!profRes.ok) {
+        saveBtn?.removeAttribute("disabled");
+        saveBtn?.classList.remove("hub-tool-detail-modal__confirm--disabled");
+        showToast(profRes.message || "Unable to save profile.", "error", 5000);
+        return;
+      }
+      const changes = [];
+      const diffField = (field, before, after) => {
+        const b = String(before || "").trim();
+        const a = String(after || "").trim();
+        if (b !== a) changes.push({ field, before: b, after: a });
+      };
+      if (patch.username !== undefined && patch.username) {
+        diffField("username", currentUserLoginId, patch.username);
+        currentUserLoginId = patch.username;
+      }
+      if (patch.contactEmail !== undefined) {
+        diffField("email", currentUserEmail, patch.contactEmail);
+        currentUserEmail = patch.contactEmail;
+      }
+      if (patch.avatarUrl !== undefined) {
+        diffField("avatar", currentUserAvatarUrl ? "photo" : "", patch.avatarUrl ? "photo" : "");
+        currentUserAvatarUrl = patch.avatarUrl;
+      }
+      diffField("fullName", currentUserFullName, patch.fullName);
+      diffField("phone", currentUserPhone, patch.phone);
+      diffField("zalo", currentUserZalo || currentUserPhone, patch.zalo);
+      diffField("telegram", currentUserTelegram, patch.telegram);
+      diffField("meta", currentUserMeta, patch.meta);
+      diffField("note", currentUserNotes, patch.notes);
+      currentUserFullName = patch.fullName;
+      currentUserPhone = patch.phone;
+      currentUserZalo = patch.zalo;
+      currentUserTelegram = patch.telegram;
+      currentUserMeta = patch.meta;
+      currentUserNotes = patch.notes;
+      applyHeaderUserFromStatus({ sessionReady: true });
+      populateHubWorkspaceUserModal(cachedUserModalData());
+      pushTabActivity("Profile updated");
+      if (changes.length) {
+        const summary = changes
+          .map((c) => `${c.field}: ${c.before || "—"} → ${c.after || "—"}`)
+          .join(" · ");
+        await commitUserAccountAuditEntry({
+          at: new Date().toISOString(),
+          message: summary,
+          changes,
+        });
+      }
     }
-    if (userModalEl) delete userModalEl.dataset.pendingPassword;
-    const pwdEl = document.getElementById("user-field-password");
-    if (pwdEl) {
-      pwdEl.textContent = "New password (min 6 characters)";
-      pwdEl.classList.add("hub-adm-click-edit__text--empty");
+
+    if (pwd) {
+      const res = await updateExtensionUserPassword(pwd, {
+        identity,
+        auth,
+        loginId: currentUserLoginId,
+        identityStorageKey: STORAGE_IDENTITY,
+        authStorageKey: STORAGE_AUTH,
+      });
+      if (!res.ok) {
+        saveBtn?.removeAttribute("disabled");
+        saveBtn?.classList.remove("hub-tool-detail-modal__confirm--disabled");
+        showToast(res.message || "Unable to save password.", "error", 5000);
+        return;
+      }
+      if (userModalEl) delete userModalEl.dataset.pendingPassword;
+      const pwdEl = document.getElementById("user-field-password");
+      if (pwdEl) {
+        pwdEl.textContent = "New password (min 6 characters)";
+        pwdEl.classList.add("hub-adm-click-edit__text--empty");
+      }
+      pushTabActivity("Password changed");
+      await commitUserAccountAuditEntry({
+        at: new Date().toISOString(),
+        message: "Password changed",
+        changes: [{ field: "password", before: "••••••••", after: "••••••••" }],
+      });
     }
-    pushTabActivity("Password changed");
+
     renderTabActivityLog();
-    showToast("Password updated.", "success", 3200);
+    showToast(pwd && !profileDirty ? "Password updated." : "Profile saved.", "success", 3200);
   },
 });
 
-extensionLoginClose?.addEventListener("click", () => dismissLoginModal());
-extensionLoginBackdrop?.addEventListener("click", () => dismissLoginModal());
-extensionLoginTabSignin?.addEventListener("click", () => setLoginMode("signin"));
-extensionLoginTabSignup?.addEventListener("click", () => setLoginMode("signup"));
-extensionLoginEmail?.addEventListener("input", () => syncSignupContactField());
-extensionLoginForgot?.addEventListener("click", () => {
-  const login = extensionLoginEmail?.value?.trim() ?? "";
-  if (!login) {
-    showLoginMessage("Enter your username, email, or phone first.");
-    return;
-  }
-  setLoginBusy(true, "Sending reset link…");
-  void requestHubPasswordReset(login)
-    .then((msg) => showLoginMessage(msg))
-    .catch((err) => showLoginMessage(formatAuthGateError(err)))
-    .finally(() => setLoginBusy(false));
-});
-extensionLoginForm?.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const login = extensionLoginEmail?.value?.trim() ?? "";
-  const password = extensionLoginPassword?.value ?? "";
-  const contactEmail = extensionLoginContact?.value?.trim() ?? "";
-  if (!login || !password) return;
-  if (loginMode === "signup" && !looksLikeEmail(login)) {
-    if (!contactEmail || !looksLikeEmail(contactEmail) || isHubTechnicalAuthEmail(contactEmail)) {
-      showLoginMessage("Enter a real contact email — @infix1.io.vn is retired.");
-      return;
-    }
-  }
-  clearLoginMessage();
-  void submitExtensionLogin(login, password, loginMode, contactEmail).then((res) => {
-    if (res?.ignored) return;
-    if (res.ok) {
-      completeLoginSuccess(res, login);
-      return;
-    }
-    void readStoredHubIdentity().then(({ identity, auth }) => {
-      if (identityIsLive(identity)) {
-        applyIdentitySession(identity, auth);
-        completeLoginSuccess(successFromIdentity(identity), login);
-        return;
-      }
-      showLoginMessage(res.error);
-    });
-  });
-});
-
-renderVersionMeta(chrome.runtime.getManifest().version);
+renderVersionMeta(chrome.runtime?.getManifest?.()?.version);
+syncAuthGateModalUi();
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stopActivityRelativeTick();

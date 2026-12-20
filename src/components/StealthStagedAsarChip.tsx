@@ -17,10 +17,33 @@ export function resolveStagedAsarBadgeView(
   return resolveHubStagedAsarBadgeView(status, { busyUnitLabel: "open profile(s)" });
 }
 
+const DEFAULT_LOCAL_STEALTH_API_BASE = "http://127.0.0.1:6003";
+let _resolvedStagedAsarApiBase: string | null = null;
+let _stagedAsarApiBasePromise: Promise<string> | null = null;
+
+async function resolveLocalStealthApiBase(): Promise<string> {
+  if (_resolvedStagedAsarApiBase) return _resolvedStagedAsarApiBase;
+  if (typeof window === "undefined") return DEFAULT_LOCAL_STEALTH_API_BASE;
+  const appInfoFn = (window as { stealthApi?: { appInfo?: () => Promise<{ apiPort?: number }> } }).stealthApi?.appInfo;
+  if (typeof appInfoFn !== "function") return DEFAULT_LOCAL_STEALTH_API_BASE;
+  if (!_stagedAsarApiBasePromise) {
+    _stagedAsarApiBasePromise = Promise.resolve(appInfoFn())
+      .then((info) => {
+        const port = Number(info?.apiPort);
+        const resolved = Number.isInteger(port) && port > 0 ? `http://127.0.0.1:${port}` : DEFAULT_LOCAL_STEALTH_API_BASE;
+        _resolvedStagedAsarApiBase = resolved;
+        return resolved;
+      })
+      .catch(() => DEFAULT_LOCAL_STEALTH_API_BASE);
+  }
+  return _stagedAsarApiBasePromise;
+}
+
 export async function fetchStagedAsarStatus(): Promise<StagedAsarPromotionStatus | null> {
   if (typeof window === "undefined" || typeof fetch !== "function") return null;
   try {
-    const res = await fetch("http://127.0.0.1:6003/api/system/staged-asar", {
+    const base = await resolveLocalStealthApiBase();
+    const res = await fetch(`${base}/api/system/staged-asar`, {
       signal: AbortSignal.timeout(1800),
     });
     if (!res.ok) return null;
@@ -32,7 +55,8 @@ export async function fetchStagedAsarStatus(): Promise<StagedAsarPromotionStatus
 }
 
 export async function requestStagedAsarRestart(): Promise<HubStagedAsarRestartResult> {
-  const res = await fetch("http://127.0.0.1:6003/api/system/restart-staged", {
+  const base = await resolveLocalStealthApiBase();
+  const res = await fetch(`${base}/api/system/restart-staged`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}),

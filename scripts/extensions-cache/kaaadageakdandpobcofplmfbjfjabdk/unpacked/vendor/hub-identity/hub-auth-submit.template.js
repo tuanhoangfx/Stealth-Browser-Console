@@ -23,7 +23,36 @@ export const HUB_USERNAME_WRONG_PASSWORD_MESSAGE =
   "Incorrect password for this username. If you recently changed your Tool Hub password, use the new one.";
 
 export const HUB_RESOLVE_LOGIN_UNAVAILABLE_MESSAGE =
-  "Sign-in service unavailable. Try again in a moment or sign in with your email.";
+  "Tool Hub sign-in service is temporarily unavailable (system paused or offline). Please try again in a moment.";
+
+export function formatHubResolveLoginUnavailableMessage(details) {
+  const status = details?.httpStatus;
+  if (typeof status === "number" && Number.isFinite(status) && status > 0) {
+    if (
+      status === 502 ||
+      status === 503 ||
+      status === 504 ||
+      status === 530 ||
+      (status >= 520 && status <= 524)
+    ) {
+      return `Tool Hub system is temporarily offline or paused (HTTP ${status}). Please try again in a moment.`;
+    }
+    if (status === 429) {
+      return "Tool Hub sign-in service is temporarily rate-limited (HTTP 429). Wait a moment and try again.";
+    }
+    if (status >= 500) {
+      return `Tool Hub sign-in server encountered an error (HTTP ${status}). Please try again in a moment.`;
+    }
+    return `Tool Hub sign-in lookup failed (HTTP ${status}). The service may be temporarily unavailable - try again in a moment.`;
+  }
+  if (details?.failureKind === "timeout") {
+    return "Tool Hub sign-in service did not respond in time (timeout). The system may be paused or slow - try again in a moment.";
+  }
+  if (details?.failureKind === "network") {
+    return "Cannot reach Tool Hub sign-in service (network error). The system may be offline or your connection is blocked.";
+  }
+  return HUB_RESOLVE_LOGIN_UNAVAILABLE_MESSAGE;
+}
 
 export const HUB_INVALID_USERNAME_MESSAGE =
   "Invalid username (use 3–32 letters, numbers, . _ -)";
@@ -71,8 +100,14 @@ export async function signInWithHubPassword(loginInput, attempt, mode = "signin"
     .map((email) => String(email ?? "").trim().toLowerCase())
     .filter(Boolean);
   // Caller may pre-resolve once and share across auth planes.
-  let resolveLookup = options.resolveLookup ?? "skipped";
+  let resolveLookup = options.resolveResult?.lookup ?? options.resolveLookup ?? "skipped";
   let resolveLookupUsed = resolveLookup !== "skipped";
+  let resolveFailureDetails = options.resolveResult
+    ? {
+        httpStatus: options.resolveResult.httpStatus,
+        failureKind: options.resolveResult.failureKind,
+      }
+    : undefined;
 
   const needsResolve =
     mode === "signin" &&
@@ -86,6 +121,10 @@ export async function signInWithHubPassword(loginInput, attempt, mode = "signin"
     });
     extraEmails = resolved.emails;
     resolveLookup = resolved.lookup;
+    resolveFailureDetails = {
+      httpStatus: resolved.httpStatus,
+      failureKind: resolved.failureKind,
+    };
   }
 
   const baseEmails =
@@ -100,9 +139,23 @@ export async function signInWithHubPassword(loginInput, attempt, mode = "signin"
   if (!authEmails.length) {
     if (classified.kind === "phone") {
       if (resolveLookup === "unavailable") {
-        return { data: null, error: new Error(HUB_RESOLVE_LOGIN_UNAVAILABLE_MESSAGE), authEmail: null };
+        return {
+          data: null,
+          error: new Error(formatHubResolveLoginUnavailableMessage(resolveFailureDetails)),
+          authEmail: null,
+        };
       }
       return { data: null, error: new Error(HUB_UNKNOWN_PHONE_MESSAGE), authEmail: null };
+    }
+    if (classified.kind === "username" && resolveLookupUsed) {
+      if (resolveLookup === "unavailable") {
+        return {
+          data: null,
+          error: new Error(formatHubResolveLoginUnavailableMessage(resolveFailureDetails)),
+          authEmail: null,
+        };
+      }
+      return { data: null, error: new Error(HUB_UNKNOWN_USER_ID_MESSAGE), authEmail: null };
     }
     return { data: null, error: new Error("Enter your username, email, or phone"), authEmail: null };
   }
@@ -123,7 +176,7 @@ export async function signInWithHubPassword(loginInput, attempt, mode = "signin"
     if (resolveLookup === "unavailable") {
       return {
         data: null,
-        error: new Error(HUB_RESOLVE_LOGIN_UNAVAILABLE_MESSAGE),
+        error: new Error(formatHubResolveLoginUnavailableMessage(resolveFailureDetails)),
         authEmail: authEmails[0] ?? null,
       };
     }

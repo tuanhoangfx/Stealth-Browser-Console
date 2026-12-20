@@ -6,8 +6,6 @@ const ORIGINS = new Set([
   "http://127.0.0.1:5177",
   "https://infi28.com",
   "https://databox.infi28.com",
-  "https://infi.io.vn",
-  "https://databox.infi.io.vn",
   "https://tool-manager-zeta.vercel.app",
   "https://tool-hub.vercel.app",
 ]);
@@ -16,7 +14,6 @@ function isAllowedOrigin(origin) {
   if (ORIGINS.has(origin)) return true;
   if (origin.endsWith(".vercel.app")) return true;
   if (origin.endsWith(".infi28.com")) return true;
-  if (origin.endsWith(".infi.io.vn")) return true;
   return false;
 }
 
@@ -51,10 +48,10 @@ if (isAllowedOrigin(window.location.origin)) {
   announceBridgePresence();
 }
 
-function relayIdentityAuth(detail) {
+function relayAuthMessage(type, detail) {
   if (!detail?.access_token && !detail?.supabase_url) return;
   chrome.runtime.sendMessage({
-    type: "STORE_IDENTITY",
+    type,
     relayOnly: true,
     access_token: detail.access_token,
     refresh_token: detail.refresh_token,
@@ -63,22 +60,20 @@ function relayIdentityAuth(detail) {
     supabase_anon_key: detail.supabase_anon_key,
     user_id: detail.user_id ?? null,
     user_email: detail.user_email ?? null,
+    user_login_id: detail.user_login_id ?? null,
+    user_full_name: detail.user_full_name ?? null,
+    user_display_label: detail.user_display_label ?? null,
+    user_email_label: detail.user_email_label ?? null,
+    user_phone: detail.user_phone ?? null,
   });
 }
 
+function relayIdentityAuth(detail) {
+  relayAuthMessage("STORE_IDENTITY", detail);
+}
+
 function relayAuth(detail) {
-  if (!detail?.access_token && !detail?.supabase_url) return;
-  chrome.runtime.sendMessage({
-    type: "STORE_AUTH",
-    relayOnly: true,
-    access_token: detail.access_token,
-    refresh_token: detail.refresh_token,
-    expires_at: detail.expires_at,
-    supabase_url: detail.supabase_url,
-    supabase_anon_key: detail.supabase_anon_key,
-    user_id: detail.user_id ?? null,
-    user_email: detail.user_email ?? null,
-  });
+  relayAuthMessage("STORE_AUTH", detail);
 }
 
 function relayBindings(bindings) {

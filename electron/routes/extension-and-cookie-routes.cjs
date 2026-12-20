@@ -3,9 +3,73 @@
  * Cookie Guard snapshot/restore, Backup Directory stats, Cookie-to-P0020 reconcile,
  * and MV3 Extensions (`E0001-cookie-bridge`, `E0002-browser-operator`, Chrome Web Store) routes.
  */
+const fs = require("node:fs");
 const path = require("node:path");
 
 const { extractProfileCode } = require("../lib/profile-code.cjs");
+const {
+  getP0003SsoStatusSummary,
+  isAllowedExtensionSsoOrigin,
+  isCustomer8xxxProfileCode,
+  isPlausibleJwtToken,
+  resolveOrMintP0003AutoLoginBundle,
+  syncP0003RendererAuth,
+} = require("../lib/p0003-extension-sso-broker.cjs");
+
+function resolveSsoSessionFilePath(userDataRoot) {
+  const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
+  return path.join(String(root || "."), "extensions-sso-session.json");
+}
+
+function readStoredExtensionSsoSession(userDataRoot) {
+  try {
+    const fp = resolveSsoSessionFilePath(userDataRoot);
+    if (!fs.existsSync(fp)) return null;
+    const parsed = JSON.parse(fs.readFileSync(fp, "utf8"));
+    if (!parsed || typeof parsed !== "object") return null;
+    const hasData = isPlausibleJwtToken(parsed?.data?.access_token);
+    const hasIdentity = isPlausibleJwtToken(parsed?.identity?.access_token);
+    if (!hasData && !hasIdentity) return null;
+    return {
+      source: String(parsed.source || "extension"),
+      updatedAt: String(parsed.updatedAt || ""),
+      identity: hasIdentity ? parsed.identity : null,
+      data: hasData ? parsed.data : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredExtensionSsoSession(userDataRoot, payload = {}) {
+  const hasData = isPlausibleJwtToken(payload?.data?.access_token);
+  const hasIdentity = isPlausibleJwtToken(payload?.identity?.access_token);
+  if (!hasData && !hasIdentity) {
+    return { ok: false, error: "Invalid SSO token bundle" };
+  }
+  const fp = resolveSsoSessionFilePath(userDataRoot);
+  fs.mkdirSync(path.dirname(fp), { recursive: true });
+  const record = {
+    source: String(payload.source || "extension").slice(0, 24),
+    updatedAt: new Date().toISOString(),
+    identity: hasIdentity ? payload.identity : null,
+    data: hasData ? payload.data : null,
+  };
+  const tmp = `${fp}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(record), { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(tmp, fp);
+  return { ok: true, saved: true, updatedAt: record.updatedAt, source: record.source };
+}
+
+function clearStoredExtensionSsoSession(userDataRoot) {
+  try {
+    const fp = resolveSsoSessionFilePath(userDataRoot);
+    if (fs.existsSync(fp)) fs.unlinkSync(fp);
+  } catch {
+    /* ignore */
+  }
+  return { ok: true, cleared: true };
+}
 
 function normalizeRequestedProfileIds(profileService, body) {
   const rawIds = Array.isArray(body?.profileIds)
@@ -472,10 +536,365 @@ function handleBuyerDiskStatusRequest(ctx, { profileService, sessionManager, run
   }
 }
 
+function normalizeWhoamiUrl(raw = "") {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    if (!/^https?:$/i.test(u.protocol)) return "";
+    return `${u.origin}${u.pathname}`.replace(/\/+$/, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function fetchLocalCdpTargetsFast(debugPort, timeoutMs = 350) {
+  return new Promise((resolve) => {
+    const port = Number(debugPort) || 0;
+    if (port <= 0) return resolve([]);
+    try {
+      const http = require("node:http");
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path: "/json/list",
+          method: "GET",
+          timeout: timeoutMs,
+        },
+        (res) => {
+          let raw = "";
+          res.on("data", (c) => {
+            raw += c;
+          });
+          res.on("end", () => {
+            if (res.statusCode !== 200) return resolve([]);
+            try {
+              const list = JSON.parse(raw);
+              resolve(Array.isArray(list) ? list : []);
+            } catch {
+              resolve([]);
+            }
+          });
+        },
+      );
+      req.on("timeout", () => {
+        req.destroy();
+        resolve([]);
+      });
+      req.on("error", () => resolve([]));
+      req.end();
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+async function resolveExtensionCallerProfile(ctx, { sessionManager, profileService }) {
+  const body = ctx.body && typeof ctx.body === "object" ? ctx.body : {};
+  const callerTabs = Array.isArray(body.tabs) ? body.tabs : [];
+  const probeNonce = String(body.probeNonce || "").trim();
+  const extensionId = String(body.extensionId || "").trim().toLowerCase();
+
+  // 1. Check leading profile code in caller tab titles (`0065 — ...` or `0065 · ...`)
+  for (const t of callerTabs) {
+    const title = String(t?.title || "").trim();
+    const m = title.match(/^#?(\d{4,5})\s*(?:—|·|\|)/);
+    if (m?.[1]) {
+      const rawCode = m[1].length <= 4 ? m[1].padStart(4, "0") : m[1];
+      const prof =
+        typeof profileService?.resolveProfileForLaunch === "function"
+          ? profileService.resolveProfileForLaunch({ id: rawCode, name: rawCode })
+          : null;
+      return {
+        ok: true,
+        profileCode: prof ? extractProfileCode(prof.name, prof.id) : rawCode,
+        profileId: prof ? String(prof.id) : "",
+        profileName: prof ? String(prof.name || rawCode) : rawCode,
+        source: "tab_title_prefix",
+      };
+    }
+  }
+
+  // 2. Enumerate running sessions (local headed + headless worker) and match read-only `/json/list`
+  let workerRows = [];
+  try {
+    const { refreshWorkerSessionsSnapshot } = require("../lib/worker-sessions-bridge.cjs");
+    workerRows = (await refreshWorkerSessionsSnapshot().catch(() => [])) || [];
+  } catch {
+    workerRows = [];
+  }
+  const localRows = (typeof sessionManager?.listRunning === "function" ? sessionManager.listRunning() : []) || [];
+  const sessions = [...localRows, ...(Array.isArray(workerRows) ? workerRows : [])].filter(
+    (s) => s && (s.id || s.profileId),
+  );
+
+  const headedSessions = sessions.filter((s) => s.headless !== true && s.shadowLane !== true);
+  if (headedSessions.length === 1 && callerTabs.length === 0) {
+    const only = headedSessions[0];
+    const code = extractProfileCode(only.name, only.id || only.profileId);
+    return {
+      ok: true,
+      profileCode: code,
+      profileId: String(only.id || only.profileId || ""),
+      profileName: String(only.name || code),
+      headless: false,
+      source: "single_headed_session",
+    };
+  }
+
+  const callerUrlCounts = new Map();
+  for (const t of callerTabs) {
+    const norm = normalizeWhoamiUrl(t?.url);
+    if (!norm) continue;
+    callerUrlCounts.set(norm, (callerUrlCounts.get(norm) || 0) + 1);
+  }
+
+  const probed = await Promise.all(
+    sessions.map(async (s) => {
+      const targets = await fetchLocalCdpTargetsFast(s.debugPort, 350);
+      return { session: s, targets };
+    }),
+  );
+
+  let best = null;
+  let bestScore = -1;
+  let tied = false;
+
+  for (const { session, targets } of probed) {
+    if (!targets.length) continue;
+    if (probeNonce && targets.some((t) => String(t?.title || "").includes(probeNonce))) {
+      const code = extractProfileCode(session.name, session.id || session.profileId);
+      return {
+        ok: true,
+        profileCode: code,
+        profileId: String(session.id || session.profileId || ""),
+        profileName: String(session.name || code),
+        headless: Boolean(session.headless),
+        source: "cdp_json_nonce",
+      };
+    }
+
+    let score = 0;
+    if (
+      extensionId &&
+      targets.some((t) => String(t?.url || "").toLowerCase().startsWith(`chrome-extension://${extensionId}/`))
+    ) {
+      score += 5;
+    }
+    const targetPages = targets.filter((t) => t?.type === "page" && /^https?:/i.test(String(t?.url || "")));
+    const targetUrlCounts = new Map();
+    for (const tp of targetPages) {
+      const norm = normalizeWhoamiUrl(tp.url);
+      if (!norm) continue;
+      targetUrlCounts.set(norm, (targetUrlCounts.get(norm) || 0) + 1);
+    }
+
+    if (callerUrlCounts.size > 0) {
+      let matchedUrls = 0;
+      for (const [u, cnt] of callerUrlCounts.entries()) {
+        const tCnt = targetUrlCounts.get(u) || 0;
+        if (tCnt > 0) {
+          matchedUrls += Math.min(cnt, tCnt);
+        }
+      }
+      if (matchedUrls === 0) continue;
+      score += matchedUrls * 20;
+      if (targetPages.length === callerTabs.filter((t) => /^https?:/i.test(String(t?.url || ""))).length) {
+        score += 12;
+      }
+      if (session.headless !== true) score += 3;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = session;
+      tied = false;
+    } else if (score === bestScore && score > 0) {
+      tied = true;
+    }
+  }
+
+  if (best && bestScore >= 20 && !tied) {
+    const code = extractProfileCode(best.name, best.id || best.profileId);
+    return {
+      ok: true,
+      profileCode: code,
+      profileId: String(best.id || best.profileId || ""),
+      profileName: String(best.name || code),
+      headless: Boolean(best.headless),
+      source: "cdp_json_tabs",
+    };
+  }
+
+  return {
+    ok: false,
+    ambiguous: tied,
+    runningHeadedCount: headedSessions.length,
+    error: tied ? "ambiguous_identical_tabs" : "caller_profile_not_matched",
+  };
+}
+
 function buildExtensionRoutes(deps) {
-  const { userDataRoot, send } = deps;
+  const { sessionManager, profileService, userDataRoot, send } = deps;
+  if (sessionManager) {
+    globalThis.__p0003SessionManager = sessionManager;
+  }
 
   return [
+    {
+      id: "extensions.whoami",
+      method: "POST",
+      pattern: /^\/api\/extensions\/whoami$/,
+      async handler(ctx) {
+        try {
+          const result = await resolveExtensionCallerProfile(ctx, { sessionManager, profileService });
+          return send.json(ctx.res, 200, result);
+        } catch (error) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+    },
+    {
+      id: "extensions.ssoSessionGet",
+      method: "GET",
+      pattern: /^\/api\/extensions\/sso-session$/,
+      handler(ctx) {
+        if (!isAllowedExtensionSsoOrigin(ctx.req)) {
+          return send.json(ctx.res, 403, { ok: false, error: "Forbidden origin for extension SSO broker" });
+        }
+        const record = readStoredExtensionSsoSession(userDataRoot);
+        if (!record) {
+          return send.json(ctx.res, 200, { ok: true, hasSession: false });
+        }
+        return send.json(ctx.res, 200, { ok: true, hasSession: true, ...record });
+      },
+    },
+    {
+      id: "extensions.ssoSessionSet",
+      method: "POST",
+      pattern: /^\/api\/extensions\/sso-session$/,
+      handler(ctx) {
+        if (!isAllowedExtensionSsoOrigin(ctx.req)) {
+          return send.json(ctx.res, 403, { ok: false, error: "Forbidden origin for extension SSO broker" });
+        }
+        try {
+          const res = writeStoredExtensionSsoSession(userDataRoot, ctx.body || {});
+          return send.json(ctx.res, res.ok ? 200 : 400, res);
+        } catch (error) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+    },
+    {
+      id: "extensions.ssoSessionClear",
+      method: "DELETE",
+      pattern: /^\/api\/extensions\/sso-session$/,
+      handler(ctx) {
+        if (!isAllowedExtensionSsoOrigin(ctx.req)) {
+          return send.json(ctx.res, 403, { ok: false, error: "Forbidden origin for extension SSO broker" });
+        }
+        return send.json(ctx.res, 200, clearStoredExtensionSsoSession(userDataRoot));
+      },
+    },
+    {
+      id: "extensions.p0003SsoStatus",
+      method: "GET",
+      pattern: /^\/api\/extensions\/p0003-sso-status$/,
+      handler(ctx) {
+        if (!isAllowedExtensionSsoOrigin(ctx.req)) {
+          return send.json(ctx.res, 403, { ok: false, error: "Forbidden origin for extension SSO broker" });
+        }
+        return send.json(
+          ctx.res,
+          200,
+          getP0003SsoStatusSummary({
+            userDataRoot,
+            readSharedSso: readStoredExtensionSsoSession,
+          }),
+        );
+      },
+    },
+    {
+      id: "extensions.p0003SsoSync",
+      method: "POST",
+      pattern: /^\/api\/extensions\/p0003-sso-sync$/,
+      handler(ctx) {
+        if (!isAllowedExtensionSsoOrigin(ctx.req)) {
+          return send.json(ctx.res, 403, { ok: false, error: "Forbidden origin for extension SSO broker" });
+        }
+        try {
+          const out = syncP0003RendererAuth({
+            userDataRoot,
+            body: ctx.body || {},
+            writeSharedSso: writeStoredExtensionSsoSession,
+            readSharedSso: readStoredExtensionSsoSession,
+            clearSharedSso: clearStoredExtensionSsoSession,
+          });
+          if (out?.ok) {
+            try {
+              const { emitStealthLiveSyncEvent } = require("../lib/multiplatform-sync/service-cookie-matchers.cjs");
+              emitStealthLiveSyncEvent({
+                topic: "p0003-auth",
+                signedIn: Boolean(out.signedIn),
+                accountEmail: out.accountEmail || "",
+                updatedAt: new Date().toISOString(),
+              });
+            } catch {
+              /* ignore optional SSE emit error */
+            }
+          }
+          return send.json(ctx.res, out.ok ? 200 : 400, out);
+        } catch (error) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+    },
+    {
+      id: "extensions.p0003AutoLogin",
+      method: "POST",
+      pattern: /^\/api\/extensions\/p0003-auto-login$/,
+      async handler(ctx) {
+        if (!isAllowedExtensionSsoOrigin(ctx.req)) {
+          return send.json(ctx.res, 403, { ok: false, error: "Forbidden origin for extension SSO broker" });
+        }
+        try {
+          let callerCode = String(ctx.body?.profileCode || "").trim();
+          if (!callerCode && Array.isArray(ctx.body?.tabs)) {
+            const who = await resolveExtensionCallerProfile(ctx, { sessionManager, profileService }).catch(() => null);
+            if (who?.ok && who.profileCode) callerCode = String(who.profileCode);
+          }
+          if (isCustomer8xxxProfileCode(callerCode)) {
+            return send.json(ctx.res, 403, {
+              ok: false,
+              blocked: true,
+              error: "Auto-login is disabled on customer 8xxx profiles.",
+            });
+          }
+          const result = await resolveOrMintP0003AutoLoginBundle({
+            userDataRoot,
+            readSharedSso: readStoredExtensionSsoSession,
+            writeSharedSso: writeStoredExtensionSsoSession,
+            explicitEmail: String(ctx.body?.accountEmail || "").trim(),
+          });
+          return send.json(ctx.res, result.ok ? 200 : 400, result);
+        } catch (error) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+    },
     {
       id: "extensions.status",
       method: "GET",
@@ -552,7 +971,67 @@ function buildExtensionRoutes(deps) {
         try {
           const { triggerOpenProfilesExtensionReload } = require("../lib/extensions-status.cjs");
           const result = triggerOpenProfilesExtensionReload(userDataRoot);
+          try {
+            const { healRunningProfilesDeadServiceWorkers } = require("../lib/extension-sw-healer.cjs");
+            const expectedVersions = {
+              e0001:
+                result?.status?.cookieBridge?.stageVersion ||
+                result?.status?.cookieBridge?.manifestVersion ||
+                result?.status?.cookieBridge?.workspaceVersion ||
+                "",
+              e0002:
+                result?.status?.operatorExtension?.stageVersion ||
+                result?.status?.operatorExtension?.manifestVersion ||
+                "",
+            };
+            void healRunningProfilesDeadServiceWorkers({
+              userDataRoot,
+              sessionManager,
+              expectedVersions,
+            }).catch(() => {});
+          } catch {
+            /* best-effort non-blocking CDP heal */
+          }
           return send.json(ctx.res, 200, result);
+        } catch (error) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+    },
+    {
+      id: "extensions.healSw",
+      method: "POST",
+      pattern: /^\/api\/extensions\/heal-sw$/,
+      async handler(ctx) {
+        try {
+          const { getExtensionsStatus } = require("../lib/extensions-status.cjs");
+          const { healRunningProfilesDeadServiceWorkers } = require("../lib/extension-sw-healer.cjs");
+          const st = getExtensionsStatus(userDataRoot, { forceRefresh: true });
+          const expectedVersions = {
+            e0001:
+              st?.cookieBridge?.stageVersion ||
+              st?.cookieBridge?.manifestVersion ||
+              st?.cookieBridge?.workspaceVersion ||
+              "",
+            e0002: st?.operatorExtension?.stageVersion || st?.operatorExtension?.manifestVersion || "",
+          };
+          const body = ctx.body && typeof ctx.body === "object" ? ctx.body : {};
+          const targetProfileCodes = Array.isArray(body.profileCodes)
+            ? body.profileCodes
+            : body.profileCode
+              ? [body.profileCode]
+              : [];
+          const out = await healRunningProfilesDeadServiceWorkers({
+            userDataRoot,
+            sessionManager,
+            expectedVersions,
+            targetProfileCodes,
+            force: Boolean(body.force),
+          });
+          return send.json(ctx.res, 200, out);
         } catch (error) {
           return send.json(ctx.res, 500, {
             ok: false,

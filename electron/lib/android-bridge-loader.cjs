@@ -336,9 +336,18 @@ async function getCachedMobileVaultProfiles({ electronDir, iosBridge = null, for
       const bridge = await loadAndroidStealthBridge(electronDir);
       if (!bridge) return null;
       const out = await bridge.listMobileVaultProfiles();
+      let timer;
       const augmented =
         iosBridge && typeof iosBridge.augmentMobileProfilesResponse === "function"
-          ? await iosBridge.augmentMobileProfilesResponse(out).catch(() => out)
+          ? await Promise.race([
+              iosBridge.augmentMobileProfilesResponse(out).catch(() => out),
+              new Promise((resolve) => {
+                timer = setTimeout(() => resolve(out), 2500);
+                if (typeof timer.unref === "function") timer.unref();
+              }),
+            ]).finally(() => {
+              if (timer) clearTimeout(timer);
+            })
           : out;
       if (augmented?.ok) {
         cache.data = augmented;

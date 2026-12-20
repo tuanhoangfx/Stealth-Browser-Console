@@ -45,6 +45,7 @@ export const SystemExtensionsFilterPane = memo(function SystemExtensionsFilterPa
   onOpenInstall,
   onDeleteSelected,
   onReloadOpenProfiles,
+  onHealSw,
 }: {
   cached: CachedStoreExtension[];
   search: string;
@@ -62,6 +63,7 @@ export const SystemExtensionsFilterPane = memo(function SystemExtensionsFilterPa
   onOpenInstall: () => void;
   onDeleteSelected: () => void;
   onReloadOpenProfiles?: () => void;
+  onHealSw?: () => void;
 }) {
   const [filterTick, setFilterTick] = useState(0);
 
@@ -116,6 +118,20 @@ export const SystemExtensionsFilterPane = memo(function SystemExtensionsFilterPa
             },
           ]
         : []),
+      ...(onHealSw
+        ? [
+            {
+              key: "heal-sw",
+              label: "Heal SW",
+              emoji: "🔧",
+              tone: "emerald" as const,
+              disabled: busy,
+              iconSpinning: busy,
+              title: "Inspect open headed profiles via CDP and reload dead or stale E0001/E0002 Service Workers in-place",
+              onClick: () => onHealSw(),
+            },
+          ]
+        : []),
       {
         key: "guide-docs",
         label: "Guide & Docs",
@@ -124,7 +140,7 @@ export const SystemExtensionsFilterPane = memo(function SystemExtensionsFilterPa
         onClick: () => openStealthGuide("guide/"),
       },
     ],
-    [busy, onReloadOpenProfiles],
+    [busy, onHealSw, onReloadOpenProfiles],
   );
 
   return (

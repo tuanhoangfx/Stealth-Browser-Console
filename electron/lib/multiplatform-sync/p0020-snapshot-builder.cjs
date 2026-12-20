@@ -160,6 +160,13 @@ function hasPlanDowngradeErrorLock(row, svcLower = "") {
   if (rowStatus !== "error") return false;
   const qSnap = row?.quota_snapshot && typeof row.quota_snapshot === "object" ? row.quota_snapshot : {};
   if (qSnap.liveProbeHealthy === false) return true;
+  const planPkgTrimmed = String(row?.plan_package || "").trim();
+  const hasPaidPlanPkg = Boolean(planPkgTrimmed) && !/^(?:free|normal|basic|none|-)$/i.test(planPkgTrimmed);
+  const planStatusLower = String(row?.plan_status || "").trim().toLowerCase();
+  const isLostOrExpired = /^(?:🚫\s*lost|lost|⌛\s*expired|expired)$/.test(planStatusLower);
+  if (qSnap.liveProbeHealthy === true && hasPaidPlanPkg && !isLostOrExpired) {
+    return false;
+  }
   if (/(?:downgraded_free|free_plan|plan_removed)/i.test(String(qSnap.liveProbeReason || ""))) return true;
   if (/Auto-Care Live Probe[^\n]*(?:downgraded_free|free_plan)/i.test(String(row?.note || ""))) {
     return true;
@@ -639,7 +646,19 @@ function buildP0020RowSnapshotAndPatch({
         nextSnap.login_verified_method = "microsoft_login_srf_http";
         delete nextSnap.actual_session_account;
         if (Array.isArray(cachedMicrosoftHttpVerify?.verifiedEmails) && cachedMicrosoftHttpVerify.verifiedEmails.length > 0) {
-          nextSnap.verified_microsoft_email = cachedMicrosoftHttpVerify.verifiedEmails[0];
+          const verifiedMsEmail = String(cachedMicrosoftHttpVerify.verifiedEmails[0] || "").trim().toLowerCase();
+          const curSharedPrim = String(curSnap?.shared_microsoft_credential_primary || "").trim().toLowerCase();
+          const curGraphAcct = String(curSnap?.ms_graph_verified_account || "").trim().toLowerCase();
+          const isForeignStandaloneRow =
+            Boolean(verifiedMsEmail) &&
+            ((curSharedPrim && curSharedPrim !== verifiedMsEmail) ||
+              (curGraphAcct && curGraphAcct !== verifiedMsEmail) ||
+              (curSnap?.standalone_microsoft_account === true &&
+                String(row?.account || "").trim().toLowerCase() !== verifiedMsEmail &&
+                (!curSharedPrim || curSharedPrim !== verifiedMsEmail)));
+          if (!isForeignStandaloneRow) {
+            nextSnap.verified_microsoft_email = cachedMicrosoftHttpVerify.verifiedEmails[0];
+          }
         }
       } else if (svcLower === "facebook" && hasVerifiedFacebookAuth) {
         nextSnap.login_verified_at = curSnap?.login_verified_at || nowIso;
@@ -795,7 +814,7 @@ function buildP0020RowSnapshotAndPatch({
     };
     if (
       !match.loggedIn &&
-      (fbForcedOverride?.banned ||
+      ((fbForcedOverride?.banned && !fbForcedOverride?.appealSubmitted) ||
         fbForcedOverride?.expired ||
         (match.resultCode === "account_mismatch" && !isSelfAccountMatch)) &&
       Array.isArray(row.stealth_cookies) &&
@@ -820,17 +839,43 @@ function buildP0020RowSnapshotAndPatch({
           String(curSnap?.result_code || "").toLowerCase() === "phone_sms_required" ||
           String(curSnap?.auto_unlock_exhausted_reason || "").toLowerCase() === "phone_sms_required")
       ) &&
-      row.status !== "disable" &&
-      row.status !== "banned" &&
-      row.status !== "appeal"
+      (fbForcedOverride.rowStatus === "appeal"
+        ? row.status !== "appeal"
+        : (fbForcedOverride.appealRejected === true && row.status === "appeal") ||
+          (row.status !== "disable" && row.status !== "banned" && row.status !== "appeal"))
     ) {
       const hasExistingAppealEvidence =
-        Boolean(curSnap?.appeal_submitted || curSnap?.appeal_reference) ||
-        /📋 Hồ sơ kháng nghị|Ref:\s*(TS-|ANTHR-|OAI-)/i.test(String(row.note || ""));
-      if (fbForcedOverride.rowStatus === "disable" && hasExistingAppealEvidence) {
+        !fbForcedOverride?.appealRejected &&
+        (Boolean(fbForcedOverride?.appealSubmitted || fbForcedOverride?.rowStatus === "appeal") ||
+          Boolean(curSnap?.appeal_submitted || curSnap?.appeal_reference) ||
+          /📋 Hồ sơ kháng nghị|Ref:\s*(TS-|ANTHR-|OAI-)/i.test(String(row.note || "")));
+      if (fbForcedOverride.appealRejected === true) {
+        patchBody.status = "disable";
+        nextSnap.appeal_submitted = false;
+        nextSnap.appeal_rejected = true;
+        nextSnap.result_code = "appeal_rejected";
+        nextSnap.specific_label = "appeal_rejected";
+        nextSnap.specific_label_text = "❌ Kháng nghị bị từ chối (Appeal Rejected)";
+        nextSnap.specific_category = "hard_challenge";
+        if (fbForcedOverride.tsReference) {
+          nextSnap.appeal_reference = fbForcedOverride.tsReference;
+        }
+      } else if (fbForcedOverride.rowStatus === "appeal" || (fbForcedOverride.rowStatus === "disable" && hasExistingAppealEvidence)) {
         patchBody.status = "appeal";
         nextSnap.appeal_submitted = true;
-        nextSnap.result_code = "appeal_submitted";
+        nextSnap.result_code =
+          fbForcedOverride.resultCode === "disabled_appeal_submitted"
+            ? "disabled_appeal_submitted"
+            : "appeal_submitted";
+        nextSnap.specific_label = "disabled_appeal_submitted";
+        nextSnap.specific_label_text = "⏳ Đã gửi đơn kháng nghị (Appeal Submitted)";
+        nextSnap.specific_category = "hard_challenge";
+        if (fbForcedOverride.tsReference) {
+          nextSnap.appeal_reference = fbForcedOverride.tsReference;
+        }
+        if (fbForcedOverride.appealCreatedAt) {
+          nextSnap.appeal_submitted_at = fbForcedOverride.appealCreatedAt;
+        }
       } else {
         patchBody.status = fbForcedOverride.rowStatus;
       }
@@ -920,12 +965,35 @@ function buildP0020RowSnapshotAndPatch({
         const d = String(c?.domain || "").trim().toLowerCase().replace(/^\./, "");
         return d.includes("google.") && d !== "google.com" && !d.endsWith(".google.com");
       });
+    const claudeMissingCfClearance = Boolean(
+      svcLower === "claude" &&
+        (match.loggedIn || fbForcedOverride?.appealSubmitted) &&
+        Array.isArray(pairs) &&
+        pairs.some((c) => c?.name === "cf_clearance" && c?.value && /claude\.ai/i.test(String(c?.domain || c?.host_key || ""))) &&
+        !(Array.isArray(row.stealth_cookies) && row.stealth_cookies.some((c) => c?.name === "cf_clearance" && c?.value)),
+    );
+    const fbMissingValidSessionCookies = Boolean(
+      svcLower === "facebook" &&
+        match.loggedIn &&
+        !(
+          Array.isArray(row.stealth_cookies) &&
+          row.stealth_cookies.some((c) => c?.name === "c_user" && /^\d{6,20}$/.test(String(c?.value || "").trim())) &&
+          row.stealth_cookies.some(
+            (c) =>
+              c?.name === "xs" &&
+              String(c?.value || "").trim().length > 15 &&
+              !/(HealedSession|1730498000|1730499200|disk_verified_sqlite|aymh_|^deleted$)/i.test(String(c?.value || "")),
+          )
+        ),
+    );
     if (
-      match.loggedIn &&
+      (match.loggedIn || (svcLower === "claude" && fbForcedOverride?.appealSubmitted)) &&
       (!Array.isArray(row.stealth_cookies) ||
         row.stealth_cookies.length === 0 ||
         rowHasPlaceholderCookies ||
         rowHasGoogleCcTld ||
+        claudeMissingCfClearance ||
+        fbMissingValidSessionCookies ||
         hasFreshDecryptedPairs ||
         isTelemetryOnlyMailRow)
     ) {
@@ -940,7 +1008,7 @@ function buildP0020RowSnapshotAndPatch({
       if (matcher && Array.isArray(candidateCookies) && candidateCookies.length > 0) {
         const domainCookies = candidateCookies.filter((c) => {
           if (!c || !c.value || c.value === "disk_verified_sqlite") return false;
-          const d = String(c.domain || "").toLowerCase();
+          const d = String(c.domain || c.host_key || "").toLowerCase();
           if (Array.isArray(matcher.domains)) {
             return matcher.domains.some((dom) => d.includes(dom));
           }
@@ -1253,6 +1321,11 @@ const FORWARDING_SNAPSHOT_PRESERVE_KEYS = [
   "anti_spam_filter_sentinel",
   "google_recovery_email_verified",
   "google_recovery_email_verified_at",
+  "verified_mail_recover",
+  "verified_recovery_email",
+  "mail_recover_verified_at",
+  "mail_recover_verified_on_provider",
+  "ms_graph_refresh_token",
   "recovery_email_policy_unavailable",
   "recovery_email_policy_checked_at",
   "app_password",
@@ -1264,14 +1337,21 @@ const FORWARDING_SNAPSHOT_PRESERVE_KEYS = [
   "twosv_enabled",
 ];
 
+const USER_CREDENTIAL_SNAPSHOT_PRESERVE_KEYS = [
+  "previous_password_backup",
+  "previous_secret_backup",
+  "password_standardized_at",
+];
+
 function isNonEmptySnapshotVal(v) {
   return v !== undefined && v !== null && v !== "" && v !== false;
 }
 
 /**
- * Preserves newer or already-verified forwarding, anti-spam, recovery-email, and app-password
- * fields from the live DB snapshot so a `p0003_window_close_sync` pass cannot clobber concurrent
- * verification updates (e.g. `#0155` losing `google_recovery_email_verified` or `app_password`).
+ * Preserves newer or already-verified forwarding, anti-spam, recovery-email, app-password,
+ * and user-credential snapshot fields from the live DB snapshot so a `p0003_window_close_sync`,
+ * `p0003_deferred_post_close`, or `stealth_sync_outbox` pass cannot clobber concurrent P0020
+ * verification or user password updates.
  */
 function mergePreserveNewerForwardingSnapshot(nextSnap = {}, latestDbSnap = null) {
   if (!latestDbSnap || typeof latestDbSnap !== "object" || Array.isArray(latestDbSnap)) {
@@ -1283,24 +1363,66 @@ function mergePreserveNewerForwardingSnapshot(nextSnap = {}, latestDbSnap = null
   const hasMissingVerifiedField = FORWARDING_SNAPSHOT_PRESERVE_KEYS.some(
     (k) => isNonEmptySnapshotVal(latestDbSnap[k]) && !isNonEmptySnapshotVal(cur[k]),
   );
-  const shouldPreserve =
+  const shouldPreserveForwarding =
     latestAt > curAt ||
     (latestAt === curAt && hasMissingVerifiedField) ||
     hasMissingVerifiedField ||
     (latestDbSnap.anti_spam_filter_enabled === true && cur.anti_spam_filter_enabled !== true) ||
     (latestDbSnap.forwarding_mode === "permanent_gmail_server_side" &&
       cur.forwarding_mode !== "permanent_gmail_server_side");
-  if (!shouldPreserve) return cur;
 
-  for (const key of FORWARDING_SNAPSHOT_PRESERVE_KEYS) {
-    if (!isNonEmptySnapshotVal(latestDbSnap[key])) continue;
-    if (latestAt > curAt || !isNonEmptySnapshotVal(cur[key])) {
+  if (shouldPreserveForwarding) {
+    for (const key of FORWARDING_SNAPSHOT_PRESERVE_KEYS) {
+      if (!isNonEmptySnapshotVal(latestDbSnap[key])) continue;
+      if (latestAt > curAt || !isNonEmptySnapshotVal(cur[key])) {
+        cur[key] = latestDbSnap[key];
+      }
+    }
+    if (cur.forwarding_enabled === true) {
+      delete cur.pending_mail_forward;
+    }
+  }
+
+  for (const key of USER_CREDENTIAL_SNAPSHOT_PRESERVE_KEYS) {
+    if (isNonEmptySnapshotVal(latestDbSnap[key]) && !isNonEmptySnapshotVal(cur[key])) {
       cur[key] = latestDbSnap[key];
     }
   }
-  if (cur.forwarding_enabled === true) {
-    delete cur.pending_mail_forward;
+
+  const latestUserPw = String(latestDbSnap.user_set_password || "").trim();
+  if (latestUserPw) {
+    const latestUserPwAt = Date.parse(String(latestDbSnap.user_set_password_at || "")) || 0;
+    const curUserPwAt = Date.parse(String(cur.user_set_password_at || "")) || 0;
+    const curUserPw = String(cur.user_set_password || "").trim();
+    if (!curUserPw || latestUserPwAt >= curUserPwAt) {
+      cur.user_set_password = latestDbSnap.user_set_password;
+      if (isNonEmptySnapshotVal(latestDbSnap.user_set_password_at)) {
+        cur.user_set_password_at = latestDbSnap.user_set_password_at;
+      }
+      if (latestDbSnap.password_set_in_browser !== undefined) {
+        cur.password_set_in_browser = latestDbSnap.password_set_in_browser;
+      }
+    }
   }
+
+  const latestPwVerAt = Date.parse(String(latestDbSnap.password_verified_at || "")) || 0;
+  const curPwVerAt = Date.parse(String(cur.password_verified_at || "")) || 0;
+  if (latestPwVerAt > 0 && latestPwVerAt >= curPwVerAt) {
+    cur.password_verified_at = latestDbSnap.password_verified_at;
+    if (isNonEmptySnapshotVal(latestDbSnap.password_verified_method)) {
+      cur.password_verified_method = latestDbSnap.password_verified_method;
+    }
+  }
+
+  const latestLiveIdAt = Date.parse(String(latestDbSnap.live_id_pass_verified_at || "")) || 0;
+  const curLiveIdAt = Date.parse(String(cur.live_id_pass_verified_at || "")) || 0;
+  if (latestLiveIdAt > 0 && latestLiveIdAt >= curLiveIdAt) {
+    cur.live_id_pass_verified_at = latestDbSnap.live_id_pass_verified_at;
+    if (isNonEmptySnapshotVal(latestDbSnap.live_id_pass_verified_password)) {
+      cur.live_id_pass_verified_password = latestDbSnap.live_id_pass_verified_password;
+    }
+  }
+
   return cur;
 }
 

@@ -1682,9 +1682,23 @@ async function handleGoogleRecoveryEmailChallengeViaCdp(
  * Decodes the Google QR Challenge (`/v3/signin/challenge/iap/qrcode`) via raw CDP (`cdpSend`)
  * and dispatches to `android-stealth-bridge.mjs` if an ADB device is online (`ok 3`).
  */
+async function withQrBridgeTimeout(promise, ms, timeoutReason) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ __qrBridgeTimedOut: true, reason: timeoutReason }), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function handleGoogleQrChallengeViaCdp(
   cdpSend,
-  { code = "0001", onLog = null } = {},
+  { code = "0001", onLog = null, adbTimeoutMs = 25_000, bridgeModOverride = null } = {},
 ) {
   const qrInfo = await evalInMainPage(
     cdpSend,
@@ -1751,88 +1765,111 @@ async function handleGoogleQrChallengeViaCdp(
 
   let bridgeStatus = null;
   try {
-    const { importWorkspaceModule } = require("../lib/workspace-module-resolve.cjs");
-    const bridgeMod = await importWorkspaceModule(["P0002-Social-Hub", "server", "android-stealth-bridge.mjs"]);
+    const bridgeMod =
+      bridgeModOverride ||
+      (await require("../lib/workspace-module-resolve.cjs").importWorkspaceModule([
+        "P0002-Social-Hub",
+        "server",
+        "android-stealth-bridge.mjs",
+      ]));
     if (!bridgeMod) throw new Error("android-stealth-bridge.mjs not found in workspace");
-    const nodeInfo = await bridgeMod.inspectAndProvisionMobileStealthNode({ provision: false });
-    const identity = bridgeMod.generateAndroidAntidetectIdentity(code);
-    let adbDispatch = {
-      ok: false,
-      reason: !(nodeInfo?.adbDevices?.length > 0) ? "no_adb_device_online" : "qr_url_not_decoded",
-    };
-    let smsBridge = null;
-    if (nodeInfo?.adbDevices?.length > 0 && qrInfo?.qrUrl) {
-      const devices = Array.isArray(nodeInfo.adbDevices) ? nodeInfo.adbDevices : [];
-      const envSerial = String(process.env.ANDROID_ADB_SERIAL || "").trim();
-      const matchedEnvDevice = envSerial
-        ? devices.find((d) => String(d?.serial || "").trim() === envSerial)
-        : null;
-      const resolvedSerial =
-        String(matchedEnvDevice?.serial || devices[0]?.serial || "").trim();
-      const isGcoVerifyQr = /(?:g\.co\/verify|devicephoneverification\/(?:begin|start|consent)|accounts\.google\.com\/shorturl)/i.test(
-        String(qrInfo.qrUrl || ""),
-      );
-      const shouldTryIsmsFirst =
-        isGcoVerifyQr &&
-        process.env.P0002_ENABLE_ADB_QR_VIEW === "1" &&
-        resolvedSerial &&
-        typeof bridgeMod.dispatchGoogleQrSmsViaIsmsBridge === "function";
-
-      // Dispatch headless iSMS OTP before opening the QR URL on Android Chrome so the phone
-      // does not consume a one-time shorturl token before DirectBrowser extracts the SMS target.
-      if (shouldTryIsmsFirst) {
-        smsBridge = await bridgeMod
-          .dispatchGoogleQrSmsViaIsmsBridge({
-            qrUrl: qrInfo.qrUrl,
-            serial: resolvedSerial,
-            code,
-            androidIdentity: identity,
-            onLog,
-          })
-          .catch((err) => ({ ok: false, smsSentViaAdb: false, reason: err?.message || String(err) }));
-      }
-
-      if (smsBridge?.smsSentViaAdb) {
-        adbDispatch = {
-          ok: true,
-          serial: resolvedSerial,
-          skippedBecauseIsmsSent: true,
+    const effectiveTimeoutMs = Math.max(25, Number(adbTimeoutMs) || 25_000);
+    const bridgeRun = await withQrBridgeTimeout(
+      (async () => {
+        const nodeInfo = await bridgeMod.inspectAndProvisionMobileStealthNode({ provision: false });
+        const identity = bridgeMod.generateAndroidAntidetectIdentity(code);
+        let adbDispatch = {
+          ok: false,
+          reason: !(nodeInfo?.adbDevices?.length > 0) ? "no_adb_device_online" : "qr_url_not_decoded",
         };
-      } else {
-        adbDispatch = await bridgeMod.dispatchQrToConnectedAdbDevice(identity, {
-          qrUrl: qrInfo.qrUrl,
-          code,
-          onLog,
-        });
-        const targetSerial = adbDispatch?.serial || resolvedSerial;
-        if (
-          !shouldTryIsmsFirst &&
-          process.env.P0002_ENABLE_ADB_QR_VIEW === "1" &&
-          targetSerial &&
-          typeof bridgeMod.dispatchGoogleQrSmsViaIsmsBridge === "function"
-        ) {
-          smsBridge = await bridgeMod
-            .dispatchGoogleQrSmsViaIsmsBridge({
+        let smsBridge = null;
+        if (nodeInfo?.adbDevices?.length > 0 && qrInfo?.qrUrl) {
+          const devices = Array.isArray(nodeInfo.adbDevices) ? nodeInfo.adbDevices : [];
+          const envSerial = String(process.env.ANDROID_ADB_SERIAL || "").trim();
+          const matchedEnvDevice = envSerial
+            ? devices.find((d) => String(d?.serial || "").trim() === envSerial)
+            : null;
+          const resolvedSerial =
+            String(matchedEnvDevice?.serial || devices[0]?.serial || "").trim();
+          const isGcoVerifyQr = /(?:g\.co\/verify|devicephoneverification\/(?:begin|start|consent)|accounts\.google\.com\/shorturl)/i.test(
+            String(qrInfo.qrUrl || ""),
+          );
+          const shouldTryIsmsFirst =
+            isGcoVerifyQr &&
+            process.env.P0002_ENABLE_ADB_QR_VIEW === "1" &&
+            resolvedSerial &&
+            typeof bridgeMod.dispatchGoogleQrSmsViaIsmsBridge === "function";
+
+          // Dispatch headless iSMS OTP before opening the QR URL on Android Chrome so the phone
+          // does not consume a one-time shorturl token before DirectBrowser extracts the SMS target.
+          if (shouldTryIsmsFirst) {
+            smsBridge = await bridgeMod
+              .dispatchGoogleQrSmsViaIsmsBridge({
+                qrUrl: qrInfo.qrUrl,
+                serial: resolvedSerial,
+                code,
+                androidIdentity: identity,
+                onLog,
+              })
+              .catch((err) => ({ ok: false, smsSentViaAdb: false, reason: err?.message || String(err) }));
+          }
+
+          if (smsBridge?.smsSentViaAdb) {
+            adbDispatch = {
+              ok: true,
+              serial: resolvedSerial,
+              skippedBecauseIsmsSent: true,
+            };
+          } else {
+            adbDispatch = await bridgeMod.dispatchQrToConnectedAdbDevice(identity, {
               qrUrl: qrInfo.qrUrl,
-              serial: targetSerial,
               code,
-              androidIdentity: identity,
               onLog,
-            })
-            .catch((err) => ({ ok: false, smsSentViaAdb: false, reason: err?.message || String(err) }));
+            });
+            const targetSerial = adbDispatch?.serial || resolvedSerial;
+            if (
+              !shouldTryIsmsFirst &&
+              process.env.P0002_ENABLE_ADB_QR_VIEW === "1" &&
+              targetSerial &&
+              typeof bridgeMod.dispatchGoogleQrSmsViaIsmsBridge === "function"
+            ) {
+              smsBridge = await bridgeMod
+                .dispatchGoogleQrSmsViaIsmsBridge({
+                  qrUrl: qrInfo.qrUrl,
+                  serial: targetSerial,
+                  code,
+                  androidIdentity: identity,
+                  onLog,
+                })
+                .catch((err) => ({ ok: false, smsSentViaAdb: false, reason: err?.message || String(err) }));
+            }
+          }
         }
-      }
+        return {
+          ok: true,
+          adbConnected: Boolean(nodeInfo?.adbDevices?.length > 0),
+          adbDevices: nodeInfo?.adbDevices || [],
+          iosWdaOnline: Boolean(nodeInfo?.iosWdaOnline),
+          androidModel: identity.model,
+          androidImei: identity.imei,
+          adbDispatch,
+          smsBridge,
+        };
+      })(),
+      effectiveTimeoutMs,
+      `adb_bridge_timeout_${effectiveTimeoutMs}ms`,
+    );
+    if (bridgeRun?.__qrBridgeTimedOut) {
+      bridgeStatus = {
+        ok: false,
+        adbConnected: false,
+        timedOut: true,
+        adbDispatch: { ok: false, reason: bridgeRun.reason },
+        reason: bridgeRun.reason,
+      };
+    } else {
+      bridgeStatus = bridgeRun;
     }
-    bridgeStatus = {
-      ok: true,
-      adbConnected: Boolean(nodeInfo?.adbDevices?.length > 0),
-      adbDevices: nodeInfo?.adbDevices || [],
-      iosWdaOnline: Boolean(nodeInfo?.iosWdaOnline),
-      androidModel: identity.model,
-      androidImei: identity.imei,
-      adbDispatch,
-      smsBridge,
-    };
   } catch (err) {
     bridgeStatus = {
       ok: false,

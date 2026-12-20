@@ -745,15 +745,27 @@ function buildSystemAndRuntimeRoutes(deps) {
           ? defaultDistIndex
           : resolveHotPatchedDistIndexHtml(defaultDistIndex);
         let hpVer = null;
+        let hpAt = null;
         try {
+          const hpRoot = resolveHotPatchRoot();
           for (const pkgCandidate of [
             path.join(productRoot, "package.json"),
-            path.join(resolveHotPatchRoot(), "package.json"),
+            ...(hpRoot ? [path.join(hpRoot, "package.json")] : []),
           ]) {
             if (!fs.existsSync(pkgCandidate)) continue;
             const v = String(JSON.parse(fs.readFileSync(pkgCandidate, "utf8"))?.version || "").trim();
             if (v && (!hpVer || v.localeCompare(hpVer, undefined, { numeric: true, sensitivity: "base" }) >= 0)) {
               hpVer = v;
+            }
+          }
+          for (const manifestCandidate of [
+            path.join(productRoot, "tool.manifest.json"),
+            ...(hpRoot ? [path.join(hpRoot, "tool.manifest.json")] : []),
+          ]) {
+            if (!fs.existsSync(manifestCandidate)) continue;
+            const at = String(JSON.parse(fs.readFileSync(manifestCandidate, "utf8"))?.manifestUpdatedAt || "").trim();
+            if (at && (!hpAt || Date.parse(at) > Date.parse(hpAt))) {
+              hpAt = at;
             }
           }
         } catch {
@@ -823,16 +835,16 @@ function buildSystemAndRuntimeRoutes(deps) {
               } else {
                 res.prodUiReloadProtected = true;
               }
-              if (hpVer) {
-                activeWin.webContents
-                  .executeJavaScript(
-                    `window.__HUB_ELECTRON_VERSION__ = ${JSON.stringify(hpVer)}; window.dispatchEvent(new Event("hub:electron-dev-ready"));`,
-                    true,
-                  )
-                  .catch(() => {});
+              if (hpVer || hpAt) {
+                const injectParts = [];
+                if (hpVer) injectParts.push(`window.__HUB_ELECTRON_VERSION__ = ${JSON.stringify(hpVer)};`);
+                if (hpAt) injectParts.push(`window.__HUB_ELECTRON_VERSION_AT__ = ${JSON.stringify(hpAt)};`);
+                injectParts.push('window.dispatchEvent(new Event("hub:electron-dev-ready"));');
+                activeWin.webContents.executeJavaScript(injectParts.join(" "), true).catch(() => {});
               }
             }
             res.hotPatchVersion = hpVer;
+            if (hpAt) res.hotPatchUpdatedAt = hpAt;
           } catch {
             /* standalone node worker has no BrowserWindow */
           }

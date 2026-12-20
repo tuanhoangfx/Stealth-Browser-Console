@@ -42,10 +42,12 @@ export function useStealthVersionMetaItems() {
       const win = window as unknown as {
         __HUB_ELECTRON_VERSION__?: string;
         __HUB_ELECTRON_VERSION_AT__?: string;
-        stealthApi?: { appInfo?: () => Promise<{ version?: string }> };
+        stealthApi?: { appInfo?: () => Promise<{ version?: string; versionUpdatedAt?: string }> };
       };
       const metaEl = document.querySelector('meta[name="app-version"]');
       const metaVer = metaEl?.getAttribute("content") || "";
+      const metaBuiltAt =
+        document.querySelector('meta[name="app-built-at"]')?.getAttribute("content")?.trim() || "";
       const immediate = pickHigherSemver(
         pickHigherSemver(baseVersion, metaVer),
         win.__HUB_ELECTRON_VERSION__,
@@ -54,9 +56,12 @@ export function useStealthVersionMetaItems() {
         const next = pickHigherSemver(prev, immediate);
         return next === prev ? prev : next;
       });
-      if (win.__HUB_ELECTRON_VERSION_AT__) {
+      const immediateAt = [win.__HUB_ELECTRON_VERSION_AT__, metaBuiltAt]
+        .filter((s): s is string => Boolean(s && Number.isFinite(Date.parse(s))))
+        .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+      if (immediateAt) {
         setLivePublishedAt((prev) =>
-          prev === win.__HUB_ELECTRON_VERSION_AT__ ? prev : win.__HUB_ELECTRON_VERSION_AT__,
+          prev && Date.parse(prev) >= Date.parse(immediateAt) ? prev : immediateAt,
         );
       }
       if (typeof win.stealthApi?.appInfo === "function") {
@@ -70,6 +75,13 @@ export function useStealthVersionMetaItems() {
                 const next = pickHigherSemver(prev, best);
                 return next === prev ? prev : next;
               });
+            }
+            const infoAt = typeof info?.versionUpdatedAt === "string" ? info.versionUpdatedAt.trim() : "";
+            if (infoAt && Number.isFinite(Date.parse(infoAt))) {
+              win.__HUB_ELECTRON_VERSION_AT__ = infoAt;
+              setLivePublishedAt((prev) =>
+                prev && Date.parse(prev) >= Date.parse(infoAt) ? prev : infoAt,
+              );
             }
           })
           .catch(() => {});

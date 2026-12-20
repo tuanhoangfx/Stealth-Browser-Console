@@ -157,6 +157,21 @@ test("deferred-queue HTTP routes round-trip (enqueue, 8xxx allowed, reconcile, c
   assert.equal(item127Upgraded.awaitingUserOpen, true);
   assert.equal(item127Upgraded.readyForAgentRetry, false);
 
+  // Item with awaitingUserOpen=true on disk whose status leaked to ready_for_retry also demotes back to pending_user_headed
+  const leakedStore = JSON.parse(fs.readFileSync(queuePath, "utf8"));
+  const leakedItem = leakedStore.items.find((it) => it.profileCode === "0127");
+  leakedItem.status = "ready_for_retry";
+  leakedItem.readyForAgentRetry = true;
+  leakedItem.awaitingUserOpen = true;
+  leakedItem.sawUserHeadedOpen = false;
+  fs.writeFileSync(queuePath, JSON.stringify(leakedStore, null, 2), "utf8");
+
+  const rDemoted = call("GET", "/api/automation/deferred-queue");
+  const item127Demoted = rDemoted.data.items.find((it) => it.profileCode === "0127");
+  assert.equal(item127Demoted.status, "pending_user_headed");
+  assert.equal(item127Demoted.awaitingUserOpen, true);
+  assert.equal(item127Demoted.readyForAgentRetry, false);
+
   headedSet.add("0127");
   call("GET", "/api/automation/deferred-queue");
   headedSet.clear();

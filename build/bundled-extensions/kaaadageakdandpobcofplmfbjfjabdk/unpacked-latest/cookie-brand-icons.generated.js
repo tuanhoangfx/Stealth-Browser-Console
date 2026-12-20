@@ -1063,6 +1063,15 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
     }
   },
   {
+    "label": "Codex",
+    "match": "(^|\\.)openai\\.com$|(^|\\.)chatgpt\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/codex.png",
+      "extensionSrc": "assets/brand-icons/codex.png"
+    }
+  },
+  {
     "label": "Cloudflare",
     "match": "(^|\\.)cloudflare\\.com$",
     "source": {
@@ -4195,15 +4204,6 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
     }
   },
   {
-    "label": "OpenAI",
-    "match": "(^|\\.)openai\\.com$",
-    "source": {
-      "type": "local",
-      "webSrc": "/assets/brand-icons/openai.png",
-      "extensionSrc": "assets/brand-icons/openai.png"
-    }
-  },
-  {
     "label": "OpenArt",
     "match": "(^|\\.)openart\\.com$",
     "source": {
@@ -6706,6 +6706,15 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
     }
   },
   {
+    "label": "BM XMDN US New",
+    "match": "(^|\\.)business\\.facebook\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/facebook.png",
+      "extensionSrc": "assets/brand-icons/facebook.png"
+    }
+  },
+  {
     "label": "Docker",
     "match": "docker",
     "source": {
@@ -6775,6 +6784,60 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
       "type": "local",
       "webSrc": "/assets/brand-icons/borlabs-badge.png",
       "extensionSrc": "assets/brand-icons/borlabs-badge.png"
+    }
+  },
+  {
+    "label": "iOS Clone App",
+    "match": "ios\\s*clone\\s*app|\\bios\\s*clone\\b",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/ios-clone-app.png",
+      "extensionSrc": "assets/brand-icons/ios-clone-app.png"
+    }
+  },
+  {
+    "label": "Auto Render",
+    "match": "auto\\s*render",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/auto-render.png",
+      "extensionSrc": "assets/brand-icons/auto-render.png"
+    }
+  },
+  {
+    "label": "Extract & Download",
+    "match": "extract\\s*&\\s*download|extract\\s+and\\s+download",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/extract-download.png",
+      "extensionSrc": "assets/brand-icons/extract-download.png"
+    }
+  },
+  {
+    "label": "1vmo Cutter",
+    "match": "1vmo\\s*cutter|\\b1vmo\\b",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/1vmo-cutter.png",
+      "extensionSrc": "assets/brand-icons/1vmo-cutter.png"
+    }
+  },
+  {
+    "label": "Cartoon Hero",
+    "match": "cartoon\\s*hero",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/cartoon-hero.png",
+      "extensionSrc": "assets/brand-icons/cartoon-hero.png"
+    }
+  },
+  {
+    "label": "Verify Info US",
+    "match": "verify\\s*info\\s*us",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/verify-info-us.png",
+      "extensionSrc": "assets/brand-icons/verify-info-us.png"
     }
   }
 ]);

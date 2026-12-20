@@ -3,7 +3,7 @@ const { settlePage } = require("./script-steps.cjs");
 /**
  * Fill Basic settings required for OAuth (website URL, privacy, app domain).
  */
-async function setupAppBasic(context, { appId, siteUrl = "https://chathub.infi.io.vn", privacyUrl = "https://chathub.infi.io.vn/privacy" } = {}) {
+async function setupAppBasic(context, { appId, siteUrl = "https://chathub.infi28.com", privacyUrl = "https://chathub.infi28.com/privacy" } = {}) {
   const id = String(appId || "").trim();
   if (!id) throw new Error("appId is required");
 

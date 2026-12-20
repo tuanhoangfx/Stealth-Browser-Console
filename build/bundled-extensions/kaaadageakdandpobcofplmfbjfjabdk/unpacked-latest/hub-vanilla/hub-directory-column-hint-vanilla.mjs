@@ -1,7 +1,116 @@
 /**
- * Portable directory column header hints — Cookie Bridge route table SSOT.
+ * Portable directory column header hints — Cookie Bridge route table & Profile Tooltip SSOT.
  * Fan-out: node Tool/scripts/sync-hub-vanilla-e0001.mjs
  */
+
+export const HUB_DIRECTORY_PROFILE_EMOJI = "📡";
+
+/** Short heat legend for Profile column header descriptions (SSOT with hub-directory-profile-hints.ts). */
+export const HUB_DIRECTORY_PROFILE_BADGE_HEAT_LEGEND =
+  "Badge heat (shared Profile): 1 Green · 2 Amber · 3 Orange · 4 Rose · 5+ Purple";
+
+/** Canonical Stealth browser session statuses (SSOT with hub-directory-profile-hints.ts). */
+export const HUB_STEALTH_SESSION_STATUS_OPTIONS = [
+  {
+    id: "logged_in",
+    emoji: "✅",
+    label: "Logged in",
+    detail: "Active browser session / inbox verified on P0003 Stealth for the stored account",
+  },
+  {
+    id: "not_logged_in",
+    emoji: "⏳",
+    label: "Pending",
+    detail: "Awaiting automated Stealth login, session expired, or active Appeal 2FA (≤ 72h)",
+  },
+  {
+    id: "challenged",
+    emoji: "⚠️",
+    label: "Challenge",
+    detail:
+      "Verification or security challenge needed (Email OTP 📩, Captcha 🧩, 2FA Mismatch 🔐, Checkpoint 282 🚨 / 956 🔒)",
+  },
+  {
+    id: "quarantined_sms",
+    emoji: "⏭️",
+    label: "Skipped",
+    detail:
+      "Deferred blocker (Checkpoint QR, Appeal > 72h, Phone SMS, Disabled 🚫, Deactivated ⛔) — skipped until a new method",
+  },
+  {
+    id: "running",
+    emoji: "🔄",
+    label: "Running",
+    detail: "Live Stealth check / login in progress (or Account Mismatch signed into another email)",
+  },
+  {
+    id: "unknown",
+    emoji: "❓",
+    label: "Unknown",
+    detail: "No Stealth session check yet — hover the status icon for the latest log",
+  },
+];
+
+/** SSOT Option legend rows for Stealth session status next to Profile badges. */
+export const HUB_DIRECTORY_PROFILE_SESSION_HINT_LINES = HUB_STEALTH_SESSION_STATUS_OPTIONS.map(
+  ({ emoji, label, detail }) => ({ emoji, label, detail }),
+);
+
+/** SSOT Profile slot pool ranges shared across P0003, P0010, and P0020. */
+export const HUB_DIRECTORY_PROFILE_POOL_HINT_LINES = [
+  {
+    emoji: "👤",
+    label: "0001–0020",
+    detail: "User-owned primary headed Stealth profiles",
+  },
+  {
+    emoji: "🧰",
+    label: "0021–7999",
+    detail: "Shared pool profiles (headful or automated login)",
+  },
+  {
+    emoji: "🛡️",
+    label: "8000–8999",
+    detail: "Customer-owned / delivery profile slots",
+  },
+  {
+    emoji: "👻",
+    label: "9000–9999",
+    detail: "Headless agent smoke & verification pool",
+  },
+];
+
+const DEFAULT_PROFILE_INTRO = "Stealth browser Profile code (0001–9999) + live session status.";
+
+/** @param {string} [scopeIntro] */
+export function buildHubDirectoryProfileColumnDescription(scopeIntro) {
+  const cleanIntro = String(scopeIntro ?? "").trim();
+  const base = cleanIntro ? (/[.!?]$/.test(cleanIntro) ? cleanIntro : `${cleanIntro}.`) : DEFAULT_PROFILE_INTRO;
+  return `${base} ${HUB_DIRECTORY_PROFILE_BADGE_HEAT_LEGEND}.`;
+}
+
+/**
+ * @param {{
+ *   title?: string,
+ *   scopeIntro?: string,
+ *   includePoolRanges?: boolean,
+ *   includeSessionStatuses?: boolean,
+ *   extraLines?: HubDirectoryColumnHintLine[],
+ * }} [opts]
+ */
+export function buildHubDirectoryProfileHintContent(opts = {}) {
+  const lines = [
+    ...(opts.includePoolRanges ? HUB_DIRECTORY_PROFILE_POOL_HINT_LINES : []),
+    ...(opts.includeSessionStatuses === false ? [] : HUB_DIRECTORY_PROFILE_SESSION_HINT_LINES),
+    ...(Array.isArray(opts.extraLines) ? opts.extraLines : []),
+  ];
+  return {
+    title: opts.title ?? "Profile",
+    description: buildHubDirectoryProfileColumnDescription(opts.scopeIntro),
+    lines,
+    titleGlyph: { emoji: HUB_DIRECTORY_PROFILE_EMOJI },
+  };
+}
 
 /** Activity-age dot legend — parity directory-column-hint-helpers HUB_ACTIVITY_AGE_HINT_LINES. */
 export const HUB_ACTIVITY_AGE_HINT_LINES = [
@@ -133,24 +242,49 @@ function renderHintLineGlyphHtml(line, renderIcon) {
  * @param {(name: string, className?: string) => string} [renderIcon]
  */
 export function renderDirectoryColumnHintPopoverHtml(content, renderIcon) {
-  const lines = content.lines ?? [];
-  const titleHtml = content.title
+  const lines = Array.isArray(content?.lines) ? content.lines : [];
+  const titleHtml = content?.title
     ? `<p class="hub-directory-popover__title">${escapeHtml(content.title)}</p>`
     : "";
-  const descHtml = content.description
+  const descHtml = content?.description
     ? `<p class="hub-directory-popover__desc">${escapeHtml(content.description)}</p>`
     : "";
   const sectionHtml =
     lines.length > 0
-      ? `<p class="hub-directory-popover__heading hub-directory-popover__heading--section"><span class="hub-directory-popover__heading-text">${escapeHtml(content.optionsLabel ?? "Option")}</span></p>`
+      ? `<p class="hub-directory-popover__heading hub-directory-popover__heading--section"><span class="hub-directory-popover__heading-text">${escapeHtml(content?.optionsLabel ?? "Option")}</span></p>`
       : "";
   const listHtml = lines.length
     ? `<ul class="hub-directory-popover__list">${lines
-        .map((line) => {
-          const text = line.detail ? `${line.label} · ${line.detail}` : line.label;
+        .map((rawLine) => {
+          const line =
+            typeof rawLine === "string"
+              ? { label: rawLine }
+              : rawLine && typeof rawLine === "object"
+                ? rawLine
+                : { label: "" };
+          const baseLabel = line.label != null ? String(line.label) : "";
+          const text = line.detail ? `${baseLabel} · ${line.detail}` : baseLabel;
           return `<li class="hub-directory-popover__row"><span class="hub-directory-popover__icon" aria-hidden="true">${renderHintLineGlyphHtml(line, renderIcon)}</span><span class="hub-directory-popover__line">${escapeHtml(text)}</span></li>`;
         })
         .join("")}</ul>`
     : "";
   return `${titleHtml}${descHtml}${sectionHtml}${listHtml}`;
+}
+
+/**
+ * Portal dark-slate cell value popover HTML — matches React `HubDirectoryValuePopover`.
+ * @param {string} title
+ * @param {string} body
+ */
+export function renderDirectoryValuePopoverHtml(title = "", body = "") {
+  const cleanTitle = String(title || "").trim();
+  const cleanBody = String(body || "").trim();
+  if (!cleanTitle && !cleanBody) return "";
+  const titleHtml = cleanTitle
+    ? `<p class="hub-directory-popover__title">${escapeHtml(cleanTitle)}</p>`
+    : "";
+  const bodyHtml = cleanBody
+    ? `<p class="hub-directory-popover__body">${escapeHtml(cleanBody)}</p>`
+    : "";
+  return `${titleHtml}${bodyHtml}`;
 }

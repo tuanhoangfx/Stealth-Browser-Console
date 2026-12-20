@@ -1157,6 +1157,15 @@
   overflow: hidden;
 }
 
+/* Compact-value fields (e.g. 4-digit Profile badge + Stealth icons): hug the value/badge
+ * in read-only mode so trailing status icons stay next to the badge instead of drifting right. */
+:is(.hub-account-detail-modal, .hub-add-modal)
+  .hub-adm-inline-field--compact-trailing
+  > .hub-adm-inline-field__value--has-trailing:not(.hub-adm-inline-field__value--editing)
+  > :is(.hub-adm-click-edit, .hub-adm-readonly-value) {
+  flex: 0 1 auto;
+}
+
 :is(.hub-account-detail-modal, .hub-add-modal)
   .hub-adm-inline-field__value--has-trailing
   > .hub-adm-click-filter {
@@ -1271,6 +1280,12 @@
   font: inherit;
   color: inherit;
   letter-spacing: inherit;
+}
+
+:is(.hub-account-detail-modal, .hub-add-modal)
+  .hub-adm-click-filter__trigger
+  .hub-adm-click-edit__text.hub-adm-click-edit__text--empty {
+  color: var(--hub-adm-type-muted-color, rgb(100, 116, 139));
 }
 
 /* Plan Package / filter trigger — same 16px brand glyph as directory table. */

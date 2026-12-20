@@ -1581,6 +1581,7 @@ async function verifyRowPlatformAndAiSession({
           (c) => c?.name === "sessionKey" && c?.value && c.value !== "disk_verified_sqlite" && String(c.value).length > 15,
         ) &&
         (isLiveWindow ||
+          claudeLiveTargetState?.restricted ||
           !verifiedAiServerUid ||
           !String(row.browser || "").trim() ||
           String(curSnapCheck?.status || "") !== "logged_in" ||
@@ -1589,7 +1590,9 @@ async function verifyRowPlatformAndAiSession({
           String(curSnapCheck?.result_code || "") === "claude_session_key_verified" ||
           String(curSnapCheck?.result_code || "") === "UNVERIFIED_SESSION_BLOCKED")
       ) {
-        const cVerify = cachedAiHttpVerify.claude || (await verifyClaudeCookiesLiveViaHttp(aiCookieList));
+        const cVerify =
+          cachedAiHttpVerify.claude ||
+          (cachedAiHttpVerify.claude = await verifyClaudeCookiesLiveViaHttp(aiCookieList));
         if (cVerify.ok && !cVerify.loggedIn) {
           fbForcedOverride = cVerify;
           match.loggedIn = false;

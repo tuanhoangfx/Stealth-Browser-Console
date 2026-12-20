@@ -620,13 +620,24 @@ function reconcileStoreInMemory(
 
     // 4. Reconcile pending <-> ready transitions against live headed state
     if (hasLiveHeadedSnapshot) {
-      if (item?.payload?.awaitingUserOpen === true && item.awaitingUserOpen !== true && !item.sawUserHeadedOpen) {
-        item.awaitingUserOpen = true;
-        item.sawUserHeadedOpen = Boolean(isCurrentlyHeaded);
-        item.status = "pending_user_headed";
-        item.readyForAgentRetry = false;
-        item.windowClosedAt = null;
-        mutated = true;
+      const wantsUserOpen = Boolean(item.awaitingUserOpen || item?.payload?.awaitingUserOpen);
+      if (wantsUserOpen && !item.sawUserHeadedOpen) {
+        if (
+          item.awaitingUserOpen !== true ||
+          (!isCurrentlyHeaded &&
+            (item.status !== "pending_user_headed" ||
+              item.readyForAgentRetry !== false ||
+              item.windowClosedAt !== null))
+        ) {
+          item.awaitingUserOpen = true;
+          item.sawUserHeadedOpen = Boolean(isCurrentlyHeaded);
+          if (!isCurrentlyHeaded) {
+            item.status = "pending_user_headed";
+            item.readyForAgentRetry = false;
+            item.windowClosedAt = null;
+          }
+          mutated = true;
+        }
       }
       if (!isCurrentlyHeaded && item.status === "pending_user_headed") {
         if (item.awaitingUserOpen && !item.sawUserHeadedOpen) {

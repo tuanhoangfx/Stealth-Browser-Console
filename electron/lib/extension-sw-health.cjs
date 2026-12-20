@@ -347,4 +347,6 @@ module.exports = {
   invalidateExtensionSwHealthCache,
   formatSwHealthShortBadge,
   isExcludedFleetSampleCode,
+  classifyExtensionKey,
+  readJsonSafe,
 };

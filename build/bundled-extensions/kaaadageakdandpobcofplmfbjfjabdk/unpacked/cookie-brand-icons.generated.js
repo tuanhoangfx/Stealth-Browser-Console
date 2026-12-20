@@ -244,6 +244,15 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
     }
   },
   {
+    "label": "Kie.ai",
+    "match": "(^|\\.)kie\\.ai$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/kie-ai.png",
+      "extensionSrc": "assets/brand-icons/kie-ai.png"
+    }
+  },
+  {
     "label": "Google One",
     "match": "(^|\\.)one\\.google\\.com$",
     "source": {
@@ -1051,6 +1060,15 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
       "type": "local",
       "webSrc": "/assets/brand-icons/cloudconvert.png",
       "extensionSrc": "assets/brand-icons/cloudconvert.png"
+    }
+  },
+  {
+    "label": "Codex",
+    "match": "(^|\\.)openai\\.com$|(^|\\.)chatgpt\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/codex.png",
+      "extensionSrc": "assets/brand-icons/codex.png"
     }
   },
   {
@@ -3286,6 +3304,15 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
     }
   },
   {
+    "label": "Mage.space",
+    "match": "(^|\\.)mage\\.space$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/mage-space.png",
+      "extensionSrc": "assets/brand-icons/mage-space.png"
+    }
+  },
+  {
     "label": "Magnific",
     "match": "(^|\\.)www\\.magnific\\.com$",
     "source": {
@@ -3854,7 +3881,7 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
   },
   {
     "label": "Minimax",
-    "match": "(^|\\.)minimax\\.com$",
+    "match": "(^|\\.)minimax\\.io$",
     "source": {
       "type": "local",
       "webSrc": "/assets/brand-icons/minimax.png",
@@ -4177,15 +4204,6 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
     }
   },
   {
-    "label": "OpenAI",
-    "match": "(^|\\.)openai\\.com$",
-    "source": {
-      "type": "local",
-      "webSrc": "/assets/brand-icons/openai.png",
-      "extensionSrc": "assets/brand-icons/openai.png"
-    }
-  },
-  {
     "label": "OpenArt",
     "match": "(^|\\.)openart\\.com$",
     "source": {
@@ -4489,15 +4507,6 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
       "type": "local",
       "webSrc": "/assets/brand-icons/protonvpn.png",
       "extensionSrc": "assets/brand-icons/protonvpn.png"
-    }
-  },
-  {
-    "label": "Proxy",
-    "match": "(^|\\.)www\\.proxy\\.com$",
-    "source": {
-      "type": "local",
-      "webSrc": "/assets/brand-icons/proxy.png",
-      "extensionSrc": "assets/brand-icons/proxy.png"
     }
   },
   {
@@ -6463,6 +6472,249 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
     }
   },
   {
+    "label": "Akool",
+    "match": "(^|\\.)akool\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/akool.png",
+      "extensionSrc": "assets/brand-icons/akool.png"
+    }
+  },
+  {
+    "label": "ArtCraft",
+    "match": "(^|\\.)artcraft\\.ai$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/artcraft.png",
+      "extensionSrc": "assets/brand-icons/artcraft.png"
+    }
+  },
+  {
+    "label": "Autodesk",
+    "match": "(^|\\.)autodesk\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/autodesk.png",
+      "extensionSrc": "assets/brand-icons/autodesk.png"
+    }
+  },
+  {
+    "label": "Dreamina",
+    "match": "(^|\\.)dreamina\\.capcut\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/dreamina.png",
+      "extensionSrc": "assets/brand-icons/dreamina.png"
+    }
+  },
+  {
+    "label": "Hanzii",
+    "match": "(^|\\.)hanzii\\.net$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/hanzii.png",
+      "extensionSrc": "assets/brand-icons/hanzii.png"
+    }
+  },
+  {
+    "label": "Krea AI",
+    "match": "(^|\\.)krea\\.ai$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/krea.png",
+      "extensionSrc": "assets/brand-icons/krea.png"
+    }
+  },
+  {
+    "label": "Meshy",
+    "match": "(^|\\.)meshy\\.ai$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/meshy.png",
+      "extensionSrc": "assets/brand-icons/meshy.png"
+    }
+  },
+  {
+    "label": "Pippit",
+    "match": "(^|\\.)pippit\\.capcut\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/pippit.png",
+      "extensionSrc": "assets/brand-icons/pippit.png"
+    }
+  },
+  {
+    "label": "Pixverse",
+    "match": "(^|\\.)pixverse\\.ai$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/pixverse.png",
+      "extensionSrc": "assets/brand-icons/pixverse.png"
+    }
+  },
+  {
+    "label": "Pollo AI",
+    "match": "(^|\\.)pollo\\.ai$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/pollo-ai.png",
+      "extensionSrc": "assets/brand-icons/pollo-ai.png"
+    }
+  },
+  {
+    "label": "Qwen",
+    "match": "(^|\\.)chat\\.qwen\\.ai$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/qwen.png",
+      "extensionSrc": "assets/brand-icons/qwen.png"
+    }
+  },
+  {
+    "label": "Scribd",
+    "match": "(^|\\.)scribd\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/scribd.png",
+      "extensionSrc": "assets/brand-icons/scribd.png"
+    }
+  },
+  {
+    "label": "Seedance",
+    "match": "(^|\\.)seed\\.bytedance\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/seedance.png",
+      "extensionSrc": "assets/brand-icons/seedance.png"
+    }
+  },
+  {
+    "label": "Turnitin",
+    "match": "(^|\\.)turnitin\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/turnitin.png",
+      "extensionSrc": "assets/brand-icons/turnitin.png"
+    }
+  },
+  {
+    "label": "Wordwall",
+    "match": "(^|\\.)wordwall\\.net$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/wordwall.png",
+      "extensionSrc": "assets/brand-icons/wordwall.png"
+    }
+  },
+  {
+    "label": "Xingtu",
+    "match": "(^|\\.)xingtu\\.cn$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/xingtu.png",
+      "extensionSrc": "assets/brand-icons/xingtu.png"
+    }
+  },
+  {
+    "label": "Babilala",
+    "match": "(^|\\.)babilala\\.vn$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/babilala.png",
+      "extensionSrc": "assets/brand-icons/babilala.png"
+    }
+  },
+  {
+    "label": "Monkey Junior",
+    "match": "(^|\\.)monkey\\.edu\\.vn$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/monkey-junior.png",
+      "extensionSrc": "assets/brand-icons/monkey-junior.png"
+    }
+  },
+  {
+    "label": "WeTV",
+    "match": "(^|\\.)wetv\\.vip$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/wetv.png",
+      "extensionSrc": "assets/brand-icons/wetv.png"
+    }
+  },
+  {
+    "label": "Galaxy Play",
+    "match": "(^|\\.)galaxyplay\\.vn$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/galaxy-play.png",
+      "extensionSrc": "assets/brand-icons/galaxy-play.png"
+    }
+  },
+  {
+    "label": "CamScanner",
+    "match": "(^|\\.)camscanner\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/camscanner.png",
+      "extensionSrc": "assets/brand-icons/camscanner.png"
+    }
+  },
+  {
+    "label": "Goodnotes",
+    "match": "(^|\\.)goodnotes\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/goodnotes.png",
+      "extensionSrc": "assets/brand-icons/goodnotes.png"
+    }
+  },
+  {
+    "label": "ElevenReader",
+    "match": "(^|\\.)elevenreader\\.io$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/elevenreader.png",
+      "extensionSrc": "assets/brand-icons/elevenreader.png"
+    }
+  },
+  {
+    "label": "Vidu AI",
+    "match": "(^|\\.)vidu\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/vidu.png",
+      "extensionSrc": "assets/brand-icons/vidu.png"
+    }
+  },
+  {
+    "label": "n8n",
+    "match": "(^|\\.)n8n\\.io$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/n8n.png",
+      "extensionSrc": "assets/brand-icons/n8n.png"
+    }
+  },
+  {
+    "label": "Trae",
+    "match": "(^|\\.)trae\\.ai$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/trae.png",
+      "extensionSrc": "assets/brand-icons/trae.png"
+    }
+  },
+  {
+    "label": "BM XMDN US New",
+    "match": "(^|\\.)business\\.facebook\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/facebook.png",
+      "extensionSrc": "assets/brand-icons/facebook.png"
+    }
+  },
+  {
     "label": "Docker",
     "match": "docker",
     "source": {
@@ -6499,6 +6751,15 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
     }
   },
   {
+    "label": "Proxy",
+    "match": "^proxy\\b|\\bproxy\\b",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/proxy.png",
+      "extensionSrc": "assets/brand-icons/proxy.png"
+    }
+  },
+  {
     "label": "Vercel",
     "match": "vercel",
     "source": {
@@ -6523,6 +6784,60 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
       "type": "local",
       "webSrc": "/assets/brand-icons/borlabs-badge.png",
       "extensionSrc": "assets/brand-icons/borlabs-badge.png"
+    }
+  },
+  {
+    "label": "iOS Clone App",
+    "match": "ios\\s*clone\\s*app|\\bios\\s*clone\\b",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/ios-clone-app.png",
+      "extensionSrc": "assets/brand-icons/ios-clone-app.png"
+    }
+  },
+  {
+    "label": "Auto Render",
+    "match": "auto\\s*render",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/auto-render.png",
+      "extensionSrc": "assets/brand-icons/auto-render.png"
+    }
+  },
+  {
+    "label": "Extract & Download",
+    "match": "extract\\s*&\\s*download|extract\\s+and\\s+download",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/extract-download.png",
+      "extensionSrc": "assets/brand-icons/extract-download.png"
+    }
+  },
+  {
+    "label": "1vmo Cutter",
+    "match": "1vmo\\s*cutter|\\b1vmo\\b",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/1vmo-cutter.png",
+      "extensionSrc": "assets/brand-icons/1vmo-cutter.png"
+    }
+  },
+  {
+    "label": "Cartoon Hero",
+    "match": "cartoon\\s*hero",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/cartoon-hero.png",
+      "extensionSrc": "assets/brand-icons/cartoon-hero.png"
+    }
+  },
+  {
+    "label": "Verify Info US",
+    "match": "verify\\s*info\\s*us",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/verify-info-us.png",
+      "extensionSrc": "assets/brand-icons/verify-info-us.png"
     }
   }
 ]);

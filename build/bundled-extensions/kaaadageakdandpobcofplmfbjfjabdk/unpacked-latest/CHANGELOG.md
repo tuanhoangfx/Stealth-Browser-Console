@@ -1,5 +1,375 @@
 # Changelog
 
+## 2026-12-20 - Fix P0003 auto-sync for legacy, expired, and peer-SSO profiles
+
+- Version: `1.2.87`
+- Timestamp: 2026-12-20 17:06 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Reconcile P0003 SSO state on SSE connect, allow non-manual authOrigin to follow P0003 account switches, record peer authOrigin, and fall back to SSO when stored JWT is expired
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-18 - Hub-UI stealth detector SSOT and live SSE endpoint fix
+
+- Version: `1.2.86`
+- Timestamp: 2026-12-18 18:44 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Fix STEALTH_EVENTS_URL to /api/stealth/live-events and consume shared hub-stealth-profile-detect.mjs
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-18 - P0003 auto-login, live extension IDs, and SSE account switch watcher
+
+- Version: `1.2.85`
+- Timestamp: 2026-12-18 17:37 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added P0003 auto-login and Continue with P0003 action in E0001, added live CloakBrowser unpacked extension IDs to sso-bridge peer allowlist, and subscribed to P0003 SSE /api/events for live account switching.
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-18 - Remove retired infi.io.vn origins
+
+- Version: `1.2.84`
+- Timestamp: 2026-12-18 17:21 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Clean retired *.infi.io.vn host_permissions, content_scripts matches, and tab/origin patterns in favor of canonical *.infi28.com.
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-17 - Supabase origin normalization and Cloudflare mirror failover
+
+- Version: `1.2.83`
+- Timestamp: 2026-12-17 16:46 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Normalize legacy .infi.io.vn origins and route Supabase REST/RPC + quota-time calls through multi-mirror Cloudflare failover in E0001.
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-17 - Add Sign-In Modal Lucide parity assertion and directory popover SSOT exports
+
+- Version: `1.2.82`
+- Timestamp: 2026-12-17 14:28 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Re-exported mountDirectoryValuePopovers & renderDirectoryValuePopoverHtml via hub-directory-column-hints and verified E0001 Sign-In Modal renders Lucide LogIn/UserPlus SVG icons with 0 emoji fallback
+
+### Verification
+
+- node E:/Dev/Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-17 - Restore Lucide Sign-In Modal icons and sync Hub-UI Airwallex HUD SSOT
+
+- Version: `1.2.81`
+- Timestamp: 2026-12-17 13:27 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Replaced emoji placeholders in HubExtensionAuthGateModal with Lucide LogIn/UserPlus SVG icons matching P0005 and synced shared hub-hud-shared IIFE runtime
+
+### Verification
+
+- node E:/Dev/Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-17 - Optimize hub-ui-extension-runtime bundle & build shared hub-hud-shared IIFE
+
+- Version: `1.2.80`
+- Timestamp: 2026-12-17 13:05 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Tree-shook and whitespace-minified hub-ui-extension-runtime.mjs (803.4KB -> 582.5KB) and generated 7.7KB hub-hud-shared.iife.js SSOT bundle
+
+### Verification
+
+- E0001 all 8 regression suites + 8 syntax checks + Hub-UI SSOT parity PASSED
+
+---
+## 2026-12-17 - Add SSOT HubDirectoryRowPin CSS classes to shared extension shell
+
+- Version: `1.2.79`
+- Timestamp: 2026-12-17 12:38 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added canonical .hub-directory-row--pinned and .hub-directory-row__pin styles in popup-theme.css matching P0020 Notes and P0001 Clips SSOT, and rebuilt hub-ui-extension-runtime.mjs
+
+### Verification
+
+- E0001 all 8 regression suites + 8 syntax checks + Hub-UI SSOT parity PASSED
+
+---
+## 2026-12-17 - Unify HubExtensionOptionsPage & lean CWS Store ZIP
+
+- Version: `1.2.78`
+- Timestamp: 2026-12-17 12:34 (UTC+7)
+- Type: Patch
+- Status: Verified
+- Release: https://github.com/tuanhoangfx/E0001-cookie-bridge/releases/tag/v1.2.78
+
+### Changes
+
+- Migrate E0001 options page onto shared @tool-workspace/hub-ui HubExtensionOptionsPage and prune/optimize CWS Store ZIP assets (-77% size).
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-17 - Unify HubExtensionDirectoryTable & ActionModals SSOT
+
+- Version: `1.2.77`
+- Timestamp: 2026-12-17 01:29 (UTC+7)
+- Type: Patch
+- Status: Verified
+- Release: https://github.com/tuanhoangfx/E0001-cookie-bridge/releases/tag/v1.2.77
+
+### Changes
+
+- Mount @tool-workspace/hub-ui HubExtensionDirectoryTable (Routes & Cookie Jar) and HubExtensionActionModals (ApplyProgress, Share, CookieImport, NewRoute) across E0001.
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-17 - Unify HubExtensionAppShell chrome, AuthGateModal & hub-identity auth core
+
+- Version: `1.2.76`
+- Timestamp: 2026-12-17 00:42 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Mounted shared React HubExtensionAppShell (Sidebar + AppTabHeader + AuthGateModal) from @tool-workspace/hub-ui and unified auth-session.js + hub-workspace-profile-role.js into @dev/hub-identity templates.
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-17 - Hub-UI SSOT filter dropdown chrome parity
+
+- Version: `1.2.75`
+- Timestamp: 2026-12-17 00:16 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Align HubExtensionFilterBar and popup-theme dropdown triggers, search input, and 16px SVG check circles with canonical Hub-UI filter-dropdown-primitives.
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-17 - Unify MV3 UI onto @tool-workspace/hub-ui React runtime
+
+- Version: `1.2.74`
+- Timestamp: 2026-12-17 00:04 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Mount canonical HubTablePager, HubExtensionFilterBar, HubExtensionSettingsModal, and HubExtensionUserModal from @tool-workspace/hub-ui via CSP-clean esbuild bundle across E0001 & E0002
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-16 - Bidirectional E0001 <-> E0002 Hub/P0020 SSO handshake
+
+- Version: `1.2.73`
+- Timestamp: 2026-12-16 23:52 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Share signed-in Hub & Data Box session bidirectionally between E0001 Cookie Bridge and E0002 Browser Operator via MV3 peer messaging and P0003 (:6003) loopback SSO broker.
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-16 - Unify Extension & Hub-UI codebase and icon SSOT
+
+- Version: `1.2.72`
+- Timestamp: 2026-12-16 22:22 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Unified Hub Emoji Button map (hub-button-emoji-vanilla.mjs), DOM icon hydration (hub-icon-hydration-vanilla.mjs), Sidebar Footer Avatar+Role chip (hub-auth-logout-chip-vanilla.mjs), and User Modal Detail (hub-workspace-user-modal-vanilla.mjs) in packages/hub-ui/src/lib/ synced across E0001 and E0002.
+
+### Verification
+
+- node Tool/scripts/sync-hub-vanilla-e0001.mjs --check && node Extension/E0001-cookie-bridge/scripts/run-tests.mjs && node Extension/E0001-cookie-bridge/scripts/test-e0001-sign-in-routes.mjs
+
+---
+## 2026-12-16 - Fix Log rail text wrap, shared modal generator & cloud activity log sync
+
+- Version: `1.2.71`
+- Timestamp: 2026-12-16 21:59 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Stacked Log rail item headers over wrapped message body so narrow rails never squish text vertically, moved User Modal Detail DOM into shared mountHubWorkspaceUserModal() SSOT for E0001+E0002, and added Hub profiles.activity_log + activity_logs cloud read/persist sync.
+
+### Verification
+
+- node Tool/scripts/sync-hub-vanilla-e0001.mjs --check && node Extension/E0001-cookie-bridge/scripts/run-tests.mjs && node Extension/E0001-cookie-bridge/scripts/test-e0001-sign-in-routes.mjs
+
+---
+## 2026-12-16 - Unify User Modal Detail with P0005 SSOT
+
+- Version: `1.2.70`
+- Timestamp: 2026-12-16 19:53 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Unified E0001 and E0002 User Modal Detail onto P0005/hub-ui SSOT: added Navigate TOC rail, avatar_url hydration & Save persistence to Hub profiles, colored activity-age timestamp dots (dd/mm/yy + relative), Zalo phone auto-fallback, Phone/Zalo/Tele/Meta open actions, clean Admin Role badge, and proportional footer CTAs synced via sync-hub-vanilla-e0001.mjs.
+
+### Verification
+
+- node Tool/scripts/sync-hub-vanilla-e0001.mjs --check && node Extension/E0001-cookie-bridge/scripts/run-tests.mjs && node Extension/E0001-cookie-bridge/scripts/test-e0001-sign-in-routes.mjs
+
+---
+## 2026-12-16 - Emoji SSOT, compact modal buttons & full-tab mode
+
+- Version: `1.2.69`
+- Timestamp: 2026-12-16 19:36 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Aligned User & Settings modal icons with Hub-UI Layout 3 emoji/brand SSOT, shrank footer CTA buttons from 190px min-width, eliminated TOC/field clipping, aligned Settings/New Route/Cookie Import modal bounds, and added Open in Tab full-viewport mode.
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/test-popup-dom-ssot.mjs && node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-16 - Scale User Modal Detail to Layout 3 SSOT proportions (80% x 73.6%)
+
+- Version: `1.2.68`
+- Timestamp: 2026-12-16 19:27 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Sized #user-modal in 800x600 popup to 80vw x 73.6vh with compact Layout 3 tokens, zero overflow, zero clipped labels, and min 95px value fields; added ratio assertions to test-popup-dom-ssot.mjs.
+
+### Verification
+
+- run-tests.mjs (6 suites + 5 syntax checks), test-e0001-sign-in-routes.mjs, test-user-modal-login-ssot.mjs
+
+---
+## 2026-12-16 - Fix Direct Mode & sign-in cloud route pull races and empty-state diagnostics
+
+- Version: `1.2.67`
+- Timestamp: 2026-12-16 15:52 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Clear stale previous-account session/route keys before dual sign-in, await pending Data Box auth in Direct Mode, auto-recover empty bindings on Direct Mode reload, and surface actionable Data Box session errors.
+
+### Verification
+
+- run-tests.mjs (6 suites + 5 syntax checks), test-e0001-sign-in-routes.mjs, test-user-modal-login-ssot.mjs, CloakBrowser MV3 Direct Mode + reload recovery
+
+---
+## 2026-12-16 - Balance E0001 User Modal Layout 3 and relay login_id/full_name
+
+- Version: `1.2.66`
+- Timestamp: 2026-12-16 15:30 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Use balanced 2-col popup ADM grid, add Status TOC parity, hide duplicate login subtitle, relay user_login_id/user_full_name via content-bridge.
+
+### Verification
+
+- E0001 run-tests.mjs (incl. User Modal DOM geometry), test-e0001-sign-in-routes.mjs, test-user-modal-login-ssot.mjs, @dev/hub-identity typecheck + 345 tests
+
+---
+## 2026-12-16 - Fix opaque Hub auth display and CS* cookie share route loading
+
+- Version: `1.2.65`
+- Timestamp: 2026-12-16 15:02 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Extract login_id/full_name from JWT/profiles across auth-session, background, popup, and user modal; match opaque login_id in Data Box cookie share RLS and resolve grantee_user_id in P0002.
+
+### Verification
+
+- E0001 run-tests.mjs, test-e0001-sign-in-routes.mjs, test-user-modal-login-ssot.mjs, CS00632 DOM E2E, P0002 kalodata-cookie-bridge-ssot.test.mjs (26/26), origin-pg migration + CS00632 SQL verify
+
+---
 ## 2026-11-13 - Patch bump for completed agent task
 
 - Version: `1.2.64`

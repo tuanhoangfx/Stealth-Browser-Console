@@ -682,6 +682,28 @@ export type ReloadOpenProfilesExtensionsResult = {
   status: ExtensionsStatus;
 };
 
+export type HealSwResult = {
+  ok: boolean;
+  inspectedCount: number;
+  healedCount: number;
+  inspected?: Array<{
+    profileCode: string;
+    debugPort: number;
+    issueCount: number;
+  }>;
+  healed?: Array<{
+    profileCode: string;
+    ok: boolean;
+    method?: string;
+    reloadedIds?: string[];
+  }>;
+  skipped?: Array<{
+    profileCode: string;
+    reason: string;
+  }>;
+  error?: string;
+};
+
 export type InstallStoreExtensionResult = {
   storeId: string;
   name: string;

@@ -32,6 +32,7 @@ import {
   fetchProfilesLocation,
   fetchStealthRuntimeSettings,
   fetchStealthStabilitySummary,
+  healExtensionServiceWorkers,
   migrateProfilesLocation,
   openDataFolder,
   openProfilesFolder,
@@ -713,6 +714,8 @@ const DEFAULT_EXTENSION_TOGGLES: ExtensionToggles = {
 function ExtensionsSectionBody() {
   const [toggles, setToggles] = useState<ExtensionToggles>(DEFAULT_EXTENSION_TOGGLES);
   const [busy, setBusy] = useState(false);
+  const [healingSw, setHealingSw] = useState(false);
+  const [lastHeal, setLastHeal] = useState<{ inspected: number; healed: number } | null>(null);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
@@ -731,6 +734,22 @@ function ExtensionsSectionBody() {
       })
       .catch((err: unknown) => setMessage(err instanceof Error ? err.message : "Save failed"))
       .finally(() => setBusy(false));
+  };
+
+  const onHealSw = () => {
+    setHealingSw(true);
+    setMessage("");
+    void healExtensionServiceWorkers({ force: true })
+      .then((res) => {
+        setLastHeal({ inspected: res.inspectedCount ?? 0, healed: res.healedCount ?? 0 });
+        setMessage(
+          res.healedCount > 0
+            ? `Healed ${res.healedCount} MV3 Service Worker(s) across ${res.inspectedCount} open headed profile(s).`
+            : `All ${res.inspectedCount} open headed profile(s) checked — 0 dead Service Workers found.`,
+        );
+      })
+      .catch((err: unknown) => setMessage(err instanceof Error ? err.message : "Heal SW failed"))
+      .finally(() => setHealingSw(false));
   };
 
   return (
@@ -786,6 +805,32 @@ function ExtensionsSectionBody() {
           />
         </HubDetailFieldRow>
       </HubDetailFieldsGroup>
+
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <button
+          type="button"
+          className="hub-btn hub-btn--ghost text-xs inline-flex items-center gap-1.5"
+          disabled={busy || healingSw}
+          onClick={onHealSw}
+          title="Inspect open headed profiles via CDP and reload dead or stale E0001/E0002 Service Workers in-place"
+        >
+          <RefreshCw size={compactIconSize(13)} className={healingSw ? "animate-spin" : undefined} aria-hidden />
+          {healingSw ? "Healing SW…" : "Heal SW"}
+        </button>
+        {lastHeal ? (
+          <span
+            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+              lastHeal.healed > 0
+                ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                : "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+            }`}
+          >
+            {lastHeal.healed > 0
+              ? `Healed ${lastHeal.healed}/${lastHeal.inspected}`
+              : `SW OK (${lastHeal.inspected})`}
+          </span>
+        ) : null}
+      </div>
 
       {message ? <HubAlert tone="info">{message}</HubAlert> : null}
     </div>

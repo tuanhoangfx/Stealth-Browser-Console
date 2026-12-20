@@ -650,61 +650,6 @@ export const MobileFarmFiveDeviceWall = memo(function MobileFarmFiveDeviceWall({
                           Mess · U{dev.activeManualUserId ?? 0}
                         </button>
                       </div>
-                      {dev.id === "s9plus" ? (
-                        <div className="space-y-0.5">
-                          {dev.dualSlotNote?.tag || dev.dualSlotNote?.zalo || dev.dualSlotNote?.fb ? (
-                            <div
-                              data-testid="s9-dual-u95-tag-badge"
-                              className="truncate font-mono text-[8.5px] text-amber-200/90"
-                              title={[
-                                dev.dualSlotNote.tag ? `Dual U95: ${dev.dualSlotNote.tag}` : "",
-                                dev.dualSlotNote.zalo ? `Zalo: ${dev.dualSlotNote.zalo}` : "",
-                                dev.dualSlotNote.fb ? `FB: ${dev.dualSlotNote.fb}` : "",
-                                dev.dualSlotNote.vaultSummary ? `Vault: ${dev.dualSlotNote.vaultSummary}` : "",
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            >
-                              U95 · {dev.dualSlotNote.tag || dev.dualSlotNote.zalo || dev.dualSlotNote.fb}
-                            </div>
-                          ) : null}
-                          <div className="flex items-center gap-1" data-testid="s9-dual-u95-row">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onLaunchManualApp(dev, "com.zing.zalo", "Zalo Dual", 95);
-                              }}
-                              title={`Switch to 01 (U0) if needed, unlock DUAL_APP (U95), and launch Dual Zalo${dev.dualSlotNote?.zalo ? ` (${dev.dualSlotNote.zalo})` : ""}`}
-                              className="flex-1 whitespace-nowrap rounded border border-amber-400/35 bg-amber-500/10 px-1 py-0.5 text-[8.5px] font-medium text-amber-200 hover:bg-amber-500/20"
-                            >
-                              Zalo U95
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onLaunchManualApp(dev, "com.facebook.katana", "FB Dual", 95);
-                              }}
-                              title={`Switch to 01 (U0) if needed, unlock DUAL_APP (U95), and launch Dual Facebook${dev.dualSlotNote?.fb ? ` (${dev.dualSlotNote.fb})` : ""}`}
-                              className="flex-1 whitespace-nowrap rounded border border-fuchsia-400/35 bg-fuchsia-500/10 px-1 py-0.5 text-[8.5px] font-medium text-fuchsia-200 hover:bg-fuchsia-500/20"
-                            >
-                              FB U95
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onLaunchManualApp(dev, "com.facebook.orca", "Mess Dual", 95);
-                              }}
-                              title="Switch to 01 (U0) if needed, unlock DUAL_APP (U95), and launch Dual Messenger"
-                              className="flex-1 whitespace-nowrap rounded border border-emerald-400/35 bg-emerald-500/10 px-1 py-0.5 text-[8.5px] font-medium text-emerald-200 hover:bg-emerald-500/20"
-                            >
-                              Mess U95
-                            </button>
-                          </div>
-                        </div>
-                      ) : null}
                     </div>
                   ) : null}
                 </div>

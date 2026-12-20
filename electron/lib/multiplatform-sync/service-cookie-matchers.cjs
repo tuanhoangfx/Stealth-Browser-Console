@@ -278,7 +278,13 @@ const SERVICE_COOKIE_MATCHERS = {
     resultCode: "service_cookies",
     match: (d, n, v) =>
       d.includes("claude.ai") &&
-      (n === "sessionKey" || (v === undefined && n === "lastActiveOrg")),
+      (n === "sessionKey" ||
+        (v === undefined &&
+          (n === "lastActiveOrg" ||
+            n === "cf_clearance" ||
+            n === "__cf_bm" ||
+            n === "routingHint" ||
+            n === "anthropic-device-id"))),
   },
   capcut: {
     family: "capcut",

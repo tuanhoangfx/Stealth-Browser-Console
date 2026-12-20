@@ -6,6 +6,7 @@
  */
 const fs = require("node:fs");
 const http = require("node:http");
+const os = require("node:os");
 const path = require("node:path");
 
 try {
@@ -17,6 +18,99 @@ try {
 const DEFAULT_API_PORT = Number(process.env.STEALTH_API_PORT || 6003) || 6003;
 const EXPECTED_PEER_PROXY_VERSION = 2;
 const ELECTRON_DIR = path.resolve(__dirname, "..");
+
+function resolveRealHome() {
+  const hd = os.homedir();
+  if (hd.toLowerCase().includes("antigravity-sxs")) {
+    if (process.env.HOMEDRIVE && process.env.HOMEPATH) {
+      const candidate = path.win32.join(`${process.env.HOMEDRIVE}\\`, String(process.env.HOMEPATH).replace(/^\\+/, ""));
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    if (process.env.APPDATA) {
+      const candidate = path.resolve(process.env.APPDATA, "../..");
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return hd;
+}
+
+const STEALTH_HOME = path.join(resolveRealHome(), ".stealth_console");
+const DAEMON_EPOCH_FILE = path.join(STEALTH_HOME, ".daemon-epoch.json");
+const SUPERVISOR_LOCK_FILE = path.join(STEALTH_HOME, ".locks", "p0003-stealth-supervisor.lock.json");
+const WATCHED_SUPERVISOR_FILES = [
+  __filename,
+  path.join(__dirname, "mobile-farm-execution-board.cjs"),
+  path.join(__dirname, "android-bridge-loader.cjs"),
+];
+
+function readFileMtimes(files) {
+  const map = new Map();
+  for (const f of files) {
+    try {
+      map.set(f, Math.trunc(fs.statSync(f).mtimeMs));
+    } catch {
+      map.set(f, 0);
+    }
+  }
+  return map;
+}
+
+function readDaemonEpoch() {
+  try {
+    if (!fs.existsSync(DAEMON_EPOCH_FILE)) return "";
+    const parsed = JSON.parse(fs.readFileSync(DAEMON_EPOCH_FILE, "utf8"));
+    return String(parsed?.epoch || "");
+  } catch {
+    return "";
+  }
+}
+
+const BOOT_FILE_MTIMES = readFileMtimes(WATCHED_SUPERVISOR_FILES);
+const BOOT_DAEMON_EPOCH = readDaemonEpoch();
+
+function writeSupervisorLock() {
+  try {
+    fs.mkdirSync(path.dirname(SUPERVISOR_LOCK_FILE), { recursive: true });
+    fs.writeFileSync(
+      SUPERVISOR_LOCK_FILE,
+      `${JSON.stringify({ pid: process.pid, epoch: BOOT_DAEMON_EPOCH || null, startedAt: new Date().toISOString() }, null, 2)}\n`,
+      "utf8",
+    );
+    const release = () => {
+      try {
+        if (fs.existsSync(SUPERVISOR_LOCK_FILE)) {
+          const cur = JSON.parse(fs.readFileSync(SUPERVISOR_LOCK_FILE, "utf8"));
+          if (Number(cur?.pid) === process.pid) fs.unlinkSync(SUPERVISOR_LOCK_FILE);
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+    process.once("exit", release);
+  } catch {
+    /* ignore lock write failure */
+  }
+}
+
+function exitIfStaleCodeOrEpoch(reason) {
+  const curEpoch = readDaemonEpoch();
+  const epochChanged = Boolean(curEpoch && curEpoch !== BOOT_DAEMON_EPOCH);
+  let changedFile = "";
+  for (const f of WATCHED_SUPERVISOR_FILES) {
+    try {
+      if (Math.trunc(fs.statSync(f).mtimeMs) !== BOOT_FILE_MTIMES.get(f)) {
+        changedFile = f;
+        break;
+      }
+    } catch {
+      /* ignore missing file */
+    }
+  }
+  if (!epochChanged && !changedFile) return false;
+  console.log(JSON.stringify({ supervisorStaleExit: true, epochChanged, changedFile: changedFile || null, reason }));
+  process.exit(0);
+  return true;
+}
 
 function resolveWorkspaceScript(relPath) {
   const candidates = [
@@ -181,17 +275,27 @@ async function ensureLocalTailscalePeerProxy() {
 }
 
 if (require.main === module) {
+  writeSupervisorLock();
   if (process.env.STEALTH_DISABLE_ANDROID_WATCHDOG !== "1") {
     setTimeout(() => void ensureLocalAndroidWatchdog(), 12_000);
-    androidWatchdogTimer = setInterval(() => void ensureLocalAndroidWatchdog(), 5 * 60_000);
+    androidWatchdogTimer = setInterval(() => {
+      exitIfStaleCodeOrEpoch("android_watchdog_tick");
+      void ensureLocalAndroidWatchdog();
+    }, 5 * 60_000);
   }
   if (process.env.STEALTH_DISABLE_MOBILE_DAEMONS !== "1") {
     setTimeout(() => void ensureLocalMobileFarmDaemons(), 15_000);
-    setInterval(() => void ensureLocalMobileFarmDaemons(), 90_000);
+    setInterval(() => {
+      exitIfStaleCodeOrEpoch("mobile_daemons_tick");
+      void ensureLocalMobileFarmDaemons();
+    }, 90_000);
   }
   if (process.env.STEALTH_DISABLE_PEER_PROXY !== "1") {
     setTimeout(() => void ensureLocalTailscalePeerProxy(), 3_000);
-    setInterval(() => void ensureLocalTailscalePeerProxy(), 5 * 60_000);
+    setInterval(() => {
+      exitIfStaleCodeOrEpoch("peer_proxy_tick");
+      void ensureLocalTailscalePeerProxy();
+    }, 5 * 60_000);
   }
   process.on("SIGTERM", () => process.exit(0));
   process.on("SIGINT", () => process.exit(0));

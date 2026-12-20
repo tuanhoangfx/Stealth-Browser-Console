@@ -1157,6 +1157,15 @@
   overflow: hidden;
 }
 
+/* Compact-value fields (e.g. 4-digit Profile badge + Stealth icons): hug the value/badge
+ * in read-only mode so trailing status icons stay next to the badge instead of drifting right. */
+:is(.hub-account-detail-modal, .hub-add-modal)
+  .hub-adm-inline-field--compact-trailing
+  > .hub-adm-inline-field__value--has-trailing:not(.hub-adm-inline-field__value--editing)
+  > :is(.hub-adm-click-edit, .hub-adm-readonly-value) {
+  flex: 0 1 auto;
+}
+
 :is(.hub-account-detail-modal, .hub-add-modal)
   .hub-adm-inline-field__value--has-trailing
   > .hub-adm-click-filter {
@@ -1271,6 +1280,12 @@
   font: inherit;
   color: inherit;
   letter-spacing: inherit;
+}
+
+:is(.hub-account-detail-modal, .hub-add-modal)
+  .hub-adm-click-filter__trigger
+  .hub-adm-click-edit__text.hub-adm-click-edit__text--empty {
+  color: var(--hub-adm-type-muted-color, rgb(100, 116, 139));
 }
 
 /* Plan Package / filter trigger — same 16px brand glyph as directory table. */
@@ -1765,53 +1780,6 @@
   border-color: rgba(251, 191, 36, 0.72);
   background: rgba(245, 158, 11, 0.26);
   color: rgb(254, 243, 199);
-}
-
-.hub-adm-note-action-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-  padding-top: 0.38rem;
-  flex-shrink: 0;
-}
-
-.hub-adm-note-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  height: 1.45rem;
-  padding: 0 0.55rem;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  border: 1px solid rgba(56, 189, 248, 0.36);
-  background: rgba(14, 165, 233, 0.13);
-  color: rgb(186, 230, 253);
-  text-decoration: none;
-  transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
-}
-
-.hub-adm-note-action-btn:hover {
-  border-color: rgba(56, 189, 248, 0.68);
-  background: rgba(14, 165, 233, 0.24);
-  color: rgb(240, 249, 255);
-}
-
-.hub-adm-note-action-btn--guide {
-  border-color: rgba(251, 191, 36, 0.42);
-  background: rgba(245, 158, 11, 0.14);
-  color: rgb(253, 230, 138);
-}
-
-.hub-adm-note-action-btn--guide:hover {
-  border-color: rgba(251, 191, 36, 0.72);
-  background: rgba(245, 158, 11, 0.26);
-  color: rgb(254, 249, 195);
 }
 
 .hub-account-detail-modal .hub-tool-detail-rail.hub-adm-rail--note .hub-adm-note-editor-field,

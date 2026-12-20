@@ -366,6 +366,77 @@ describe("SessionManager Fast-Spawn + Lazy CDP + Graceful Close", () => {
           assert.equal(await probeFocusSessionLiveSync(blockedCode, blockedSess), false);
         }
         assert.equal(mockSyncState.syncCalls.length, 2);
+
+        // 5. Claude /restricted tab re-probes within 10s even when sessionKey & tab URL stay unchanged
+        mockSyncState.targets = [{ url: "https://claude.ai/restricted", title: "Claude" }];
+        mockSyncState.cookies = [
+          { domain: ".claude.ai", name: "sessionKey", value: "sk-ant-sid02-same-key-during-appeal" },
+        ];
+        assert.equal(await probeFocusSessionLiveSync("uuid-1109", session1109), true);
+        assert.equal(mockSyncState.syncCalls.length, 3);
+        // Immediate tick (<10s) skips, then once >=10s elapses on /restricted it re-probes without sessionKey changing
+        assert.equal(await probeFocusSessionLiveSync("uuid-1109", session1109), false);
+        session1109.lastRestrictedReprobeAt = Date.now() - 10_500;
+        assert.equal(await probeFocusSessionLiveSync("uuid-1109", session1109), true);
+        assert.equal(mockSyncState.syncCalls.length, 4);
+      } finally {
+        if (origSyncCache) require.cache[syncAbs] = origSyncCache;
+        else delete require.cache[syncAbs];
+      }
+    } finally {
+      clearSessionManagerCaches();
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it("isImmediatePlatformStateTriggerUrl and emitExternalProfileClosed handle Claude appeal & post-close sync", async () => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "sm-claude-close-"));
+    try {
+      const { sm } = loadSessionManagerWithMocks(rootDir);
+      const { isImmediatePlatformStateTriggerUrl } = require("./session-manager.cjs");
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://claude.ai/restricted"), true);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://claude.ai/restricted/submit"), true);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://claude.ai/api/account/current_appeal"), true);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://claude.ai/api/organizations"), true);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://claude.ai/new"), false);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27"), true);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://chatgpt.com/api/auth/session"), true);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://auth.openai.com/error"), true);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://cursor.com/api/auth/stripe"), true);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://cursor.com/dashboard"), true);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://elevenlabs.io/app/sign-in"), true);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://api.elevenlabs.io/v1/user/subscription"), true);
+      assert.equal(isImmediatePlatformStateTriggerUrl("https://www.google.com/"), false);
+
+      const syncRel = "../lib/stealth-multiplatform-sync.cjs";
+      const syncAbs = require.resolve(syncRel);
+      const origSyncCache = require.cache[syncAbs];
+      const windowEvents = [];
+      const postCloseCalls = [];
+      require.cache[syncAbs] = {
+        id: syncAbs,
+        filename: syncAbs,
+        loaded: true,
+        exports: {
+          syncProfileWindowLiveCdpStateToP0020: (payload) => {
+            windowEvents.push(payload);
+          },
+          syncProfilePlatformsToP0020IfChanged: async (payload) => {
+            postCloseCalls.push(payload);
+            return { ok: true, patchedCount: 1 };
+          },
+        },
+      };
+      try {
+        sm.emitExternalProfileClosed("uuid-1093", { id: "uuid-1093", name: "1093", status: "closed", headless: false }, "reconcile");
+        assert.equal(windowEvents.length, 1);
+        assert.equal(windowEvents[0].liveCdp, false);
+        assert.equal(windowEvents[0].source, "p0003_window_reconcile");
+        await new Promise((r) => setTimeout(r, 2000));
+        const calls1093 = postCloseCalls.filter((c) => c.profileCode === "1093");
+        assert.equal(calls1093.length, 1);
+        assert.equal(calls1093[0].source, "p0003_deferred_post_close");
+        assert.equal(calls1093[0].profileCode, "1093");
       } finally {
         if (origSyncCache) require.cache[syncAbs] = origSyncCache;
         else delete require.cache[syncAbs];

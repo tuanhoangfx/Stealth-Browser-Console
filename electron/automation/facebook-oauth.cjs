@@ -42,7 +42,7 @@ function isOAuthCallbackWithCode(url) {
 }
 
 function isChathubHost(url) {
-  return /chathub\.infi\.io\.vn|127\.0\.0\.1:518[56]|127\.0\.0\.1:3921/.test(url);
+  return /chathub\.infi28\.com|127\.0\.0\.1:518[56]|127\.0\.0\.1:3921/.test(url);
 }
 
 async function clickFirst(page) {

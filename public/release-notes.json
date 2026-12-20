@@ -1,184 +1,184 @@
 {
-  "generatedAt": "2026-12-14T16:22:21.592Z",
+  "generatedAt": "2026-12-18T09:04:22.373Z",
   "entries": [
     {
-      "version": "9.2.673",
-      "date": "2026-12-14",
-      "at": "2026-12-14T23:05:00+07:00",
-      "title": "Hot-patch awaitingUserOpen live queue migration and build NSIS installer",
+      "version": "9.2.700",
+      "date": "2026-12-18",
+      "at": "2026-12-18T16:04:00+07:00",
+      "title": "P0003-to-E0002 extension auto-login SSO broker",
       "bullets": [
-        "Self-upgrade payload.awaitingUserOpen items into pending_user_headed on reconcile, clear payload.awaitingUserOpen and nextRetryAt on Headed window close, build NSIS Setup exe, and hot-patch live :6003"
+        "Added p0003-extension-sso-broker endpoints (/api/extensions/p0003-sso-status, p0003-sso-sync, p0003-auto-login) with loopback/extension origin guard, Buyer 8xxx profile isolation, and automatic dual-plane session sync from P0003 Hub auth."
       ],
       "kind": "improve",
-      "userTitle": "Hot-patch awaiting User Open live queue migration and build NSIS inst…",
+      "userTitle": "P0003-to-E0002 extension auto-login SSO broker",
       "userSummary": "",
       "userHighlights": [
-        "Self-upgrade payload.awaiting User Open items into pending user headed on reconcile, clear payloa…"
+        "Added p0003-extension-sso-broker endpoints with loopback extension origin guard, Buyer 8xxx profi…"
       ]
     },
     {
-      "version": "9.2.672",
-      "date": "2026-12-14",
-      "at": "2026-12-14T19:10:00+07:00",
-      "title": "Support manual User-Headed CAPTCHA queue task types and Waiting badge surfacing",
+      "version": "9.2.699",
+      "date": "2026-12-17",
+      "at": "2026-12-17T14:50:00+07:00",
+      "title": "Bundle verified CWS CRX for E0002 inside bundled-extensions.asar",
       "bullets": [
-        "Add ig-recaptcha-headed and fb-captcha-headed awaitingUserOpen state machine, Waiting badge reasons, and anti-CAPTCHA drainer dispatch"
+        "Add OPERATOR_STORE_ID (bpccbocjndlkbdfddfclmpgabcomlech) to stealth-extension-store-ids SSOT, fetch verified E0002 CWS CRX with _metadata/verified_contents.json in sync-bundled-e0002.mjs, and invoke it automatically from sync-bundled-e0001.mjs --upgrade-cws."
       ],
       "kind": "improve",
-      "userTitle": "Support manual User-Headed CAPTCHA queue task types and Waiting badge…",
+      "userTitle": "Bundle verified CWS CRX for E0002 inside bundled-extensions.asar",
       "userSummary": "",
       "userHighlights": [
-        "Add ig-recaptcha-headed and fb-captcha-headed awaiting User Open state machine, Waiting badge rea…"
+        "Add OPERATOR STORE ID to stealth-extension-store-ids shared UI, fetch verified E0002 CWS CRX with…"
       ]
     },
     {
-      "version": "9.2.671",
-      "date": "2026-12-14",
-      "at": "2026-12-14T18:22:00+07:00",
-      "title": "Guard Free/unhealthy error rows against cookie status promotion",
+      "version": "9.2.698",
+      "date": "2026-12-17",
+      "at": "2026-12-17T13:26:00+07:00",
+      "title": "Retire Galaxy S9+ from Mobile Farm UI and fleet",
       "bullets": [
-        "Add hasPlanDowngradeErrorLock across snapshot builder, multiplatform sync, vault bridge, and billing autofill bridge to prevent overwriting error status back to active on Free plan rows"
+        "Removed retired Samsung Galaxy S9+ device card, s9plus slot-label hooks, s9_viettel_4g fallback lane, and galaxys9-slot0 / s9plus-sim0 from active P0003 Mobile Farm UI and shared farm fleet."
       ],
       "kind": "improve",
-      "userTitle": "Guard Free unhealthy error rows against cookie status promotion",
+      "userTitle": "Retire Galaxy S9+ from Mobile Farm UI and fleet",
       "userSummary": "",
       "userHighlights": [
-        "Add has Plan Downgrade Error Lock across snapshot builder, multiplatform sync, vault bridge, and…"
+        "Removed retired Samsung Galaxy S9+ device card, s9plus slot-label hooks, s9 viettel 4g fallback l…"
       ]
     },
     {
-      "version": "9.2.670",
-      "date": "2026-12-14",
-      "at": "2026-12-14T17:16:00+07:00",
-      "title": "Vault health UI card, maintenance route, and live hot-patch check",
+      "version": "9.2.697",
+      "date": "2026-12-17",
+      "at": "2026-12-17T13:19:00+07:00",
+      "title": "Bound ADB bridge timeout in handleGoogleQrChallengeViaCdp",
       "bullets": [
-        "Surfaced vaultHealth badge and 1-click Clean Vault action in SystemRuntimeTelemetryCard, added POST /api/system/vault-maintenance, and added GET /api/health + /api/extensions probe to sync-hot-patch.cjs"
+        "Enforce 25s withQrBridgeTimeout inside handleGoogleQrChallengeViaCdp so hung ADB devices fail fast instead of stalling browser login workers."
       ],
       "kind": "improve",
-      "userTitle": "Vault health UI card, maintenance route, and live hot-patch check",
+      "userTitle": "Bound ADB bridge timeout in handle Google Qr Challenge Via Cdp",
       "userSummary": "",
       "userHighlights": [
-        "Surfaced vault Health badge and 1-click Clean Vault action in System Runtime Telemetry Card, adde…"
+        "Enforce 25s with Qr Bridge Timeout inside handle Google Qr Challenge Via Cdp so hung ADB devices…"
       ]
     },
     {
-      "version": "9.2.669",
-      "date": "2026-12-14",
-      "at": "2026-12-14T16:07:00+07:00",
-      "title": "Register hot-reloadable system.health GET /api/health route with vaultHealth",
+      "version": "9.2.696",
+      "date": "2026-12-17",
+      "at": "2026-12-17T01:53:00+07:00",
+      "title": "Bundle E0002 Browser Operator into bundled-extensions.asar",
       "bullets": [
-        "Added system.health GET /api/health route in system-and-runtime-routes.cjs and updated patchedHealthEnd hook so sync-hot-patch refreshes /api/health vaultHealth and runtimeTelemetry with zero Electron restart."
+        "Stage E0002 v0.1.43 alongside E0001 v1.2.77 in build/bundled-extensions.asar and seed offline fallback preserving peer ID ckalnmjdalpecadefcppeohmdgocgjlj."
       ],
       "kind": "improve",
-      "userTitle": "Register hot-reloadable system.health GET api health route with vault…",
+      "userTitle": "Bundle E0002 Browser Operator into bundled-extensions.asar",
       "userSummary": "",
       "userHighlights": [
-        "Added system.health GET api health route in and updated patched Health End hook so sync-hot-patch…"
+        "Stage E0002 v0.1.43 alongside E0001 v1.2.77 in build bundled-extensions.asar and seed offline fal…"
       ]
     },
     {
-      "version": "9.2.668",
-      "date": "2026-12-14",
-      "at": "2026-12-14T12:40:00+07:00",
-      "title": "Atomic mirrorVaultWrite, 30s startup vault maintenance, and vaultHealth telemetry",
+      "version": "9.2.695",
+      "date": "2026-12-16",
+      "at": "2026-12-16T23:55:00+07:00",
+      "title": "Preserve newer DB credential and note state on post-close sync",
       "bullets": [
-        "Hardened mirrorVaultWrite with writeAtomicTextSync (tmp+fsync+rename), scheduled 30s unref startup vault cleanup/WAL checkpoint in api-server.cjs, and added vaultHealth telemetry to /api/health and /api/extensions/status."
+        "Preserve user_set_password, password_verified_at, and live_id_pass_verified_at in mergePreserveNewerForwardingSnapshot, skip stale Note overwrites in stealth-multiplatform-sync, and merge snapshots in patchStealthSnapshotByAccountId."
       ],
       "kind": "improve",
-      "userTitle": "Atomic mirror Vault Write, 30s startup vault maintenance, and vault H…",
+      "userTitle": "Preserve newer DB credential and note state on post-close sync",
       "userSummary": "",
       "userHighlights": [
-        "Hardened mirror Vault Write with write Atomic Text Sync , scheduled 30s unref startup vault clean…"
+        "Preserve user set password, password verified at, and live id pass verified at in merge Preserve…"
       ]
     },
     {
-      "version": "9.2.667",
-      "date": "2026-12-14",
-      "at": "2026-12-14T12:01:00+07:00",
-      "title": "Prune Stale needs_password_standardization in P0020 Snapshot Builder",
+      "version": "9.2.694",
+      "date": "2026-12-16",
+      "at": "2026-12-16T23:28:00+07:00",
+      "title": "E0002 /api/extensions/whoami caller profile resolver & universal operator-cdp contract",
       "bullets": [
-        "Updated buildP0020RowSnapshotAndPatch in p0020-snapshot-builder.cjs to strip cached needs_password_standardization whenever a row is in a terminal status or already holds a canonical openXX@2 / openXX@22222 password."
+        "Add POST /api/extensions/whoami to resolve calling E0002 profile code and sync operator-cdp.json for universal https://*/* Vault Auto-Fill."
       ],
       "kind": "improve",
-      "userTitle": "Prune Stale needs password standardization in P0020 Snapshot Builder",
+      "userTitle": "E0002 api extensions whoami caller profile resolver & universal opera…",
       "userSummary": "",
       "userHighlights": [
-        "Updated build P0020 Row Snapshot And Patch in to strip cached needs password standardization when…"
+        "Add POST api extensions whoami to resolve calling E0002 profile code and sync operator-cdp.json f…"
       ]
     },
     {
-      "version": "9.2.665",
-      "date": "2026-12-13",
-      "at": "2026-12-13T23:24:00+07:00",
-      "title": "Order buyer-status route before dynamic profile id and whitelist in 8xxx guard",
+      "version": "9.2.693",
+      "date": "2026-12-16",
+      "at": "2026-12-16T22:28:00+07:00",
+      "title": "Block cross-profile Google Family activity-log attribution",
       "bullets": [
-        "Register buildCookieGuardRoutes before buildProfileRoutes in api-routes.cjs so GET/POST /api/profiles/buyer-status is not swallowed by /api/profiles/:id, and mark profiles.buyerDiskStatusGet/Post readonly in customer-8xxx-http-guard.cjs."
+        "Enforced meta.account/rowId match inside filterActivityTargetRowsOnProfile and returned profile_account_mismatch in syncProfileActivityLogToP0020Rows."
       ],
       "kind": "improve",
-      "userTitle": "Order buyer-status route before dynamic profile id and whitelist in 8…",
+      "userTitle": "Block cross-profile Google Family activity-log attribution",
       "userSummary": "",
       "userHighlights": [
-        "Register build Cookie Guard Routes before build Profile Routes in so GET POST api profiles buyer-…"
+        "Enforced meta.account row Id match inside filter Activity Target Rows On Profile and returned pro…"
       ]
     },
     {
-      "version": "9.2.664",
-      "date": "2026-12-13",
-      "at": "2026-12-13T19:56:00+07:00",
-      "title": "SQLite Disk Buyer Status Endpoints & Service Auth Cookie Inspection",
+      "version": "9.2.692",
+      "date": "2026-12-16",
+      "at": "2026-12-16T22:03:00+07:00",
+      "title": "Unify Profile tooltip SSOT via @tool-workspace/hub-ui",
       "bullets": [
-        "Extended inspectSqliteCookiesFile with Google/Claude/Cursor/ChatGPT/Grok disk auth flags and added GET/POST /api/profiles/buyer-status in extension-and-cookie-routes.cjs."
+        "Reuse buildHubDirectoryProfileColumnDescription and HUB_DIRECTORY_PROFILE_POOL_HINT_LINES in stealth-directory-column-hints.ts"
       ],
       "kind": "improve",
-      "userTitle": "SQLite Disk Buyer Status Endpoints & Service Auth Cookie Inspection",
+      "userTitle": "Unify Profile tooltip shared UI via @tool-workspace hub-ui",
       "userSummary": "",
       "userHighlights": [
-        "Extended inspect Sqlite Cookies File with Google Claude Cursor Chat GPT Grok disk auth flags and…"
+        "Reuse build Hub Directory Profile Column Description and HUB DIRECTORY PROFILE POOL HINT LINES in"
       ]
     },
     {
-      "version": "9.2.663",
-      "date": "2026-12-13",
-      "at": "2026-12-13T19:55:00+07:00",
-      "title": "Add checkpointCookieVaultDbWal and harden koffi DPAPI rewrap test",
+      "version": "9.2.691",
+      "date": "2026-12-16",
+      "at": "2026-12-16T14:35:00+07:00",
+      "title": "Extend immediate state sync to ChatGPT/Cursor/ElevenLabs & include cf_clearance in Claude stealth_cookies",
       "bullets": [
-        "Added checkpointCookieVaultDbWal TRUNCATE helper in profile-cookie-guard.cjs, tightened koffi DPAPI rewrap test (< 120ms direct / < 200ms end-to-end), and checkpointed live D:/StealthBrowser/data/cookie-vaults WAL (8.27 MB -> 0 B)."
+        "Generalize immediate SPA/API state triggers to ChatGPT, Cursor, and ElevenLabs; store cf_clearance/routingHint/anthropic-device-id in Claude stealth_cookies and preserve cookies on open appeals."
       ],
       "kind": "improve",
-      "userTitle": "Add checkpoint Cookie Vault Db Wal and harden koffi DPAPI rewrap test",
+      "userTitle": "Extend immediate state sync to Chat GPT Cursor Eleven Labs & include…",
       "userSummary": "",
       "userHighlights": [
-        "Added checkpoint Cookie Vault Db Wal TRUNCATE helper in , tightened koffi DPAPI rewrap test , and…"
+        "Generalize immediate SPA API state triggers to Chat GPT, Cursor, and Eleven Labs"
       ]
     },
     {
-      "version": "9.2.662",
-      "date": "2026-12-13",
-      "at": "2026-12-13T19:43:00+07:00",
-      "title": "Add cleanupStaleVaultTempFiles to profile-cookie-guard and prune >24h vault temps",
+      "version": "9.2.690",
+      "date": "2026-12-16",
+      "at": "2026-12-16T13:50:00+07:00",
+      "title": "Claude live/SPA appeal sync & reconcile post-close race fix",
       "bullets": [
-        "Added cleanupStaleVaultTempFiles helper in profile-cookie-guard.cjs with regression test and reclaimed 95.77 MB from 40 stale *.json.tmp.* files in D:/StealthBrowser/data/cookie-vaults."
+        "Trigger immediate P0020 sync on Claude /restricted and /api/account/*appeal* transitions without requiring sessionKey rotation, add 10s focusOnly /restricted re-probe, preserve post-close sync across <1.8s relaunch, and route reconcile/pwa-excluded closes through emitExternalProfileClosed."
       ],
       "kind": "improve",
-      "userTitle": "Add cleanup Stale Vault Temp Files to profile-cookie-guard and prune…",
+      "userTitle": "Claude live SPA appeal sync & reconcile post-close race fix",
       "userSummary": "",
       "userHighlights": [
-        "Added cleanup Stale Vault Temp Files helper in with regression test and reclaimed 95.77 MB from 4…"
+        "Trigger immediate P0020 sync on Claude restricted and api account *appeal* transitions without re…"
       ]
     },
     {
-      "version": "9.2.661",
-      "date": "2026-12-13",
-      "at": "2026-12-13T19:29:00+07:00",
-      "title": "Export and unit-test one-way mirrorVaultWrite guard",
+      "version": "9.2.689",
+      "date": "2026-12-16",
+      "at": "2026-12-16T01:37:00+07:00",
+      "title": "Unify Desktop Hot-Patch Orphan Pruning, Workspace Freshness & Boot Check Retry",
       "bullets": [
-        "Extracted module-level mirrorVaultWrite(primaryPath, fileName, jsonStr, rawObj, { mirrorDirs }) in profile-cookie-guard.cjs and added regression tests blocking slim P0002 mirrors from overwriting master Stealth vaults."
+        "Included consumed @tool-workspace/* src/ mtimes in inspectProductDistFreshness, added one transient boot-miss retry with 8s wait in verify-desktop-playwright-runtime, and unified pruneOrphanFiles across all 5 desktop tools in desktop-hot-patch.mjs."
       ],
       "kind": "improve",
-      "userTitle": "Export and unit-test one-way mirror Vault Write guard",
+      "userTitle": "Unify Desktop Hot-Patch Orphan Pruning, Workspace Freshness & Boot Ch…",
       "userSummary": "",
       "userHighlights": [
-        "Extracted module-level mirror Vault Write in and added regression tests blocking slim P0002 mirro…"
+        "Included consumed @tool-workspace * src mtimes in inspect Product Dist Freshness, added one trans…"
       ]
     }
   ]

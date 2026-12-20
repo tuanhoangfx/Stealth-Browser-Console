@@ -1,0 +1,476 @@
+/* E0002 Browser Operator — Golden Extension Shell companion styles (keeps popup-theme.css & hub-shell-chrome-lite.css 100% identical with E0001). */
+
+table.routes-table.hub-users-table--operators {
+  width: max(100%, 44.3rem);
+  min-width: 44.3rem;
+  table-layout: fixed;
+}
+
+.hub-users-table--operators col.hub-users-col--select,
+.hub-users-table--operators th.hub-users-col--select,
+.hub-users-table--operators td.hub-users-col--select {
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+}
+.hub-users-table--operators col.col-operator,
+.hub-users-table--operators th.col-operator,
+.hub-users-table--operators td.col-operator {
+  width: 10rem;
+  min-width: 10rem;
+  max-width: 10rem;
+}
+.hub-users-table--operators col.col-actions,
+.hub-users-table--operators th.col-actions,
+.hub-users-table--operators td.col-actions {
+  width: 9rem;
+  min-width: 9rem;
+  max-width: 9rem;
+}
+.hub-users-table--operators col.col-status,
+.hub-users-table--operators th.col-status,
+.hub-users-table--operators td.col-status {
+  width: 5.2rem;
+  min-width: 5.2rem;
+  max-width: 5.2rem;
+}
+.hub-users-table--operators col.col-scope,
+.hub-users-table--operators th.col-scope,
+.hub-users-table--operators td.col-scope {
+  width: 6rem;
+  min-width: 6rem;
+  max-width: 6rem;
+}
+.hub-users-table--operators col.col-metrics,
+.hub-users-table--operators th.col-metrics,
+.hub-users-table--operators td.col-metrics {
+  width: 5.8rem;
+  min-width: 5.8rem;
+  max-width: 5.8rem;
+}
+.hub-users-table--operators col.col-synced,
+.hub-users-table--operators th.col-synced,
+.hub-users-table--operators td.col-synced {
+  width: 5.8rem;
+  min-width: 5.8rem;
+  max-width: 5.8rem;
+}
+
+.hub-users-table--operators th {
+  padding-left: 6px;
+  padding-right: 6px;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.hub-users-table--operators td {
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.operator-cell-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  width: 100%;
+}
+
+.operator-cell-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.operator-cell-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hub-text-primary, #f4f4f5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.operator-active-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  flex: 0 0 auto;
+  border-radius: 4px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  color: #6ee7b7;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.route-row--active-tab td {
+  background: rgba(16, 185, 129, 0.04);
+}
+
+.operator-mono-pill {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--hub-text-secondary, #a1a1aa);
+}
+
+.operator-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.operator-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e4e4e7;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.operator-action-btn:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.36);
+  color: #bae6fd;
+}
+
+.operator-action-btn--primary {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.34);
+  color: #a7f3d0;
+}
+
+.operator-action-btn--primary:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #ecfdf5;
+}
+
+.operator-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.operator-action-btn .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* Vault & Solver Tabs — Hub-UI SSOT Token & ADM Card Alignment (`--panel` / `--panel-2` / `--border`) */
+.solver-panel-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 14px;
+}
+
+.solver-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.solver-stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--panel, #121830);
+  border: 1px solid var(--border, #2a3158);
+  min-width: 0;
+}
+
+.solver-stat-card__label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--muted, #8a93b2);
+  text-transform: uppercase;
+}
+
+.solver-stat-card__value {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text, #e6e8ef);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.solver-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  color: #6ee7b7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.solver-tier-badge--warn {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.36);
+  color: #fcd34d;
+}
+
+.solver-form-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--panel, #121830);
+  border: 1px solid var(--border, #2a3158);
+}
+
+.solver-form-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #e6e8ef);
+}
+
+.solver-form-row {
+  display: grid;
+  grid-template-columns: 182px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.solver-form-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted, #8a93b2);
+}
+
+.hub-ext-select-host {
+  width: 100%;
+  min-width: 0;
+}
+
+.solver-input,
+.solver-select {
+  width: 100%;
+  height: var(--hub-control-h, 31px);
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #2a3158);
+  background: var(--panel-2, #1a2140);
+  color: var(--text, #e6e8ef);
+  font-size: 12px;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.solver-input::placeholder {
+  color: var(--muted, #8a93b2);
+}
+
+.solver-input:hover:not(:focus),
+.solver-select:hover:not(:focus) {
+  border-color: #3a4178;
+}
+
+.solver-input:focus,
+.solver-select:focus {
+  border-color: var(--accent, #6366f1);
+  box-shadow: 0 0 0 3px rgb(99 102 241 / 0.15);
+}
+
+.solver-select option {
+  background: var(--panel, #121830);
+  color: var(--text, #e6e8ef);
+}
+
+.solver-actions-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.solver-actions-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.solver-status-msg {
+  font-size: 11.5px;
+  color: var(--muted, #8a93b2);
+  min-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vault-detail-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(11, 16, 32, 0.55);
+  border: 1px solid var(--border, #2a3158);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text, #e6e8ef);
+}
+
+.vault-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.vault-detail-row__key {
+  color: var(--muted, #8a93b2);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.vault-detail-row__val {
+  color: var(--text, #e6e8ef);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── P0020 `Sheet -> Web` (264 Quick-Navigation Links) HubDirectoryTable Columns ── */
+table.routes-table.hub-users-table--web-links {
+  width: max(100%, 44.3rem);
+  min-width: 44.3rem;
+  table-layout: fixed;
+}
+
+.hub-users-table--web-links col.hub-users-col--select,
+.hub-users-table--web-links th.hub-users-col--select,
+.hub-users-table--web-links td.hub-users-col--select {
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+}
+.hub-users-table--web-links col.col-web-category,
+.hub-users-table--web-links th.col-web-category,
+.hub-users-table--web-links td.col-web-category {
+  width: 7rem;
+  min-width: 7rem;
+  max-width: 7rem;
+}
+.hub-users-table--web-links col.col-web-platform,
+.hub-users-table--web-links th.col-web-platform,
+.hub-users-table--web-links td.col-web-platform {
+  width: 9rem;
+  min-width: 9rem;
+  max-width: 9rem;
+}
+.hub-users-table--web-links col.col-web-actions,
+.hub-users-table--web-links th.col-web-actions,
+.hub-users-table--web-links td.col-web-actions {
+  width: 8.4rem;
+  min-width: 8.4rem;
+  max-width: 8.4rem;
+}
+.hub-users-table--web-links col.col-web-hyperlink,
+.hub-users-table--web-links th.col-web-hyperlink,
+.hub-users-table--web-links td.col-web-hyperlink {
+  width: 10rem;
+  min-width: 10rem;
+  max-width: 10rem;
+}
+.hub-users-table--web-links col.col-web-feature,
+.hub-users-table--web-links th.col-web-feature,
+.hub-users-table--web-links td.col-web-feature {
+  width: 7.4rem;
+  min-width: 7.4rem;
+  max-width: 7.4rem;
+}
+
+.hub-users-table--web-links th {
+  padding-left: 6px;
+  padding-right: 6px;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.hub-users-table--web-links td {
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.web-category-pill {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text, #e6e8ef);
+}
+
+.web-feature-text {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--muted, #8a93b2);
+}

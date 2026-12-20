@@ -1,6 +1,7 @@
 /** Cookie Share from the extension — Hub roster RPC + Data Box member upsert. */
 
 import { refreshAuthIfNeeded, userHeaders } from "./auth-session.js";
+import { mountHubExtensionShareModal } from "./hub-workspace-user-modal.js";
 import { resolveHubLoginEmails } from "./vendor/hub-identity/hub-resolve-login.js";
 import {
   cookieShareRosterLookupEmail,
@@ -100,14 +101,6 @@ export function cookieShareQueryForWeb(binding) {
   return params.toString();
 }
 
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 function memberLoginIds(members) {
   const out = new Set();
   for (const member of members ?? []) {
@@ -119,122 +112,104 @@ function memberLoginIds(members) {
 
 export function bindCookieSharePanel({ showToast, openOnWeb, currentLoginId }) {
   const panel = document.getElementById("cookie-share-panel");
-  const titleEl = document.getElementById("cookie-share-title");
-  const routeEl = document.getElementById("cookie-share-route");
-  const searchEl = document.getElementById("cookie-share-search");
-  const listEl = document.getElementById("cookie-share-list");
-  const statusEl = document.getElementById("cookie-share-status");
-  const closeBtn = document.getElementById("cookie-share-close");
-  const webBtn = document.getElementById("cookie-share-web");
-  if (!panel || !listEl) return { open() {}, close() {} };
+  if (!panel) return { open() {}, close() {} };
 
   let binding = null;
   let rows = [];
   let granted = new Set();
   let busyLoginId = "";
-
-  function setStatus(text) {
-    if (statusEl) statusEl.textContent = text || "";
-  }
-
-  function close() {
-    panel.hidden = true;
-    binding = null;
-  }
-
-  function renderList() {
-    const query = searchEl?.value || "";
-    const selfId = String(currentLoginId?.() ?? "").trim().toLowerCase();
-    const visible = rows.filter((row) => {
-      const loginId = String(row.login_id ?? "").trim().toLowerCase();
-      if (!loginId || loginId === selfId) return false;
-      return cookieShareRosterRowMatchesQuery(row, query);
-    });
-    if (!visible.length) {
-      listEl.innerHTML = `<div class="cookie-share-panel__empty">No matches</div>`;
-      return;
-    }
-    listEl.innerHTML = visible
-      .slice(0, 80)
-      .map((row) => {
-        const loginId = String(row.login_id ?? "").trim().toLowerCase();
-        const shared = granted.has(loginId);
-        const detail = [row.contact_email, row.full_name]
-          .map((value) => String(value ?? "").trim())
-          .filter((value) => value && value.toLowerCase() !== loginId)
-          .join(" · ");
-        return `
-          <button type="button" class="cookie-share-option${shared ? " is-shared" : ""}" data-login="${escapeHtml(loginId)}" ${shared ? "disabled" : ""}>
-            <span class="cookie-share-option__id">${escapeHtml(loginId)}</span>
-            ${detail ? `<span class="cookie-share-option__detail">${escapeHtml(detail)}</span>` : ""}
-            <span class="cookie-share-option__mark">${shared ? "Shared" : busyLoginId === loginId ? "Sharing…" : "Share Load"}</span>
-          </button>
-        `;
-      })
-      .join("");
-  }
-
-  async function refresh() {
-    if (!binding?.noteId) return;
-    setStatus("Loading usernames…");
-    const [roster, members] = await Promise.all([loadCookieShareRoster(), listCookieShareMembers(binding.noteId)]);
-    rows = roster.rows ?? [];
-    granted = memberLoginIds(members.members);
-    if (roster.missing) {
-      setStatus("Username list needs Hub RPC. Open Data Box to share.");
-    } else if (roster.warning) {
-      setStatus(roster.warning);
-    } else if (!members.ok) {
-      setStatus(members.error || "Could not load current shares.");
-    } else {
-      setStatus(visibleHint(rows.length, granted.size));
-    }
-    renderList();
-  }
+  let statusText = "";
 
   function visibleHint(total, sharedCount) {
     if (!total) return "No Hub users found.";
     return sharedCount ? `${sharedCount} already shared · Load access only` : "Load access only";
   }
 
-  listEl.addEventListener("click", async (event) => {
-    const btn = event.target.closest(".cookie-share-option");
-    const loginId = btn?.dataset?.login;
-    if (!btn || !loginId || !binding?.noteId || busyLoginId) return;
-    const row = rows.find((item) => String(item.login_id ?? "").trim().toLowerCase() === loginId);
-    if (!row) return;
-    busyLoginId = loginId;
-    renderList();
-    const result = await upsertCookieShareMember(binding.noteId, row);
-    busyLoginId = "";
-    if (!result.ok) {
-      showToast?.(result.error || "Share failed.", "error");
-      renderList();
-      return;
-    }
-    granted.add(loginId);
-    showToast?.(`Shared Load with ${loginId}`, "success");
-    renderList();
+  const shareController = mountHubExtensionShareModal(panel, {
+    title: "Share route",
+    onClose: () => {
+      binding = null;
+      busyLoginId = "";
+    },
+    onOpenWeb: () => {
+      if (binding) openOnWeb?.(binding);
+    },
+    onSelectUser: async (row) => {
+      const loginId = String(row?.login_id ?? "").trim().toLowerCase();
+      if (!loginId || !binding?.noteId || busyLoginId) return;
+      busyLoginId = loginId;
+      syncUi();
+      const result = await upsertCookieShareMember(binding.noteId, row);
+      busyLoginId = "";
+      if (!result.ok) {
+        showToast?.(result.error || "Share failed.", "error");
+        syncUi();
+        return;
+      }
+      granted.add(loginId);
+      statusText = visibleHint(rows.length, granted.size);
+      showToast?.(`Shared Load with ${loginId}`, "success");
+      syncUi();
+    },
   });
 
-  searchEl?.addEventListener("input", () => renderList());
-  closeBtn?.addEventListener("click", () => close());
-  webBtn?.addEventListener("click", () => {
-    if (binding) openOnWeb?.(binding);
-  });
-  panel.addEventListener("click", (event) => {
-    if (event.target === panel) close();
-  });
+  function syncUi() {
+    const noteLabel = binding?.noteTitle?.trim() || binding?.noteId?.slice(0, 8) || "Route";
+    const routeSubtitle = binding
+      ? `${noteLabel} · ${String(binding?.domain ?? "").replace(/^\./, "")}`
+      : "";
+    shareController?.update({
+      title: "Share route",
+      routeSubtitle,
+      statusText,
+      rows,
+      grantedLoginIds: [...granted],
+      currentLoginId: String(currentLoginId?.() ?? ""),
+      busyLoginId,
+    });
+  }
+
+  async function refresh() {
+    if (!binding?.noteId) return;
+    statusText = "Loading usernames…";
+    syncUi();
+    const [roster, members] = await Promise.all([
+      loadCookieShareRoster(),
+      listCookieShareMembers(binding.noteId),
+    ]);
+    rows = roster.rows ?? [];
+    granted = memberLoginIds(members.members);
+    if (roster.missing) {
+      statusText = "Username list needs Hub RPC. Open Data Box to share.";
+    } else if (roster.warning) {
+      statusText = roster.warning;
+    } else if (!members.ok) {
+      statusText = members.error || "Could not load current shares.";
+    } else {
+      statusText = visibleHint(rows.length, granted.size);
+    }
+    syncUi();
+  }
 
   async function open(nextBinding) {
     binding = nextBinding;
     const noteLabel = nextBinding?.noteTitle?.trim() || nextBinding?.noteId?.slice(0, 8) || "Route";
-    if (titleEl) titleEl.textContent = "Share route";
-    if (routeEl) routeEl.textContent = `${noteLabel} · ${String(nextBinding?.domain ?? "").replace(/^\./, "")}`;
-    if (searchEl) searchEl.value = "";
-    panel.hidden = false;
-    window.setTimeout(() => searchEl?.focus(), 0);
+    const routeSubtitle = `${noteLabel} · ${String(nextBinding?.domain ?? "").replace(/^\./, "")}`;
+    statusText = "Loading usernames…";
+    shareController?.open({
+      title: "Share route",
+      routeSubtitle,
+      statusText,
+      rows,
+      grantedLoginIds: [...granted],
+      currentLoginId: String(currentLoginId?.() ?? ""),
+      busyLoginId: "",
+    });
     await refresh();
+  }
+
+  function close() {
+    shareController?.close();
   }
 
   return { open, close };

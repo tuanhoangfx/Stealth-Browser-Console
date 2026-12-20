@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useState } from "react";
 import {
   fetchOperatorExtensionStatus,
+  healExtensionServiceWorkers,
   purgeBrokenExtensionPrefs,
   reloadOperatorExtension,
 } from "../../../api";
@@ -56,6 +57,28 @@ export const ExtensionDetailOperatorPanel = memo(function ExtensionDetailOperato
     }
   }, [pushToast]);
 
+  const onHealSw = useCallback(async () => {
+    setBusy(true);
+    setActionMsg("");
+    setError("");
+    try {
+      const result = await healExtensionServiceWorkers({ force: true });
+      const message =
+        result.healedCount > 0
+          ? `Healed ${result.healedCount} SW across ${result.inspectedCount} open headed profile(s).`
+          : `Checked ${result.inspectedCount} open headed profile(s) — 0 dead SW found.`;
+      setActionMsg(message);
+      pushToast(message, "success");
+      await refresh();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      pushToast(message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }, [pushToast, refresh]);
+
   const onRepair = useCallback(async () => {
     setBusy(true);
     setActionMsg("");
@@ -98,6 +121,9 @@ export const ExtensionDetailOperatorPanel = memo(function ExtensionDetailOperato
           onClick={() => void onReloadOperator()}
         >
           Re-stage &amp; Reload E0002
+        </button>
+        <button type="button" className="hub-btn hub-btn--ghost text-xs" disabled={busy} onClick={() => void onHealSw()}>
+          Heal SW
         </button>
         <button type="button" className="hub-btn hub-btn--ghost text-xs" disabled={busy} onClick={() => void onRepair()}>
           Repair prefs

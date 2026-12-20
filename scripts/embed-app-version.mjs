@@ -17,27 +17,39 @@ function readPkgVersion(productRoot) {
   return String(JSON.parse(fs.readFileSync(pkgPath, "utf8")).version || "").trim();
 }
 
-function injectAppVersionMeta(html, version) {
+function injectAppVersionMeta(html, version, builtAtIso = "") {
   const metaTag = `<meta name="app-version" content="${version}" />`;
+  const builtTag = builtAtIso ? `<meta name="app-built-at" content="${builtAtIso}" />` : "";
   const metaRe = /<meta\s+name=["']app-version["']\s+content=["'][^"']*["']\s*\/?>/i;
-  if (metaRe.test(html)) return html.replace(metaRe, metaTag);
-  if (/<meta\s+name=["']viewport["']/i.test(html)) {
-    return html.replace(/<meta\s+name=["']viewport["']/i, `${metaTag}\n    <meta name="viewport"`);
+  const builtRe = /<meta\s+name=["']app-built-at["']\s+content=["'][^"']*["']\s*\/?>/i;
+  let out = html;
+  if (metaRe.test(out)) {
+    out = out.replace(metaRe, metaTag);
+  } else if (/<meta\s+name=["']viewport["']/i.test(out)) {
+    out = out.replace(/<meta\s+name=["']viewport["']/i, `${metaTag}\n    <meta name="viewport"`);
+  } else if (/<head>/i.test(out)) {
+    out = out.replace(/<head>/i, `<head>\n    ${metaTag}`);
   }
-  if (/<head>/i.test(html)) return html.replace(/<head>/i, `<head>\n    ${metaTag}`);
-  return html;
+  if (builtTag) {
+    if (builtRe.test(out)) {
+      out = out.replace(builtRe, builtTag);
+    } else if (metaRe.test(out)) {
+      out = out.replace(metaRe, `${metaTag}\n    ${builtTag}`);
+    }
+  }
+  return out;
 }
 
 /** Vite plugin — injects meta at build time (Git/Release safe, no source dirty). */
 export function hubAppVersionPlugin(options = {}) {
   const root = path.resolve(options.root || process.cwd());
   let version = "";
+  const builtAtIso = String(process.env.VITE_APP_BUILT_AT || new Date().toISOString());
 
   return {
     name: "hub-app-version",
     config() {
       version = readPkgVersion(root);
-      const builtAtIso = String(process.env.VITE_APP_BUILT_AT || new Date().toISOString());
       return {
         define: {
           ...(version ? { "import.meta.env.VITE_APP_VERSION": JSON.stringify(version) } : {}),
@@ -48,7 +60,7 @@ export function hubAppVersionPlugin(options = {}) {
     transformIndexHtml(html) {
       version = readPkgVersion(root) || version;
       if (!version) return html;
-      return injectAppVersionMeta(html, version);
+      return injectAppVersionMeta(html, version, builtAtIso);
     },
   };
 }

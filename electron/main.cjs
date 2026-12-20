@@ -1062,11 +1062,13 @@ function bindIpc() {
       /* ignore */
     }
     let liveVersion = app.getVersion();
+    let liveVersionAt = "";
     try {
       const { resolveHotPatchRoot } = require("./lib/hot-patch-loader.cjs");
+      const hpRoot = resolveHotPatchRoot();
       for (const candidatePkg of [
         path.join(__dirname, "..", "package.json"),
-        path.join(resolveHotPatchRoot(), "package.json"),
+        ...(hpRoot ? [path.join(hpRoot, "package.json")] : []),
       ]) {
         if (!fs.existsSync(candidatePkg)) continue;
         const parsed = JSON.parse(fs.readFileSync(candidatePkg, "utf8"));
@@ -1077,12 +1079,24 @@ function bindIpc() {
           liveVersion = String(parsed.version);
         }
       }
+      for (const candidateManifest of [
+        path.join(__dirname, "..", "tool.manifest.json"),
+        ...(hpRoot ? [path.join(hpRoot, "tool.manifest.json")] : []),
+      ]) {
+        if (!fs.existsSync(candidateManifest)) continue;
+        const m = JSON.parse(fs.readFileSync(candidateManifest, "utf8"));
+        const at = typeof m?.manifestUpdatedAt === "string" ? m.manifestUpdatedAt.trim() : "";
+        if (at && (!liveVersionAt || Date.parse(at) > Date.parse(liveVersionAt))) {
+          liveVersionAt = at;
+        }
+      }
     } catch {
       /* ignore */
     }
     return {
       name: app.getName(),
       version: liveVersion,
+      ...(liveVersionAt ? { versionUpdatedAt: liveVersionAt } : {}),
       isPackaged: app.isPackaged,
       isDev: !app.isPackaged || isDevIsolated(),
       apiPort: resolveStealthApiPort({ packaged: app.isPackaged }),

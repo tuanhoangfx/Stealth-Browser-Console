@@ -227,13 +227,20 @@ function filterActivityTargetRowsOnProfile(
     );
     const candidatePool = g1Rows.length > 0 ? g1Rows : gmailRows;
     if (candidatePool.length === 0) return [];
+    if (explicitAccount) {
+      const explicitAcctMatches = candidatePool.filter(
+        (r) => String(r?.account || "").trim().toLowerCase() === explicitAccount,
+      );
+      // Explicit meta.account/email mismatch against target profile -> never attach to another account on that profile.
+      return explicitAcctMatches;
+    }
     if (mentionedEmails.length > 0) {
       const exactAcctMatches = candidatePool.filter((r) =>
         mentionedEmails.includes(String(r?.account || "").trim().toLowerCase()),
       );
       if (exactAcctMatches.length > 0) return exactAcctMatches;
     }
-    // When the log mentions a customer member email being invited by this profile's Family Manager,
+    // When the log mentions only a customer member email being invited by this profile's Family Manager,
     // bind strictly to the single Google One (or Gmail) row on this profile.
     return candidatePool.length === 1 ? candidatePool : [];
   }
@@ -410,7 +417,23 @@ async function syncProfileActivityLogToP0020Rows({
     meta,
   });
   if (targetRows.length === 0) {
-    return { ok: true, skipped: "unscoped_activity_log", profileCode: code, patchedCount: 0 };
+    const explicitAccount = String(meta?.account || meta?.email || "").trim().toLowerCase();
+    const explicitRowId = String(meta?.rowId || meta?.accountId || "").trim();
+    const isProfileAccountMismatch = Boolean(
+      (explicitAccount && !rows.some((r) => String(r?.account || "").trim().toLowerCase() === explicitAccount)) ||
+        (explicitRowId && !rows.some((r) => String(r?.id || "") === explicitRowId)),
+    );
+    return {
+      ok: true,
+      skipped: isProfileAccountMismatch ? "profile_account_mismatch" : "unscoped_activity_log",
+      profileCode: code,
+      ...(explicitAccount ? { expectedAccount: explicitAccount } : {}),
+      ...(explicitRowId ? { expectedRowId: explicitRowId } : {}),
+      ...(isProfileAccountMismatch
+        ? { profileAccounts: rows.map((r) => String(r?.account || "").trim()).filter(Boolean) }
+        : {}),
+      patchedCount: 0,
+    };
   }
 
   const patchedRows = [];

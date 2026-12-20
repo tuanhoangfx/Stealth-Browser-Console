@@ -474,6 +474,43 @@ body.hub-modal-open {
   transform: translateY(0);
 }
 
+/* Shared portal Hub Tooltip SSOT — replaces sharp OS white-border `title=` popups. */
+.hub-tooltip-anchor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.hub-tooltip__bubble {
+  position: fixed;
+  z-index: 9999;
+  width: max-content;
+  max-width: min(300px, 75vw);
+  padding: 0.35rem 0.55rem;
+  border-radius: 0.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(16, 18, 26, 0.98);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-family: var(--font-sans, "Inter", ui-sans-serif, system-ui, sans-serif);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text, #e2e8f0);
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
+}
+
+.hub-tooltip__bubble.is-positioned {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 .hub-tool-detail-section__body {
   display: flex;
   flex-direction: column;
@@ -1345,17 +1382,7 @@ button.hub-tool-detail-modal__secondary.hub-tool-detail-modal__secondary--close:
 }
 
 .hub-release-update-action.is-pulse {
-  animation: hub-release-chip-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes hub-release-chip-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgb(129 140 248 / 0);
-  }
-  50% {
-    box-shadow: 0 0 0 3px rgb(129 140 248 / 0.22);
-  }
+  box-shadow: 0 0 0 2px rgb(129 140 248 / 0.24);
 }
 
 .hub-release-update-progress-ring {

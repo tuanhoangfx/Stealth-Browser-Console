@@ -1,5 +1,501 @@
 # Changelog
 
+## 2026-12-20 - Add Heal SW to System Extensions More menu
+
+- Version: `9.2.704`
+- Timestamp: 2026-12-20 15:12 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Wire Heal SW action next to Reload Open Profiles inside System Extensions directory More menu
+
+### Verification
+
+- node node_modules/typescript/bin/tsc --noEmit
+
+---
+## 2026-12-19 - Heal SW UI controls and post-launch headed SW auto-heal
+
+- Version: `9.2.703`
+- Timestamp: 2026-12-19 15:02 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add Heal SW button and healed badge in Settings Extensions and E0001/E0002 detail panels plus 3s post-launch auto-heal hook for poisoned or stale headed profiles
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/extension-sw-health.test.cjs
+
+---
+## 2026-12-18 - MV3 dead SW CDP detector/healer and SSO sync live SSE
+
+- Version: `9.2.702`
+- Timestamp: 2026-12-18 18:45 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add extension-sw-healer.cjs with /api/extensions/heal-sw and accept accountEmail in syncP0003RendererAuth
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/extension-sw-health.test.cjs
+
+---
+## 2026-12-18 - Emit p0003-auth SSE event on extension SSO sync
+
+- Version: `9.2.701`
+- Timestamp: 2026-12-18 17:38 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Emits topic=p0003-auth over /api/events SSE when P0003 signs in, switches account, or signs out so E0001 and E0002 update live without page reload.
+
+### Verification
+
+- node Tool/P0003-Stealth-Browser-Console/electron/lib/p0003-extension-sso-broker.test.cjs
+
+---
+## 2026-12-18 - P0003-to-E0002 extension auto-login SSO broker
+
+- Version: `9.2.700`
+- Timestamp: 2026-12-18 16:04 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added p0003-extension-sso-broker endpoints (/api/extensions/p0003-sso-status, p0003-sso-sync, p0003-auto-login) with loopback/extension origin guard, Buyer 8xxx profile isolation, and automatic dual-plane session sync from P0003 Hub auth.
+
+### Verification
+
+- node Tool/P0003-Stealth-Browser-Console/electron/lib/p0003-extension-sso-broker.test.cjs
+
+---
+## 2026-12-17 - Bundle verified CWS CRX for E0002 inside bundled-extensions.asar
+
+- Version: `9.2.699`
+- Timestamp: 2026-12-17 14:50 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add OPERATOR_STORE_ID (bpccbocjndlkbdfddfclmpgabcomlech) to stealth-extension-store-ids SSOT, fetch verified E0002 CWS CRX with _metadata/verified_contents.json in sync-bundled-e0002.mjs, and invoke it automatically from sync-bundled-e0001.mjs --upgrade-cws.
+
+### Verification
+
+- sync-bundled-e0001.mjs --upgrade-cws (E0001 v1.2.77 + E0002 v0.1.48 verified in ASAR) + 17/17 P0003 unit tests passed
+
+---
+## 2026-12-17 - Retire Galaxy S9+ from Mobile Farm UI and fleet
+
+- Version: `9.2.698`
+- Timestamp: 2026-12-17 13:26 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Removed retired Samsung Galaxy S9+ device card, s9plus slot-label hooks, s9_viettel_4g fallback lane, and galaxys9-slot0 / s9plus-sim0 from active P0003 Mobile Farm UI and shared farm fleet.
+
+### Verification
+
+- P0003 tsc --noEmit OK; lint-dirty-scripts OK (0 warnings); 22/22 adb-sim-bridge tests pass
+
+---
+## 2026-12-17 - Bound ADB bridge timeout in handleGoogleQrChallengeViaCdp
+
+- Version: `9.2.697`
+- Timestamp: 2026-12-17 13:19 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Enforce 25s withQrBridgeTimeout inside handleGoogleQrChallengeViaCdp so hung ADB devices fail fast instead of stalling browser login workers.
+
+### Verification
+
+- node --test electron/automation/recaptcha-vision-solver.test.cjs (12/12), agent-verify-gate P0003
+
+---
+## 2026-12-17 - Bundle E0002 Browser Operator into bundled-extensions.asar
+
+- Version: `9.2.696`
+- Timestamp: 2026-12-17 01:53 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Stage E0002 v0.1.43 alongside E0001 v1.2.77 in build/bundled-extensions.asar and seed offline fallback preserving peer ID ckalnmjdalpecadefcppeohmdgocgjlj.
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/native-extension-load.test.cjs
+
+---
+## 2026-12-16 - Preserve newer DB credential and note state on post-close sync
+
+- Version: `9.2.695`
+- Timestamp: 2026-12-16 23:55 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Preserve user_set_password, password_verified_at, and live_id_pass_verified_at in mergePreserveNewerForwardingSnapshot, skip stale Note overwrites in stealth-multiplatform-sync, and merge snapshots in patchStealthSnapshotByAccountId.
+
+### Verification
+
+- node --test p0020-snapshot-builder.test.cjs 20/20, agent-verify-gate P0003 --intent light
+
+---
+## 2026-12-16 - E0002 /api/extensions/whoami caller profile resolver & universal operator-cdp contract
+
+- Version: `9.2.694`
+- Timestamp: 2026-12-16 23:28 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add POST /api/extensions/whoami to resolve calling E0002 profile code and sync operator-cdp.json for universal https://*/* Vault Auto-Fill.
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/validate-store-package.mjs
+
+---
+## 2026-12-16 - Block cross-profile Google Family activity-log attribution
+
+- Version: `9.2.693`
+- Timestamp: 2026-12-16 22:28 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Enforced meta.account/rowId match inside filterActivityTargetRowsOnProfile and returned profile_account_mismatch in syncProfileActivityLogToP0020Rows.
+
+### Verification
+
+- node --test api-routes.test.cjs p0020-snapshot-builder.test.cjs
+
+---
+## 2026-12-16 - Unify Profile tooltip SSOT via @tool-workspace/hub-ui
+
+- Version: `9.2.692`
+- Timestamp: 2026-12-16 22:03 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Reuse buildHubDirectoryProfileColumnDescription and HUB_DIRECTORY_PROFILE_POOL_HINT_LINES in stealth-directory-column-hints.ts
+
+### Verification
+
+- tsc --noEmit (0 errors); hub-ui targeted vitest (22/22) + stamp
+
+---
+## 2026-12-16 - Extend immediate state sync to ChatGPT/Cursor/ElevenLabs & include cf_clearance in Claude stealth_cookies
+
+- Version: `9.2.691`
+- Timestamp: 2026-12-16 14:35 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Generalize immediate SPA/API state triggers to ChatGPT, Cursor, and ElevenLabs; store cf_clearance/routingHint/anthropic-device-id in Claude stealth_cookies and preserve cookies on open appeals.
+
+### Verification
+
+- node --test session-fast-spawn-cdp, p0020-snapshot-builder, google-session-detect, api-routes + agent-verify-gate light
+
+---
+## 2026-12-16 - Claude live/SPA appeal sync & reconcile post-close race fix
+
+- Version: `9.2.690`
+- Timestamp: 2026-12-16 13:50 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Trigger immediate P0020 sync on Claude /restricted and /api/account/*appeal* transitions without requiring sessionKey rotation, add 10s focusOnly /restricted re-probe, preserve post-close sync across <1.8s relaunch, and route reconcile/pwa-excluded closes through emitExternalProfileClosed.
+
+### Verification
+
+- node --test session-fast-spawn-cdp, p0020-snapshot-builder, google-session-detect, api-routes + agent-verify-gate light
+
+---
+## 2026-12-16 - Unify Desktop Hot-Patch Orphan Pruning, Workspace Freshness & Boot Check Retry
+
+- Version: `9.2.689`
+- Timestamp: 2026-12-16 01:37 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Included consumed @tool-workspace/* src/ mtimes in inspectProductDistFreshness, added one transient boot-miss retry with 8s wait in verify-desktop-playwright-runtime, and unified pruneOrphanFiles across all 5 desktop tools in desktop-hot-patch.mjs.
+
+### Verification
+
+- gate P0003 post + verify-desktop-exe-ssot + 28/28 node tests pass
+
+---
+## 2026-12-16 - Keep FilterBar Clear Button Beside Dropdowns & Prune Hot-Patch Electron Orphans
+
+- Version: `9.2.688`
+- Timestamp: 2026-12-16 01:25 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Moved flex: 1 1 0% from .hub-filter-bar__row-filters to .hub-filter-bar__row-filters-slot in hub-mobile.css so Clear stays flush beside dropdowns, and added pruneOrphanFiles in sync-hot-patch.cjs.
+
+### Verification
+
+- gate P0003 post + hub-ui run-tests 261/261 + node --test 24/24 pass
+
+---
+## 2026-12-16 - Add POST /api/profiles/transfer-service-cookies
+
+- Version: `9.2.687`
+- Timestamp: 2026-12-16 00:48 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Safely transfer decrypted Google/Microsoft DPAPI cookies between closed Stealth profiles while guarding against live User Headed and 8xxx profiles
+
+### Verification
+
+- tsc --noEmit 0 errors; profile-cookie-transfer.test.cjs 5/5 PASS; api-routes.test.cjs PASS; agent-verify-gate --intent light PASS
+
+---
+## 2026-12-15 - Sync app-built-at meta in vendored P0003 embed-app-version and desktop-host-kit
+
+- Version: `9.2.686`
+- Timestamp: 2026-12-15 23:46 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add app-built-at meta injection to P0003 vendored embed-app-version.mjs and sync desktop-host-kit resolveDesktopProductVersionUpdatedAt across all 5 desktop tools.
+
+### Verification
+
+- hub-ui 8/8 + hot-stamp tests 17/17 + verify-desktop-exe-ssot + live 5/5 probe
+
+---
+## 2026-12-15 - Suppress misleading Update pill when hot-patch is live and sync hot-reload clock
+
+- Version: `9.2.685`
+- Timestamp: 2026-12-15 23:32 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Hide HubStagedAsarChip Update pill when hotPatchVersion matches stagedVersion while headed tasks are active, inject __HUB_ELECTRON_VERSION_AT__ + app:info versionUpdatedAt on hot-reload, and stamp app-built-at + inlined Vite timestamps in hot-stamp-dist-version.
+
+### Verification
+
+- HubStagedAsarChip.test.tsx 5/5 + StealthStagedAsarChip.test.tsx 4/4 + run-build + lint-dirty-scripts + live :6003 v9.2.685
+
+---
+## 2026-12-15 - Claude /restricted appeal rejected state & demotion allow
+
+- Version: `9.2.684`
+- Timestamp: 2026-12-15 20:58 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Track rejected/denied Claude /restricted appeals (resultCode=appeal_rejected, appealRejected=true) and allow appeal -> disable demotion while keeping open appeals -> appeal
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/multiplatform-sync/p0020-snapshot-builder.test.cjs (18/18 PASS); node --check PASS
+
+---
+## 2026-12-15 - Atomic dist swap in P0003 sync-hot-patch and 5/5 desktop auto hot-patch
+
+- Version: `9.2.683`
+- Timestamp: 2026-12-15 20:51 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Use shared atomicSyncDistToHotPatch in P0003 sync-hot-patch.cjs to prune stale Vite chunks, generalize auto hot-patch on bump across all 5 desktop exe tools, and enforce P0003 desktop:hot-patch in verify-desktop-exe-ssot.mjs.
+
+### Verification
+
+- desktop-hot-patch.test.mjs 15/15 + verify-desktop-exe-ssot + lint-dirty-scripts + live :6003 atomic dist check
+
+---
+## 2026-12-15 - Guard standalone Microsoft accounts in multiplatform alias & snapshot sync
+
+- Version: `9.2.682`
+- Timestamp: 2026-12-15 20:00 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Extract and harden buildProfileMicrosoftAliasEmails and p0020-snapshot-builder verified_microsoft_email stamping so standalone Microsoft accounts sharing browser/recovery email never get clobbered by another mailbox session.
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/multiplatform-sync/microsoft-alias-isolation.test.cjs Tool/P0003-Stealth-Browser-Console/electron/lib/multiplatform-sync/p0020-snapshot-builder.test.cjs (20/20 pass)
+
+---
+## 2026-12-15 - Auto zero-kill Prod hot-patch on patch bump and --apply-prod alias
+
+- Version: `9.2.681`
+- Timestamp: 2026-12-15 19:58 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Alias --apply-prod to --release-prod across sync-hot-patch, run-build, desktop-exe-ssot, and desktop-exe-products; add desktop:hot-patch script; auto-trigger zero-kill Prod hot-patch when bump-product-patch completes for P0003.
+
+### Verification
+
+- desktop-hot-patch.test.mjs 14/14 + verify-desktop-exe-ssot + verify-js-undeclared-identifiers + live :6003 hot-patch
+
+---
+## 2026-12-15 - Detect Claude /restricted Open Appeal -> P0020 Appeal & Preserve Verified Recovery Keys
+
+- Version: `9.2.680`
+- Timestamp: 2026-12-15 18:10 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Inspect /api/account/current_appeal and /api/account/standing on Claude /restricted (disabled_appeal_submitted + TS ref), avoid swallowing restricted/appeal state in shouldPreserveChallengedState, and preserve mail_recover_verified_at keys across close/live sync.
+
+### Verification
+
+- node --test p0020-snapshot-builder + google-session-detect + profile-cookie-guard + gmail-filter-closure: 80/80 pass; node --check 5/5 clean
+
+---
+## 2026-12-15 - Expose biometric-vault and FB password reset routes on P0003 :6003
+
+- Version: `9.2.679`
+- Timestamp: 2026-12-15 15:48 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added GET /api/stealth/biometric-vault, POST /api/stealth/biometric-vault/sync, POST /api/stealth/reset-fb-password-via-mail, and GET /api/checkpoints/:file to profile-routes.cjs so P0020 BiometricVaultScreen calls P0003 :6003 directly instead of P0002 :3002.
+
+### Verification
+
+- node --test electron/api-routes.test.cjs + tsc --noEmit + run-unit-tests.mjs --fast + sync:prod
+
+---
+## 2026-12-15 - Wire lint:scripts:dirty shared/local pre-check
+
+- Version: `9.2.678`
+- Timestamp: 2026-12-15 12:11 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add lint:scripts:dirty script using Tool/scripts/lint-dirty-scripts.mjs with --no-warn-ignored and shared ESLint fallback.
+
+### Verification
+
+- node Tool/scripts/lint-dirty-scripts.mjs --code P0003 OK (0 warnings)
+
+---
+## 2026-12-15 - Expose continuous deviceEfficiencyAudit on Mobile Farm Execution Board
+
+- Version: `9.2.677`
+- Timestamp: 2026-12-15 11:57 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Read device-efficiency-audit-status.json into collectMobileFarmExecutionBoard and sync hot-patch (--release-prod --skip-build --no-reload-ui).
+
+### Verification
+
+- mobile-farm-execution-board.test.cjs (13/13 PASS); sync-hot-patch healthOk=true on :6003
+
+---
+## 2026-12-15 - Quarantine Android FB worker flags in P0003 execution board daemon catalog
+
+- Version: `9.2.676`
+- Timestamp: 2026-12-15 11:37 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Replace --allow-pixel7-worker with --no-pixel7-worker --no-android-fb --divert-222-cross-fb in CONTROLLED_DAEMONS[fb-multi-method-100].
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/mobile-farm-execution-board.test.cjs
+
+---
+## 2026-12-15 - Fix header action overflow and Android vault smoke responsiveness
+
+- Version: `9.2.675`
+- Timestamp: 2026-12-15 00:56 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Right-align StealthTabHeaderActions flex container, resolve dynamic API port in StealthStagedAsarChip, add /api/android-vault/slot-labels route, and cap iOS augmentation timeout to 2.5s.
+
+### Verification
+
+- smoke-desktop-ui P0003 profiles-real (50/50) and latest-chip (7/7) PASS; p0020-snapshot-builder.test.cjs 17/17 PASS
+
+---
+## 2026-12-14 - Normalize awaitingUserOpen items to pending_user_headed on queue reconcile
+
+- Version: `9.2.674`
+- Timestamp: 2026-12-14 23:27 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Demote ready_for_retry deferred items with awaitingUserOpen=true and sawUserHeadedOpen=false back to pending_user_headed until user Headed open+close, build NSIS installer, and stage live :6003 hot-patch
+
+### Verification
+
+- node --test electron/lib/deferred-headed-queue-ssot.test.cjs electron/lib/deferred-queue-drainer.test.cjs
+
+---
 ## 2026-12-14 - Hot-patch awaitingUserOpen live queue migration and build NSIS installer
 
 - Version: `9.2.673`

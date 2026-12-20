@@ -235,3 +235,48 @@ test("prepareProfileExtensions keeps unverified workspace E0001 in cliStoreLoads
     fs.rmSync(cloakCache, { recursive: true, force: true });
   }
 });
+
+test("resolveOperatorExtensionDir seeds E0002 offline from bundled-extensions.asar while preserving peer ID", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cloak-bundled-e0002-"));
+  const cloakCache = fs.mkdtempSync(path.join(os.tmpdir(), "cloak-cache-e0002-"));
+  const asarPath = path.resolve(__dirname, "..", "..", "build", "bundled-extensions.asar");
+  assert.equal(fs.existsSync(asarPath), true, "Expected build/bundled-extensions.asar to exist");
+
+  const prevOperator = process.env.STEALTH_OPERATOR_EXTENSION;
+  const prevDir = process.env.STEALTH_OPERATOR_EXTENSION_DIR;
+  const prevSkipWs = process.env.STEALTH_OPERATOR_SKIP_WORKSPACE;
+  const prevBundleDir = process.env.STEALTH_OPERATOR_BUNDLE_DIR;
+  const prevBundleAsar = process.env.STEALTH_OPERATOR_BUNDLE_ASAR;
+  const prevRoot = process.env.STEALTH_CLOAKBROWSER_ROOT;
+
+  process.env.STEALTH_OPERATOR_EXTENSION = "1";
+  delete process.env.STEALTH_OPERATOR_EXTENSION_DIR;
+  process.env.STEALTH_OPERATOR_SKIP_WORKSPACE = "1";
+  process.env.STEALTH_OPERATOR_BUNDLE_DIR = path.join(root, "no-loose-bundle-dir");
+  process.env.STEALTH_OPERATOR_BUNDLE_ASAR = asarPath;
+  process.env.STEALTH_CLOAKBROWSER_ROOT = root;
+
+  try {
+    const staged = stageOperatorExtension(cloakCache, { force: true });
+    assert.ok(staged, "Expected bundled E0002 to stage offline from bundled-extensions.asar");
+    assert.equal(staged.extId, "ckalnmjdalpecadefcppeohmdgocgjlj");
+    assert.equal(fs.existsSync(path.join(staged.stageDir, "manifest.json")), true);
+    assert.equal(fs.existsSync(path.join(staged.stageDir, "popup.js")), true);
+    assert.equal(fs.existsSync(path.join(cloakCache, "ckalnmjdalpecadefcppeohmdgocgjlj", "manifest.json")), true);
+  } finally {
+    if (prevOperator === undefined) delete process.env.STEALTH_OPERATOR_EXTENSION;
+    else process.env.STEALTH_OPERATOR_EXTENSION = prevOperator;
+    if (prevDir === undefined) delete process.env.STEALTH_OPERATOR_EXTENSION_DIR;
+    else process.env.STEALTH_OPERATOR_EXTENSION_DIR = prevDir;
+    if (prevSkipWs === undefined) delete process.env.STEALTH_OPERATOR_SKIP_WORKSPACE;
+    else process.env.STEALTH_OPERATOR_SKIP_WORKSPACE = prevSkipWs;
+    if (prevBundleDir === undefined) delete process.env.STEALTH_OPERATOR_BUNDLE_DIR;
+    else process.env.STEALTH_OPERATOR_BUNDLE_DIR = prevBundleDir;
+    if (prevBundleAsar === undefined) delete process.env.STEALTH_OPERATOR_BUNDLE_ASAR;
+    else process.env.STEALTH_OPERATOR_BUNDLE_ASAR = prevBundleAsar;
+    if (prevRoot === undefined) delete process.env.STEALTH_CLOAKBROWSER_ROOT;
+    else process.env.STEALTH_CLOAKBROWSER_ROOT = prevRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(cloakCache, { recursive: true, force: true });
+  }
+});

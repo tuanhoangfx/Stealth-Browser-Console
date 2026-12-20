@@ -24,7 +24,7 @@ describe("twofa-vault-bridge", () => {
     const config = resolveVaultConfig();
     if (prevLegacy !== undefined) process.env.STEALTH_TWOFA_VAULT_REF = prevLegacy;
     expect(config.source).toBe("lenovo-databox");
-    expect(config.url).toMatch(/sb-api\.(infi28\.com|infi\.io\.vn)$/);
+    expect(config.url).toMatch(/sb-api\.infi28\.com$/);
   });
 });
 

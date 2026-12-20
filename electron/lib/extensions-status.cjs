@@ -210,6 +210,27 @@ function getExtensionsStatus(userDataRoot, options = {}) {
     });
     if (cookieBridge && fleetSw?.e0001) cookieBridge.swHealth = fleetSw.e0001;
     if (operatorExtension && fleetSw?.e0002) operatorExtension.swHealth = fleetSw.e0002;
+    const needsFleetHeal =
+      (fleetSw?.e0001?.missingSwCount || 0) >= 2 ||
+      (fleetSw?.e0002?.missingSwCount || 0) >= 2 ||
+      (fleetSw?.e0001?.outdatedVersionCount || 0) > 0 ||
+      (fleetSw?.e0002?.outdatedVersionCount || 0) > 0;
+    if (needsFleetHeal && globalThis.__p0003SessionManager) {
+      try {
+        const { healRunningProfilesDeadServiceWorkers } = require("./extension-sw-healer.cjs");
+        void healRunningProfilesDeadServiceWorkers({
+          userDataRoot: root,
+          sessionManager: globalThis.__p0003SessionManager,
+          expectedVersions: {
+            e0001:
+              cookieBridge?.stageVersion || cookieBridge?.manifestVersion || cookieBridge?.workspaceVersion || "",
+            e0002: operatorExtension?.stageVersion || operatorExtension?.manifestVersion || "",
+          },
+        }).catch(() => {});
+      } catch {
+        /* non-blocking auto-heal */
+      }
+    }
   } catch {
     /* best-effort */
   }

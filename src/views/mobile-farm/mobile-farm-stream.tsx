@@ -561,7 +561,8 @@ export async function fetchFarmApi(path: string, init?: RequestInit): Promise<an
   for (const base of bases) {
     for (const candidatePath of candidatePaths) {
       const controller = !init?.signal && typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timeoutMs = init?.method === "POST" ? 25_000 : 8_000;
+      const isSelfResolvedGet = init?.method !== "POST" && Boolean(_resolvedSelfApiBase && base === _resolvedSelfApiBase);
+      const timeoutMs = init?.method === "POST" ? 25_000 : isSelfResolvedGet ? 12_000 : 8_000;
       const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
       try {
         const res = await fetch(`${base}${candidatePath}`, controller ? { ...init, signal: controller.signal } : init);

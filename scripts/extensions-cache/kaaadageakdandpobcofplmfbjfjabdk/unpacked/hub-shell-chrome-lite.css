@@ -26,6 +26,22 @@
   background: var(--bg);
 }
 
+@media (min-width: 820px) {
+  .hub-app.shell {
+    --hub-sidebar-width: 190px;
+    width: 100%;
+    height: 100vh;
+    max-height: 100vh;
+  }
+}
+
+html.theme-hub.theme-hub--fulltab .hub-app.shell {
+  --hub-sidebar-width: 190px;
+  width: 100%;
+  height: 100vh;
+  max-height: 100vh;
+}
+
 .hub-sidebar-shell {
   display: flex;
   flex-direction: column;
@@ -148,15 +164,16 @@
   display: flex;
   width: 100%;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0.55rem;
+  gap: 0.55rem;
+  padding: 0.42rem 0.65rem;
   border: 0;
-  border-radius: 0.55rem;
+  border-radius: 0.65rem;
   background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: var(--hub-sidebar-chrome-size);
   font-weight: 500;
+  text-align: left;
   cursor: pointer;
 }
 
@@ -166,16 +183,48 @@
 }
 
 .hub-sidebar-footer-btn__icon {
-  display: grid;
+  display: inline-flex;
   width: 16px;
   height: 16px;
-  place-items: center;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
 .hub-sidebar-footer-btn__icon svg {
   width: 15px;
   height: 15px;
+}
+
+.hub-sidebar-footer-btn__icon .hub-filter-avatar-icon {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(99, 102, 241, 0.18);
+  object-fit: cover;
+  display: block;
+}
+
+.hub-btn-emoji {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", system-ui, sans-serif;
+  font-variant-emoji: emoji;
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.hub-sidebar-nav-item__icon .hub-btn-emoji,
+.hub-sidebar-footer-btn__icon .hub-btn-emoji,
+.app-tab-header__title-icon .hub-btn-emoji {
+  width: 15px;
+  height: 15px;
+  font-size: 14px;
 }
 
 .hub-icon-tone-cyan {

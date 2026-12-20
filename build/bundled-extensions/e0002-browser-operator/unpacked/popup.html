@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en" class="theme-hub">
+  <head>
+    <meta charset="UTF-8" />
+    <title>E0002 Browser Operator</title>
+    <link rel="stylesheet" href="hub-workspace-user-modal.css" />
+    <link rel="stylesheet" href="hub-directory-popover.css" />
+    <link rel="stylesheet" href="popup-theme.css" />
+    <link rel="stylesheet" href="hub-shell-chrome-lite.css" />
+    <link rel="stylesheet" href="popup-operator-extra.css" />
+  </head>
+  <body>
+    <div class="hub-app shell shell--auth-locked">
+      <aside id="hub-extension-sidebar-root" class="hub-sidebar-shell" aria-label="Browser Operator navigation"></aside>
+      <main class="hub-main">
+        <header id="hub-extension-header-root" class="app-tab-header" aria-label="Operators"></header>
+
+        <div id="tab-panel-operators" class="body-scroll hub-main__body">
+          <div id="operator-filter-bar-root" class="route-filter-bar hub-filter-bar"></div>
+
+          <div id="operator-table-wrap" class="table-wrap table-wrap--max-five hub-directory-table-body-scroll hub-scrollbar"></div>
+          <nav id="operator-table-pager" class="hub-table-pager route-table-pager" aria-label="Table pages"></nav>
+        </div>
+
+        <div id="tab-panel-web" class="body-scroll hub-main__body" hidden>
+          <div id="web-filter-bar-root" class="route-filter-bar hub-filter-bar"></div>
+
+          <div id="web-table-wrap" class="table-wrap table-wrap--max-five hub-directory-table-body-scroll hub-scrollbar"></div>
+          <nav id="web-table-pager" class="hub-table-pager route-table-pager" aria-label="Web sheet pages"></nav>
+        </div>
+
+        <div id="tab-panel-vault" class="body-scroll hub-main__body" hidden>
+          <div class="solver-panel-wrap">
+            <div class="solver-grid">
+              <div class="solver-stat-card">
+                <span class="solver-stat-card__label">P0003 Active Profile</span>
+                <div>
+                  <span id="vaultProfileBadge" class="solver-tier-badge">Detecting…</span>
+                </div>
+              </div>
+              <div class="solver-stat-card">
+                <span class="solver-stat-card__label">Active Tab Service</span>
+                <span id="vaultServiceValue" class="solver-stat-card__value">—</span>
+              </div>
+              <div class="solver-stat-card">
+                <span class="solver-stat-card__label">Matched P0020 Slot</span>
+                <span id="vaultMatchedValue" class="solver-stat-card__value">Scanning…</span>
+              </div>
+            </div>
+
+            <div class="solver-form-card">
+              <div class="solver-form-card__head">
+                <span>Zero-Select Auto-Fill &amp; P0020 Vault Sync</span>
+                <span id="vaultAutoMatchPill" class="solver-tier-badge">Auto-Match</span>
+              </div>
+
+              <div class="solver-form-row">
+                <label class="solver-form-label" for="vaultAccountSelect">
+                  <span>🔐</span>
+                  <span>Matched Account</span>
+                </label>
+                <div class="hub-ext-select-host">
+                  <div id="vault-account-dd-root"></div>
+                  <select id="vaultAccountSelect" class="solver-select" hidden>
+                    <option value="">Detecting service &amp; P0003 profile...</option>
+                  </select>
+                </div>
+              </div>
+
+              <div id="vaultDetailBox" class="vault-detail-box">
+                Open a supported platform tab to auto-match credentials for this P0003 profile.
+              </div>
+
+              <div class="solver-actions-bar">
+                <div id="vaultStatusMsg" class="solver-status-msg">Ready.</div>
+                <div class="solver-actions-btns">
+                  <button type="button" id="vaultCopyEmailBtn" class="cookie-bulk-btn cookie-bulk-btn--import" title="Copy matched account / email">
+                    <span data-icon="copy" aria-hidden="true"></span>
+                    <span>Copy Account</span>
+                  </button>
+                  <button type="button" id="vaultCopyPassBtn" class="cookie-bulk-btn cookie-bulk-btn--import" title="Copy matched service password">
+                    <span data-icon="key" aria-hidden="true"></span>
+                    <span>Copy Pass</span>
+                  </button>
+                  <button type="button" id="vaultCopyTotpBtn" class="cookie-bulk-btn cookie-bulk-btn--import" title="Generate &amp; copy live 6-digit 2FA TOTP">
+                    <span data-icon="shield" aria-hidden="true"></span>
+                    <span id="vaultCopyTotpLabel">Copy 2FA</span>
+                  </button>
+                  <button type="button" id="vaultMagicLinkBtn" class="cookie-bulk-btn cookie-bulk-btn--import" title="Extract Magic Link / Email OTP from P0011/P0020 mailbox, copy &amp; open in active tab">
+                    <span data-icon="bolt" aria-hidden="true"></span>
+                    <span>Magic Link</span>
+                  </button>
+                  <button type="button" id="vaultOpenMailBtn" class="cookie-bulk-btn cookie-bulk-btn--import" title="Copy mailbox password &amp; open Mail Recover webmail tab">
+                    <span data-icon="external-link" aria-hidden="true"></span>
+                    <span>Open Mail</span>
+                  </button>
+                  <button type="button" id="vaultCheckPlanGraphBtn" class="cookie-bulk-btn cookie-bulk-btn--import" title="Run unified API / MS Graph / P0020 Quota-Probe (:5198) Plan &amp; Account Health check">
+                    <span data-icon="sync" aria-hidden="true"></span>
+                    <span>Check Plan</span>
+                  </button>
+                  <button type="button" id="vaultAutofillTabBtn" class="cookie-bulk-btn cookie-bulk-btn--active" title="Mount HUD &amp; auto-fill active tab immediately">
+                    <span data-icon="bolt" aria-hidden="true"></span>
+                    <span>Auto-Fill Tab</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="solver-form-card">
+              <div class="solver-form-card__head">
+                <span>Vault Capture — Save / Update Credential to P0020</span>
+              </div>
+              <div class="solver-form-row">
+                <label class="solver-form-label" for="vaultCaptureAccountInput">
+                  <span>👤</span>
+                  <span>Account / Email</span>
+                </label>
+                <input id="vaultCaptureAccountInput" class="solver-input" type="text" placeholder="user@infi28.com or UID" autocomplete="off" />
+              </div>
+              <div class="solver-form-row">
+                <label class="solver-form-label" for="vaultCapturePassInput">
+                  <span>🔑</span>
+                  <span>Password &amp; 2FA</span>
+                </label>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1;">
+                  <input id="vaultCapturePassInput" class="solver-input" type="text" placeholder="New / updated password" autocomplete="off" />
+                  <input id="vaultCaptureSecretInput" class="solver-input" type="text" placeholder="Optional 2FA Base32 / otpauth://" autocomplete="off" />
+                </div>
+              </div>
+              <div class="solver-actions-bar">
+                <div id="vaultCaptureMsg" class="solver-status-msg">Saves directly to your P0020 slot for this P0003 profile.</div>
+                <div class="solver-actions-btns">
+                  <button type="button" id="vaultCaptureGenPwBtn" class="cookie-bulk-btn cookie-bulk-btn--import" title="Generate standard password (openXX@2 / openXX@22222) &amp; copy">
+                    <span data-icon="key" aria-hidden="true"></span>
+                    <span id="vaultCaptureGenPwLabel">Gen openXX@2</span>
+                  </button>
+                  <button type="button" id="vaultCaptureScanQrBtn" class="cookie-bulk-btn cookie-bulk-btn--import" title="Decode visible 2FA QR code on active tab">
+                    <span data-icon="shield" aria-hidden="true"></span>
+                    <span>Scan QR</span>
+                  </button>
+                  <button type="button" id="vaultCaptureSaveBtn" class="cookie-bulk-btn cookie-bulk-btn--active" title="Save or update credential &amp; 2FA into P0020">
+                    <span data-icon="save" aria-hidden="true"></span>
+                    <span>Save to P0020</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="tab-panel-solver" class="body-scroll hub-main__body" hidden>
+          <div class="solver-panel-wrap">
+            <div class="solver-grid">
+              <div class="solver-stat-card">
+                <span class="solver-stat-card__label">Active Solver Tier</span>
+                <div>
+                  <span id="activeTierBadge" class="solver-tier-badge">Checking…</span>
+                </div>
+              </div>
+              <div class="solver-stat-card">
+                <span class="solver-stat-card__label">9Router Vision AI</span>
+                <span id="nineRouterInfo" class="solver-stat-card__value">Checking…</span>
+              </div>
+              <div class="solver-stat-card">
+                <span class="solver-stat-card__label">Challenges Solved</span>
+                <span id="solvedStats" class="solver-stat-card__value">0 solved (0 runs)</span>
+              </div>
+            </div>
+
+            <div class="solver-form-card">
+              <div class="solver-form-card__head">
+                <span>Solver Routing &amp; API Credentials</span>
+              </div>
+
+              <div class="solver-form-row">
+                <label class="solver-form-label" for="providerSelect">
+                  <span>🤖</span>
+                  <span>Preferred Provider</span>
+                </label>
+                <div class="hub-ext-select-host">
+                  <div id="solver-provider-dd-root"></div>
+                  <select id="providerSelect" class="solver-select" hidden>
+                    <option value="auto">Auto Waterfall (CapSolver → 2Captcha → 9Router Vision AI)</option>
+                    <option value="9router_vision">9Router Vision AI Only ($0 Included)</option>
+                    <option value="capsolver">CapSolver Commercial API</option>
+                    <option value="2captcha">2Captcha Commercial API</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="solver-form-row">
+                <label class="solver-form-label" for="capsolverKey">
+                  <span>🔑</span>
+                  <span>CapSolver API Key</span>
+                </label>
+                <input id="capsolverKey" class="solver-input" type="password" placeholder="CAP-… (leave blank to keep saved)" autocomplete="off" spellcheck="false" />
+              </div>
+
+              <div class="solver-form-row">
+                <label class="solver-form-label" for="twocaptchaKey">
+                  <span>🔐</span>
+                  <span>2Captcha API Key</span>
+                </label>
+                <input id="twocaptchaKey" class="solver-input" type="password" placeholder="32-char hex key (optional)" autocomplete="off" spellcheck="false" />
+              </div>
+
+              <div class="solver-actions-bar">
+                <div id="statusMsg" class="solver-status-msg">Ready.</div>
+                <div class="solver-actions-btns">
+                  <button type="button" id="testBtn" class="cookie-bulk-btn cookie-bulk-btn--import">
+                    <span data-icon="bolt" aria-hidden="true"></span>
+                    <span>Test Vision AI</span>
+                  </button>
+                  <button type="button" id="saveBtn" class="cookie-bulk-btn cookie-bulk-btn--active">
+                    <span data-icon="save" aria-hidden="true"></span>
+                    <span>Save &amp; Verify</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div id="extension-login-modal" class="auth-gate-root" role="dialog" aria-modal="true" aria-labelledby="extension-login-title" hidden></div>
+
+    <div id="user-modal" class="modal-backdrop modal-backdrop--tool-detail hub-workspace-user-modal hub-full-user-account-modal" role="presentation" hidden></div>
+
+    <div id="settings-modal" class="modal-backdrop modal-backdrop--tool-detail hub-workspace-user-modal hub-settings-modal" role="presentation" hidden></div>
+    <div id="toast-host" class="toast-host" aria-live="polite"></div>
+    <script src="build-info.js"></script>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

@@ -3,7 +3,10 @@
  * Fan-out: node Tool/scripts/sync-hub-vanilla-e0001.mjs
  */
 
-import { renderDirectoryColumnHintPopoverHtml } from "./hub-directory-column-hint-vanilla.mjs";
+import {
+  renderDirectoryColumnHintPopoverHtml,
+  renderDirectoryValuePopoverHtml,
+} from "./hub-directory-column-hint-vanilla.mjs";
 
 export const HUB_DIRECTORY_POPOVER_OFFSET_PX = 6;
 export const HUB_DIRECTORY_POPOVER_VIEWPORT_MARGIN_PX = 8;
@@ -146,16 +149,156 @@ export function mountDirectoryColumnHints(tableHead, hintsByKey, options = {}) {
     if (!anchor.hasAttribute("tabindex")) anchor.setAttribute("tabindex", "0");
   }
 
-  window.addEventListener(
-    "scroll",
-    () => {
-      if (!openAnchor || !openPopover) return;
-      const pos = measureHubDirectoryPopoverPosition(openAnchor, openPopover);
-      if (pos) {
-        openPopover.style.top = `${pos.top}px`;
-        openPopover.style.left = `${pos.left}px`;
+  const onScroll = () => {
+    if (!openAnchor || !openPopover) return;
+    const pos = measureHubDirectoryPopoverPosition(openAnchor, openPopover);
+    if (pos) {
+      openPopover.style.top = `${pos.top}px`;
+      openPopover.style.left = `${pos.left}px`;
+    }
+  };
+  window.addEventListener("scroll", onScroll, true);
+  return () => {
+    hidePopover();
+    window.removeEventListener("scroll", onScroll, true);
+  };
+}
+
+function isAnyDescendantTruncated(el) {
+  if (!el) return false;
+  if (el.scrollWidth > el.clientWidth + 1) return true;
+  for (const child of el.querySelectorAll(
+    ".operator-cell-name, .operator-mono-pill, .web-category-pill, .web-feature-text, .route-note, .hub-users-directory-body-text",
+  )) {
+    if (child.scrollWidth > child.clientWidth + 1) return true;
+  }
+  return false;
+}
+
+/**
+ * Delegated SSOT portal value/hint popovers & tooltips for directory table cells/buttons
+ * (parity with React `HubDirectoryValuePopover`, `HubDirectoryColumnHint`, and `HubTooltip`).
+ * @param {HTMLElement | null | undefined} tableContainer
+ * @param {{ resolveHintContent?: (hintKey: string) => any; renderIcon?: (name: string, className?: string) => string }} [options]
+ */
+export function mountDirectoryValuePopovers(tableContainer, options = {}) {
+  if (!tableContainer) return () => {};
+  const { resolveHintContent, renderIcon } = options;
+  /** @type {HTMLElement | null} */
+  let openPortal = null;
+  /** @type {HTMLElement | null} */
+  let openAnchor = null;
+  let hideTimer = 0;
+
+  const hidePortal = () => {
+    if (hideTimer) window.clearTimeout(hideTimer);
+    hideTimer = 0;
+    openPortal?.remove();
+    openPortal = null;
+    openAnchor = null;
+  };
+
+  const scheduleHide = () => {
+    if (hideTimer) window.clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(hidePortal, 80);
+  };
+
+  const showPortal = (anchor, className, htmlContent) => {
+    if (!htmlContent) return;
+    hidePortal();
+    const portal = document.createElement("div");
+    portal.className = className;
+    portal.setAttribute("role", "tooltip");
+    portal.innerHTML = htmlContent;
+    document.body.appendChild(portal);
+    const pos = measureHubDirectoryPopoverPosition(anchor, portal);
+    if (pos) {
+      portal.style.top = `${pos.top}px`;
+      portal.style.left = `${pos.left}px`;
+    }
+    portal.addEventListener("mouseenter", () => {
+      if (hideTimer) window.clearTimeout(hideTimer);
+      hideTimer = 0;
+    });
+    portal.addEventListener("mouseleave", scheduleHide);
+    openPortal = portal;
+    openAnchor = anchor;
+  };
+
+  const activateTarget = (rawTarget) => {
+    if (!(rawTarget instanceof Element)) return;
+    const tipTrigger = rawTarget.closest("[data-hub-tooltip]");
+    if (tipTrigger instanceof HTMLElement && tableContainer.contains(tipTrigger)) {
+      const tipText = String(tipTrigger.dataset.hubTooltip || "").trim();
+      if (tipText) {
+        if (openAnchor === tipTrigger) {
+          if (hideTimer) window.clearTimeout(hideTimer);
+          hideTimer = 0;
+          return;
+        }
+        const safeNode = document.createElement("span");
+        safeNode.textContent = tipText;
+        showPortal(tipTrigger, "hub-tooltip__bubble", safeNode.innerHTML);
+        return;
       }
-    },
-    true,
-  );
+    }
+
+    const cellTrigger = rawTarget.closest("[data-hub-cell-popover]");
+    if (!(cellTrigger instanceof HTMLElement) || !tableContainer.contains(cellTrigger)) return;
+    if (openAnchor === cellTrigger) {
+      if (hideTimer) window.clearTimeout(hideTimer);
+      hideTimer = 0;
+      return;
+    }
+
+    const hintId = String(cellTrigger.dataset.hubPopoverHintId || "").trim();
+    const structured = hintId && typeof resolveHintContent === "function" ? resolveHintContent(hintId) : null;
+    if (structured) {
+      const html = renderDirectoryColumnHintPopoverHtml(structured, renderIcon);
+      showPortal(cellTrigger, "hub-directory-popover", html);
+      return;
+    }
+
+    const always = cellTrigger.dataset.hubPopoverAlways === "1";
+    if (!always && !isAnyDescendantTruncated(cellTrigger)) return;
+    const title = String(cellTrigger.dataset.hubPopoverTitle || "").trim();
+    const body = String(cellTrigger.dataset.hubPopoverText || "").trim();
+    const html = renderDirectoryValuePopoverHtml(title, body);
+    if (html) {
+      showPortal(cellTrigger, "hub-directory-popover hub-directory-popover--value", html);
+    }
+  };
+
+  const onMouseOver = (e) => activateTarget(e.target);
+  const onFocusIn = (e) => activateTarget(e.target);
+  const onMouseOut = (e) => {
+    if (!openAnchor) return;
+    const next = e.relatedTarget;
+    if (next instanceof Node && (openAnchor.contains(next) || openPortal?.contains(next))) return;
+    scheduleHide();
+  };
+  const onFocusOut = () => scheduleHide();
+  const onScroll = () => {
+    if (!openAnchor || !openPortal) return;
+    const pos = measureHubDirectoryPopoverPosition(openAnchor, openPortal);
+    if (pos) {
+      openPortal.style.top = `${pos.top}px`;
+      openPortal.style.left = `${pos.left}px`;
+    }
+  };
+
+  tableContainer.addEventListener("mouseover", onMouseOver);
+  tableContainer.addEventListener("mouseout", onMouseOut);
+  tableContainer.addEventListener("focusin", onFocusIn);
+  tableContainer.addEventListener("focusout", onFocusOut);
+  window.addEventListener("scroll", onScroll, true);
+
+  return () => {
+    hidePortal();
+    tableContainer.removeEventListener("mouseover", onMouseOver);
+    tableContainer.removeEventListener("mouseout", onMouseOut);
+    tableContainer.removeEventListener("focusin", onFocusIn);
+    tableContainer.removeEventListener("focusout", onFocusOut);
+    window.removeEventListener("scroll", onScroll, true);
+  };
 }

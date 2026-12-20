@@ -215,6 +215,10 @@ test("collectMobileFarmExecutionBoard exposes 24/7 Master Orchestrator Dispatch 
         totals: { cyclesRun: 7, tasksDispatched: 19, tasksSucceeded: 8, commentTasksExecuted: 2 },
       }),
     );
+    fs.writeFileSync(
+      path.join(tmpDir, "device-efficiency-audit-status.json"),
+      JSON.stringify({ ok: true, avgEfficiencyScore: 91, totalDevices: 5, onlineDevices: 4, devices: [] }),
+    );
 
     const board = collectMobileFarmExecutionBoard({
       dataDir: tmpDir,
@@ -229,6 +233,7 @@ test("collectMobileFarmExecutionBoard exposes 24/7 Master Orchestrator Dispatch 
     assert.equal(board.orchestrator.deviceAssignments.length, 3);
     assert.ok(board.fleetEvaluation);
     assert.equal(board.fleetEvaluation.totalDevices, 5);
+    assert.equal(board.deviceEfficiencyAudit?.avgEfficiencyScore, 91);
     const orchTask = board.tasks.find((t) => t.id === "mobile-farm-master-orchestrator");
     assert.ok(orchTask);
     assert.equal(orchTask.status, "running");

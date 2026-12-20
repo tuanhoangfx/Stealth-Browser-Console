@@ -15,8 +15,16 @@ import toolManifest from "../../tool.manifest.json";
 export type { AppVersionReleaseMeta };
 
 function readBuiltAtIso(): string | undefined {
-  const raw = import.meta.env.VITE_APP_BUILT_AT;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
+  const envRaw = import.meta.env.VITE_APP_BUILT_AT;
+  const envStr = typeof envRaw === "string" && envRaw.trim() ? envRaw.trim() : undefined;
+  const metaRaw =
+    typeof document !== "undefined"
+      ? document.querySelector('meta[name="app-built-at"]')?.getAttribute("content")?.trim()
+      : undefined;
+  if (metaRaw && envStr) {
+    return Date.parse(metaRaw) >= Date.parse(envStr) ? metaRaw : envStr;
+  }
+  return metaRaw || envStr;
 }
 
 /** Same 4-source stamps as `stealthHostVersionMeta` — pass into `buildConsoleVersionMetaItems`. */

@@ -845,6 +845,47 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
       }, 180);
       if (typeof t.unref === "function") t.unref();
     }
+    if (!isAgentOrHeadless && res?.ok && !process.env.NODE_TEST_CONTEXT) {
+      const launchCode = extractProfileCode(cleanedProfile.name || "", id);
+      const effectiveUserDir = res?.userDataDir || launchProfileDir || "";
+      if (launchCode && effectiveUserDir) {
+        const swTimer = setTimeout(() => {
+          void (async () => {
+            try {
+              const {
+                hasMissingOrStaleSwInPrefs,
+                healRunningProfilesDeadServiceWorkers,
+                isProtectedBuyerOrSmokeProfile,
+              } = require("../lib/extension-sw-healer.cjs");
+              if (isProtectedBuyerOrSmokeProfile(launchCode)) return;
+              const { getExtensionsStatus } = require("../lib/extensions-status.cjs");
+              const st = getExtensionsStatus(resolvedRoot, { forceRefresh: false });
+              const expectedVersions = {
+                e0001:
+                  st?.cookieBridge?.stageVersion ||
+                  st?.cookieBridge?.manifestVersion ||
+                  st?.cookieBridge?.workspaceVersion ||
+                  "",
+                e0002:
+                  st?.operatorExtension?.stageVersion ||
+                  st?.operatorExtension?.manifestVersion ||
+                  "",
+              };
+              if (!hasMissingOrStaleSwInPrefs(effectiveUserDir, expectedVersions)) return;
+              await healRunningProfilesDeadServiceWorkers({
+                userDataRoot: resolvedRoot,
+                sessionManager,
+                expectedVersions,
+                targetProfileCodes: [launchCode],
+              });
+            } catch {
+              /* non-blocking post-launch SW auto-heal */
+            }
+          })();
+        }, 3000);
+        if (typeof swTimer.unref === "function") swTimer.unref();
+      }
+    }
     if (isAgentOrHeadless && res?.userDataDir) {
       const seq = ++hotPatchGroupSeq;
       const applyShield = () => {
@@ -1060,10 +1101,11 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
             const updatedMs = activeRow.updatedAt ? Date.parse(activeRow.updatedAt) : 0;
             if (activeRow.status === "opening" && updatedMs && now - updatedMs < 5000) continue;
             if (splitWorkerEnabled && updatedMs && now - updatedMs < 10_000) continue;
-            profileService.setProfileStatus(activeRow.id, "closed", {
+            const closedProf = profileService.setProfileStatus(activeRow.id, "closed", {
               reason: "reconcile",
               headless: Boolean(activeRow?.headless),
             });
+            unifiedSm.emitExternalProfileClosed?.(activeRow.id, closedProf || activeRow, "reconcile");
             const rowCode = extractProfileCode(activeRow?.name || "", rid) || "";
             if (rowCode) {
               drainReadyDeferredQueue({ sessionManager, profileService, targetCodes: [rowCode] });
@@ -1279,10 +1321,11 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
             if (nonPwaHeadedIds.has(pwaId)) continue;
             const prof = profileService.getProfile(pwaId);
             if (prof && prof.status === "running" && !prof.headless) {
-              profileService.setProfileStatus(pwaId, "closed", {
+              const closedProf = profileService.setProfileStatus(pwaId, "closed", {
                 reason: "taskbar-pwa-excluded",
                 headless: false,
               });
+              unifiedSm.emitExternalProfileClosed?.(pwaId, closedProf || prof, "taskbar-pwa-excluded");
               changed = true;
             }
           }

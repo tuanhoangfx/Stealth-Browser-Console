@@ -995,7 +995,7 @@ function syncInstalledProdResources(unpackedDir, ver) {
       );
       const hotPatchScript = path.join(root, "scripts", "sync-hot-patch.cjs");
       if (fs.existsSync(hotPatchScript)) {
-        spawnSync(node, [hotPatchScript, "--apply-prod", "--stage-asar"], winSpawnOpts({ cwd: root, stdio: "inherit" }));
+        spawnSync(node, [hotPatchScript, "--release-prod", "--stage-asar"], winSpawnOpts({ cwd: root, stdio: "inherit" }));
       }
     } catch (err) {
       console.warn(`run-electron-package: could not stage app.asar.staged (${err && err.message})`);

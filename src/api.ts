@@ -772,6 +772,29 @@ export async function reloadOpenProfilesExtensions(): Promise<import("./types").
   throw new Error("Failed to broadcast extension reload across open profiles");
 }
 
+export async function healExtensionServiceWorkers(
+  opts: { profileCodes?: string[]; force?: boolean } = {},
+): Promise<import("./types").HealSwResult> {
+  for (const base of ["http://127.0.0.1:6003", "http://127.0.0.1:6004"]) {
+    try {
+      const res = await fetch(`${base}/api/extensions/heal-sw`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(opts.profileCodes?.length ? { profileCodes: opts.profileCodes } : {}),
+          force: Boolean(opts.force),
+        }),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as import("./types").HealSwResult;
+      if (data?.ok) return data;
+    } catch {
+      // try next port
+    }
+  }
+  throw new Error("Failed to heal MV3 Service Workers on open profiles");
+}
+
 export async function purgeBrokenExtensionPrefs(): Promise<{ profiles: number; removed: number; prefsCleaned: number }> {
   const data = await api().purgeBrokenExtensionPrefs();
   if (!data.ok) throw new Error(data.error || "Repair failed");

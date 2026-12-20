@@ -97,14 +97,24 @@ function shouldCopyExtensionEntry(relativePath) {
   return true;
 }
 
+const OPERATOR_UNPACKED_PEER_ID = "ckalnmjdalpecadefcppeohmdgocgjlj";
+
 /**
  * CloakBrowser resolves store extensions under `<cacheDir>/<storeId>/` when prefs use Web Store id.
- * Unpacked/dev paths keep the hash id from absolute path.
+ * Unpacked/dev paths keep the hash id from absolute path, while bundled/offline E0002 paths
+ * preserve the canonical peer ID `ckalnmjdalpecadefcppeohmdgocgjlj`.
  */
 function resolveStageExtensionId(extensionDir) {
   const abs = path.resolve(String(extensionDir || "")).replace(/\\/g, "/");
   const storeMatch = abs.match(/\/extensions-cache\/([a-p]{32})\/unpacked\/?$/i);
   if (storeMatch) return storeMatch[1].toLowerCase();
+
+  if (
+    /\/e0002-browser-operator\/unpacked\/?$/i.test(abs) ||
+    new RegExp(`/${OPERATOR_UNPACKED_PEER_ID}/?$`, "i").test(abs)
+  ) {
+    return OPERATOR_UNPACKED_PEER_ID;
+  }
 
   const workspace = workspaceExtensionDir();
   if (workspace && path.resolve(workspace).replace(/\\/g, "/") === abs) {
@@ -332,7 +342,10 @@ function ensureCloakbrowserExtensionStage(extensionDir, cloakCacheDir, options =
     // ENOENT — plain folder created below
   }
 
-  if (needsCopy) {
+  const sameSrcDest =
+    path.resolve(src).replace(/\\/g, "/").toLowerCase() ===
+    path.resolve(copyDir).replace(/\\/g, "/").toLowerCase();
+  if (needsCopy && !sameSrcDest) {
     copyExtensionTreeBestEffort(src, copyDir, src);
     if (!srcVerified) {
       try {

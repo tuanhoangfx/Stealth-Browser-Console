@@ -16,6 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { syncBundledOperatorCwsSnapshot, syncBundledOperatorSnapshot } from "./sync-bundled-e0002.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -90,6 +91,8 @@ function syncLatestWorkspaceSnapshot() {
 }
 
 syncLatestWorkspaceSnapshot();
+syncBundledOperatorSnapshot();
+await syncBundledOperatorCwsSnapshot({ force, upgradeCws });
 
 async function ensurePackedAsar() {
   const res = await packBundledExtensionsAsar(repoRoot);
@@ -137,6 +140,7 @@ try {
     console.log(
       `sync-bundled-e0001: CWS verified store v${storeVer} == bundled v${committedVer} (workspace v${wsVer || "none"} — awaiting CWS approval to promote).`,
     );
+    await ensurePackedAsar();
     process.exit(0);
   }
   fs.mkdirSync(path.dirname(targetDir), { recursive: true });

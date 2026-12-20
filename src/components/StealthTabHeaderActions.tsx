@@ -37,7 +37,7 @@ export function StealthTabHeaderActions({
   );
 
   return (
-    <span className="inline-flex min-w-0 items-center gap-2">
+    <span className="flex min-w-0 max-w-full items-center justify-end gap-1.5">
       {onOpenMobileFarm ? (
         <StealthGlobalFarmTicker visible={true} onOpenMobileFarm={onOpenMobileFarm} />
       ) : null}

@@ -1,0 +1,14 @@
+{
+  "name": "e0002-browser-operator",
+  "private": true,
+  "type": "module",
+  "version": "0.1.57",
+  "description": "E0002 Browser Operator — Manifest V3 extension that approves Muse scans and joins Facebook groups on the scan list.",
+  "scripts": {
+    "test": "node scripts/run-tests.mjs",
+    "validate:package": "node scripts/validate-store-package.mjs",
+    "print:files": "node scripts/validate-store-package.mjs --print-files",
+    "package:zip": "node ../../Tool/scripts/package-extension-release.mjs --code E0002",
+    "release:zip": "node ../../Tool/scripts/package-extension-release.mjs --code E0002 --upload-release"
+  }
+}

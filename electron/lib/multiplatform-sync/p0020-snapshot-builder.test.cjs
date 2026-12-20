@@ -13,6 +13,9 @@ const {
 const {
   canPropagatePasswordBetweenServices,
 } = require("./service-cookie-matchers.cjs");
+const {
+  filterActivityTargetRowsOnProfile,
+} = require("./session-activity-logs.cjs");
 
 test("flags password_reverify_needed when cookie promotes incorrect_info without fresh password verification", () => {
   const { nextSnap, patchBody } = buildP0020RowSnapshotAndPatch({
@@ -908,4 +911,251 @@ test("Proposal 1 (CS00922/timofutbol RCA): hasPlanDowngradeErrorLock blocks Free
     stealth_snapshot: { status: "logged_in", ai_workspace: { plan: "Pro", isPaid: true } },
   };
   assert.equal(hasPlanDowngradeErrorLock(paidHealthyRow, "claude"), false);
+
+  const paidHealthyWithStaleProbeNote = {
+    ...paidHealthyRow,
+    note: "[Auto-Care Live Probe 2026-12-14: claude_downgraded_free]\n01/12/26 : 💎 Plan - Claude Pro 1m",
+  };
+  assert.equal(hasPlanDowngradeErrorLock(paidHealthyWithStaleProbeNote, "claude"), false);
+});
+
+test("Claude /restricted open appeal detection (pankhurstborelli65 #0902): promotes check_mail/disable -> appeal with TS ref & preserves recovery proof keys", async () => {
+  const { verifyClaudeCookiesLiveViaHttp } = require("./http-cookie-verifiers.cjs");
+  const { mergePreserveNewerForwardingSnapshot } = require("./p0020-snapshot-builder.cjs");
+  const fakeCookies = [{ name: "sessionKey", value: "sk-ant-sid01-testtoken123456789", domain: ".claude.ai" }];
+
+  const openAppealRes = await verifyClaudeCookiesLiveViaHttp(fakeCookies, 3000, async (url) => {
+    if (String(url).includes("/api/organizations")) {
+      return {
+        status: 403,
+        ok: false,
+        json: async () => ({ error: { details: { error_code: "account_banned" } } }),
+      };
+    }
+    if (String(url).includes("/api/account/current_appeal")) {
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({ status: "open", created_at: "2026-12-15T11:02:25.326637Z" }),
+      };
+    }
+    if (String(url).includes("/api/account/standing")) {
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({
+          standing: "bad_standing",
+          restored_by_appeal: false,
+          ts_reference: "TS-01a25efb-f1b6-76fe-9104-211a98c3e97b",
+        }),
+      };
+    }
+    return { status: 404, ok: false, json: async () => null };
+  });
+  assert.equal(openAppealRes.appealSubmitted, true);
+  assert.equal(openAppealRes.status, "challenged");
+  assert.equal(openAppealRes.rowStatus, "appeal");
+  assert.equal(openAppealRes.resultCode, "disabled_appeal_submitted");
+  assert.equal(openAppealRes.tsReference, "TS-01a25efb-f1b6-76fe-9104-211a98c3e97b");
+
+  const unappealedRes = await verifyClaudeCookiesLiveViaHttp(fakeCookies, 3000, async (url) => {
+    if (String(url).includes("/api/organizations")) {
+      return { status: 403, ok: false, json: async () => ({ error: { message: "account_banned" } }) };
+    }
+    return { status: 404, ok: false, json: async () => null };
+  });
+  assert.equal(unappealedRes.appealSubmitted, undefined);
+  assert.equal(unappealedRes.status, "challenged");
+  assert.equal(unappealedRes.rowStatus, "disable");
+  assert.equal(unappealedRes.resultCode, "account_disabled_banned");
+
+  for (const prevStatus of ["check_mail", "disable"]) {
+    const row = {
+      id: "8f62270b-38f5-4d7d-8509-e846ff646358",
+      service: "Claude",
+      account: "pankhurstborelli65@outlook.com",
+      status: prevStatus,
+      note: "08/12/26 : 💎 Plan - Claude Pro 1m",
+      stealth_cookies: fakeCookies,
+      stealth_snapshot: { status: "challenged", result_code: "login_page" },
+    };
+    const built = buildP0020RowSnapshotAndPatch({
+      row,
+      svc: "Claude",
+      svcLower: "claude",
+      code: "0902",
+      profileId: "prof-0902",
+      source: "p0003_live_window_sync",
+      nowIso: "2026-12-15T11:08:00Z",
+      match: { loggedIn: false, resultCode: openAppealRes.resultCode, matchedNames: [] },
+      curSnap: row.stealth_snapshot,
+      targetStatus: openAppealRes.status,
+      fbForcedOverride: openAppealRes,
+      rowStatusLower: prevStatus,
+      pairs: [],
+      vaultEntryCookies: fakeCookies,
+      existingRowNote: row.note,
+    });
+    assert.equal(built.patchBody.status, "appeal");
+    assert.equal(built.nextSnap.appeal_submitted, true);
+    assert.equal(built.nextSnap.result_code, "disabled_appeal_submitted");
+    assert.equal(built.nextSnap.appeal_reference, "TS-01a25efb-f1b6-76fe-9104-211a98c3e97b");
+    assert.equal(built.nextSnap.specific_label, "disabled_appeal_submitted");
+  }
+
+  const rejectedAppealRes = await verifyClaudeCookiesLiveViaHttp(fakeCookies, 3000, async (url) => {
+    if (String(url).includes("/api/organizations")) {
+      return { status: 403, ok: false, json: async () => ({ error: { details: { error_code: "account_banned" } } }) };
+    }
+    if (String(url).includes("/api/account/current_appeal")) {
+      return { status: 200, ok: true, json: async () => ({ status: "rejected" }) };
+    }
+    if (String(url).includes("/api/account/standing")) {
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({ standing: "bad_standing", restored_by_appeal: false, ts_reference: "TS-9999" }),
+      };
+    }
+    return { status: 404, ok: false, json: async () => null };
+  });
+  assert.equal(rejectedAppealRes.appealRejected, true);
+  assert.equal(rejectedAppealRes.rowStatus, "disable");
+  assert.equal(rejectedAppealRes.resultCode, "appeal_rejected");
+
+  const rejectedBuilt = buildP0020RowSnapshotAndPatch({
+    row: {
+      id: "8f62270b-38f5-4d7d-8509-e846ff646358",
+      service: "Claude",
+      account: "pankhurstborelli65@outlook.com",
+      status: "appeal",
+      note: "08/12/26 : 💎 Plan - Claude Pro 1m",
+      stealth_cookies: fakeCookies,
+      stealth_snapshot: { status: "challenged", result_code: "disabled_appeal_submitted", appeal_submitted: true, appeal_reference: "TS-9999" },
+    },
+    svc: "Claude",
+    svcLower: "claude",
+    code: "0902",
+    profileId: "prof-0902",
+    source: "p0003_live_window_sync",
+    nowIso: "2026-12-15T12:00:00Z",
+    match: { loggedIn: false, resultCode: rejectedAppealRes.resultCode, matchedNames: [] },
+    curSnap: { status: "challenged", result_code: "disabled_appeal_submitted", appeal_submitted: true, appeal_reference: "TS-9999" },
+    targetStatus: rejectedAppealRes.status,
+    fbForcedOverride: rejectedAppealRes,
+    rowStatusLower: "appeal",
+    pairs: [],
+    vaultEntryCookies: fakeCookies,
+    existingRowNote: "08/12/26 : 💎 Plan - Claude Pro 1m",
+  });
+  assert.equal(rejectedBuilt.patchBody.status, "disable");
+  assert.equal(rejectedBuilt.nextSnap.appeal_submitted, false);
+  assert.equal(rejectedBuilt.nextSnap.appeal_rejected, true);
+  assert.equal(rejectedBuilt.nextSnap.result_code, "appeal_rejected");
+  assert.deepEqual(rejectedBuilt.patchBody.stealth_cookies, []);
+
+  // Preserve & enrich Claude stealth_cookies with cf_clearance on open appeal (so P0020 re-probes don't hit Cloudflare 403)
+  const { SERVICE_COOKIE_MATCHERS } = require("./service-cookie-matchers.cjs");
+  assert.equal(SERVICE_COOKIE_MATCHERS.claude.match(".claude.ai", "cf_clearance", "cf-tok"), false);
+  assert.equal(SERVICE_COOKIE_MATCHERS.claude.match(".claude.ai", "cf_clearance"), true);
+  const fullClaudeDiskPairs = [
+    { name: "sessionKey", value: "sk-ant-sid01-testtoken123456789", domain: ".claude.ai", path: "/" },
+    { name: "lastActiveOrg", value: "d8ba2f64-ed92-4406-9143-2426d0f84055", domain: ".claude.ai", path: "/" },
+    { name: "cf_clearance", value: "CvOfr29uL1-test-clearance", domain: ".claude.ai", path: "/" },
+  ];
+  const openAppealWithCfBuilt = buildP0020RowSnapshotAndPatch({
+    row: {
+      id: "c24d1fb4-8d83-46c5-892d-9f957630cf60",
+      service: "Claude",
+      account: "carmendudleyz82137@outlook.kr",
+      status: "active",
+      note: "08/12/26 : 💎 Plan - Claude Ultra 1m",
+      stealth_cookies: fakeCookies,
+      stealth_snapshot: { status: "logged_in", result_code: "claude_api_organizations" },
+    },
+    svc: "Claude",
+    svcLower: "claude",
+    code: "1093",
+    profileId: "prof-1093",
+    source: "p0003_live_nav",
+    nowIso: "2026-12-16T06:55:00Z",
+    match: { loggedIn: false, resultCode: openAppealRes.resultCode, matchedNames: [] },
+    curSnap: { status: "logged_in", result_code: "claude_api_organizations" },
+    targetStatus: openAppealRes.status,
+    fbForcedOverride: openAppealRes,
+    rowStatusLower: "active",
+    pairs: fullClaudeDiskPairs,
+    vaultEntryCookies: [],
+    existingRowNote: "08/12/26 : 💎 Plan - Claude Ultra 1m",
+  });
+  assert.equal(openAppealWithCfBuilt.patchBody.status, "appeal");
+  assert.equal(
+    openAppealWithCfBuilt.patchBody.stealth_cookies.some((c) => c.name === "cf_clearance" && c.value === "CvOfr29uL1-test-clearance"),
+    true,
+  );
+  assert.equal(
+    openAppealWithCfBuilt.patchBody.stealth_cookies.some((c) => c.name === "sessionKey"),
+    true,
+  );
+
+  const { classifyClaudeLiveCdpTargets } = require("./live-cdp-targets.cjs");
+  const submitState = classifyClaudeLiveCdpTargets([
+    { url: "https://claude.ai/restricted/submit", title: "Claude" },
+  ]);
+  assert.equal(submitState?.restricted, true);
+  assert.equal(submitState?.hasAppealSubmitTab, true);
+});
+
+test("filterActivityTargetRowsOnProfile blocks cross-account Google One Family activity logs when meta.account mismatches profile", () => {
+  const profile0009Rows = [
+    { id: "acc-0009-g1", service: "Google One", account: "gopremium159@gmail.com" },
+    { id: "acc-0009-gm", service: "Gmail", account: "gopremium159@gmail.com" },
+  ];
+  const blocked = filterActivityTargetRowsOnProfile(profile0009Rows, {
+    source: "g1-family-invite",
+    text: "Manager plan revoked (15 GB) on barbol85@gmail.com — skipping invite",
+    meta: { service: "Google One", account: "barbol85@gmail.com" },
+  });
+  assert.deepEqual(blocked, []);
+
+  // Legitimate invite from #0171 manager to a customer member email (meta.account === manager) still targets #0171
+  const profile0171Rows = [
+    { id: "acc-0171-g1", service: "Google One", account: "manuallesperance324@gmail.com" },
+  ];
+  const allowed = filterActivityTargetRowsOnProfile(profile0171Rows, {
+    source: "g1-family-invite",
+    text: "Sent fresh invite to buyer@gmail.com (Share ON)",
+    meta: { service: "Google One", account: "manuallesperance324@gmail.com" },
+  });
+  assert.equal(allowed.length, 1);
+  assert.equal(allowed[0].id, "acc-0171-g1");
+});
+
+test("mergePreserveNewerForwardingSnapshot preserves newer user_set_password and credential timestamps against stale p0003_deferred_post_close", () => {
+  const stalePostCloseSnap = {
+    status: "logged_in",
+    source: "p0003_deferred_post_close:grok",
+    checked_at: "2026-12-16T15:55:01.160Z",
+    user_set_password: "c69@infi28.com",
+    user_set_password_at: "2026-12-16T15:53:25Z",
+    password_verified_at: "2026-12-16T15:51:21Z",
+    password_verified_method: "old_probe",
+  };
+  const liveDbSnap = {
+    status: "logged_in",
+    user_set_password: "openPZ@22222",
+    user_set_password_at: "2026-12-16T15:53:35Z",
+    password_set_in_browser: true,
+    password_verified_at: "2026-12-16T15:54:00Z",
+    password_verified_method: "manual_ui",
+    previous_password_backup: "c69@infi28.com",
+  };
+  const merged = mergePreserveNewerForwardingSnapshot(stalePostCloseSnap, liveDbSnap);
+  assert.equal(merged.user_set_password, "openPZ@22222");
+  assert.equal(merged.user_set_password_at, "2026-12-16T15:53:35Z");
+  assert.equal(merged.password_set_in_browser, true);
+  assert.equal(merged.password_verified_at, "2026-12-16T15:54:00Z");
+  assert.equal(merged.password_verified_method, "manual_ui");
+  assert.equal(merged.previous_password_backup, "c69@infi28.com");
+  assert.equal(merged.checked_at, "2026-12-16T15:55:01.160Z");
 });

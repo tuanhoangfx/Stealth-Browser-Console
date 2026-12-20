@@ -1,4 +1,5 @@
 import { parseApiErrorBody, rpcHeaders, userHeaders } from "./auth-session.js";
+import { fetchWithSupabaseMirrorFailover, normalizeSupabaseOrigin } from "./supabase-mirror-failover.js";
 import { canUseVault, decryptVault, decryptVaultPayload, encryptVault, vaultPassphrase } from "./vault-crypto.js";
 import {
   extraSetHostsForCookieHost,
@@ -103,8 +104,9 @@ export async function rpcVaultUpsert(auth, binding, encrypted, browserId, update
     p_has_facebook_login: metadata.hasFacebookLogin === true,
     p_key_names: Array.isArray(metadata.keyNames) ? metadata.keyNames : [],
   };
-  const permissionUrl = `${auth.supabase_url}/rest/v1/rpc/note_vault_upsert_v3`;
-  const permissionRes = await fetch(permissionUrl, {
+  const baseUrl = normalizeSupabaseOrigin(auth.supabase_url);
+  const permissionUrl = `${baseUrl}/rest/v1/rpc/note_vault_upsert_v3`;
+  const permissionRes = await fetchWithSupabaseMirrorFailover(permissionUrl, {
     method: "POST",
     headers: userHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(versionedBody),
@@ -120,8 +122,8 @@ export async function rpcVaultUpsert(auth, binding, encrypted, browserId, update
     throw new Error(`vault upsert v3 ${permissionRes.status}: ${parseApiErrorBody(permissionText)}`);
   }
 
-  const versionedUrl = `${auth.supabase_url}/rest/v1/rpc/note_vault_upsert_v2`;
-  const versionedRes = await fetch(versionedUrl, {
+  const versionedUrl = `${baseUrl}/rest/v1/rpc/note_vault_upsert_v2`;
+  const versionedRes = await fetchWithSupabaseMirrorFailover(versionedUrl, {
     method: "POST",
     headers: rpcHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(versionedBody),
@@ -137,8 +139,8 @@ export async function rpcVaultUpsert(auth, binding, encrypted, browserId, update
     throw new Error(`vault upsert v2 ${versionedRes.status}: ${parseApiErrorBody(versionedText)}`);
   }
 
-  const url = `${auth.supabase_url}/rest/v1/rpc/note_vault_upsert`;
-  const res = await fetch(url, {
+  const url = `${baseUrl}/rest/v1/rpc/note_vault_upsert`;
+  const res = await fetchWithSupabaseMirrorFailover(url, {
     method: "POST",
     headers: rpcHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(body),
@@ -158,8 +160,9 @@ export async function rpcVaultFetch(auth, binding) {
     p_domain: binding.domain,
     p_pass: vaultPassphrase(binding) || null,
   };
-  const permissionUrl = `${auth.supabase_url}/rest/v1/rpc/note_vault_fetch_v3`;
-  const permissionRes = await fetch(permissionUrl, {
+  const baseUrl = normalizeSupabaseOrigin(auth.supabase_url);
+  const permissionUrl = `${baseUrl}/rest/v1/rpc/note_vault_fetch_v3`;
+  const permissionRes = await fetchWithSupabaseMirrorFailover(permissionUrl, {
     method: "POST",
     headers: userHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(body),
@@ -170,8 +173,8 @@ export async function rpcVaultFetch(auth, binding) {
     throw new Error(`vault fetch v3 ${permissionRes.status}: ${parseApiErrorBody(permissionText)}`);
   }
 
-  const versionedUrl = `${auth.supabase_url}/rest/v1/rpc/note_vault_fetch_v2`;
-  const versionedRes = await fetch(versionedUrl, {
+  const versionedUrl = `${baseUrl}/rest/v1/rpc/note_vault_fetch_v2`;
+  const versionedRes = await fetchWithSupabaseMirrorFailover(versionedUrl, {
     method: "POST",
     headers: rpcHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(body),
@@ -182,8 +185,8 @@ export async function rpcVaultFetch(auth, binding) {
     throw new Error(`vault fetch v2 ${versionedRes.status}: ${parseApiErrorBody(versionedText)}`);
   }
 
-  const url = `${auth.supabase_url}/rest/v1/rpc/note_vault_fetch`;
-  const res = await fetch(url, {
+  const url = `${baseUrl}/rest/v1/rpc/note_vault_fetch`;
+  const res = await fetchWithSupabaseMirrorFailover(url, {
     method: "POST",
     headers: rpcHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(body),
@@ -687,10 +690,8 @@ const NOTE_SYNCED_AT_CHUNK = 40;
 const E0001_FETCH_TIMEOUT_MS = 8000;
 
 async function fetchTextWithTimeout(url, options = {}, timeoutMs = E0001_FETCH_TIMEOUT_MS) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { ...options, signal: ctrl.signal });
+    const res = await fetchWithSupabaseMirrorFailover(url, options, { timeoutMs });
     const text = await res.text();
     return { res, text };
   } catch (err) {
@@ -698,8 +699,6 @@ async function fetchTextWithTimeout(url, options = {}, timeoutMs = E0001_FETCH_T
       throw new Error("AUTH_TIMEOUT:fetch");
     }
     throw err;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

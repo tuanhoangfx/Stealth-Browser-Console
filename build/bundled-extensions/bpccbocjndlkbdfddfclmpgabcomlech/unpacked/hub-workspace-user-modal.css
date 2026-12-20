@@ -1,0 +1,569 @@
+/* E0001 overlay only. Chrome = Hub User Detail SSOT — do not restyle TOC/fields/footer. */
+@import "./hub-vanilla/styles/hub-modal.css";
+@import "./hub-vanilla/styles/hub-account-detail-modal.css";
+@import "./hub-vanilla/styles/hub-adm-copy-value-badge.css";
+@import "./hub-vanilla/styles/hub-adm-detail-copy-action.css";
+@import "./hub-vanilla/styles/hub-fields.css";
+@import "./hub-vanilla/styles/hub-scrollbar.css";
+@import "./hub-vanilla/styles/hub-table-pager.css";
+
+.hub-workspace-user-modal[hidden] {
+  display: none !important;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hub-workspace-user-modal.modal-backdrop--tool-detail {
+  --app-sidebar-width: 0px;
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: rgba(6, 8, 14, 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+body.hub-modal-open {
+  overflow: hidden;
+}
+
+.hub-workspace-user-modal .hub-modal-frame {
+  align-self: center;
+  height: auto;
+}
+
+/* Vanilla port of HubTocSectionNav.tsx item/label utilities (no Tailwind in MV3). */
+.hub-toc-nav__item {
+  display: block;
+  width: 100%;
+  min-height: var(--overview-toc-row-h, 2rem);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.hub-toc-nav__label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+  overflow: hidden;
+  border-radius: 0.5rem;
+  padding: 0.25rem 0.5rem;
+}
+
+.hub-toc-nav__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Extract: packages/hub-ui/src/styles/hub-users-table.css — ADM label glyphs. */
+.hub-users-th-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--hub-inline-gap-comfort, 6px);
+  white-space: nowrap;
+}
+
+.hub-users-th-label--start {
+  justify-content: flex-start;
+}
+
+.hub-users-th-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.hub-users-th-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0.95;
+}
+
+.hub-users-th-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hub-inline-gap-name {
+  gap: var(--hub-inline-gap-name, 8px);
+}
+
+/* Vanilla port of HubCopyBadge.tsx chip chrome. */
+.hub-copy-badge {
+  display: inline-flex;
+  max-width: 100%;
+  height: var(--hub-metric-badge-h, 1.35rem);
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.375rem;
+  border-radius: 0.375rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.hub-copy-badge:hover {
+  border-color: rgba(129, 140, 248, 0.3);
+  background: rgba(99, 102, 241, 0.1);
+  color: rgb(199, 210, 254);
+}
+
+.hub-workspace-user-avatar {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex-shrink: 0;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(165, 180, 252, 0.3);
+  background: rgba(99, 102, 241, 0.25);
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1;
+  color: rgb(238, 242, 255);
+}
+
+.user-access-modal__header-login {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
+    monospace;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.hub-settings-modal .user-access-modal__header {
+  display: flex;
+  align-items: center;
+}
+
+.hub-settings-modal .user-access-modal__header-main {
+  max-width: none;
+  flex: 1 1 auto;
+}
+
+.hub-workspace-user-modal .ui-icon > svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+
+.hub-search-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.hub-search-field__glyph {
+  pointer-events: none;
+  position: absolute;
+  left: 0.75rem;
+  top: 50%;
+  z-index: 1;
+  transform: translateY(-50%);
+  color: var(--muted);
+  display: inline-flex;
+}
+
+.hub-search-field input.field {
+  width: 100%;
+  min-width: 0;
+  height: var(--hub-control-h, 26px);
+  padding-left: 31px;
+  padding-right: 12px;
+  font-size: var(--hub-table-body-size, 12px);
+}
+
+.hub-adm-click-edit__input {
+  width: 100%;
+  min-width: 0;
+}
+
+.hub-chrome-brand-icon-bare {
+  width: 12px;
+  height: 12px;
+  object-fit: contain;
+}
+
+.hub-user-status-copy {
+  margin: 0.5rem 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.hub-user-role-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.hub-workspace-user-avatar {
+  overflow: hidden;
+}
+
+.hub-workspace-user-avatar__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.hub-crm-detail-toc-rail .hub-tool-detail-rail__body {
+  padding: 0.35rem;
+}
+
+/* Never squeeze Log message text into 1-char vertical columns inside narrow Log rail */
+.hub-workspace-user-modal .hub-adm-rail--log .twofa-adm-log-row__head {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.14rem;
+}
+
+.hub-workspace-user-modal .hub-adm-rail--log .twofa-adm-log-row__action {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+}
+
+.hub-workspace-user-modal .hub-adm-rail--log .twofa-adm-log-row__msg {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-height: 1.32;
+}
+
+/* Status dots matching packages/hub-ui HubAdmPlainRelativeTime + hub-users-table.css SSOT */
+.hub-adm-plain-time {
+  display: inline-flex;
+  align-items: center;
+}
+
+.hub-users-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.hub-users-status-dot {
+  position: relative;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.hub-users-status-dot--age-fresh { background: #10b981; }
+.hub-users-status-dot--age-recent { background: #f43f5e; }
+.hub-users-status-dot--age-aging { background: #f59e0b; }
+.hub-users-status-dot--age-days { background: #3b82f6; }
+.hub-users-status-dot--age-week { background: #f97316; }
+.hub-users-status-dot--age-stale { background: #64748b; }
+
+.hub-adm-inline-field__value .hub-adm-click-edit {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.hub-adm-trailing-action[hidden] {
+  display: none !important;
+}
+
+.hub-adm-trailing-action .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.hub-users-th-brand-icon {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.hub-users-th-icon .ui-icon,
+.hub-toc-nav__icon .ui-icon,
+.hub-copy-badge__icon .ui-icon,
+.hub-tool-detail-panel__head-icon .ui-icon,
+.hub-tool-detail-rail__head-icon .ui-icon,
+.hub-search-field__glyph .ui-icon,
+.hub-user-role-value .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* P0005 Layout 3 SSOT parity: proportional CTA footer + comfortable desktop label column */
+.hub-workspace-user-modal .modal-shell.hub-tool-detail-modal.hub-account-detail-modal {
+  --hub-adm-label-w: 6.95rem;
+  --hub-inline-gap-name: 5px;
+}
+
+.hub-workspace-user-modal .hub-tool-detail-modal__footer :is(.hub-tool-detail-modal__confirm, .hub-tool-detail-modal__secondary) {
+  min-width: 9.25rem;
+  min-height: 2.25rem;
+  padding: 0.45rem 0.95rem;
+  border-radius: 11px;
+  font-size: 0.85rem;
+  gap: 0.42rem;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.32);
+}
+
+.hub-workspace-user-modal .hub-tool-detail-modal__footer :is(.hub-tool-detail-modal__confirm, .hub-tool-detail-modal__secondary) .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.text-violet-300 { color: #c4b5fd; }
+.text-sky-300 { color: #7dd3fc; }
+.text-amber-300 { color: #fcd34d; }
+.text-emerald-300 { color: #6ee7b7; }
+.text-cyan-300 { color: #67e8f9; }
+.text-blue-300 { color: #93c5fd; }
+
+/* Popup viewport is 800×600 (Chromium max popup) — match Layout 3 SSOT % (~80% W × 73.6% H). */
+@media (max-width: 819.98px) {
+  .hub-workspace-user-modal .hub-modal-frame:has(> .modal-shell.hub-tool-detail-modal:not(.hub-tool-detail-modal--fit)) {
+    width: min(88rem, 80vw);
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal {
+    --hub-modal-max-vh: 73.6vh;
+    --hub-adm-toc-w: 7.65rem;
+    --overview-toc-w: var(--hub-adm-toc-w);
+    --hub-tool-detail-rail-w: 7.2rem;
+    --hub-adm-label-w: 6.55rem;
+    --hub-adm-field-gap: 0.2rem;
+    --hub-adm-type-size: 11px;
+    --hub-adm-type-line: 1.25;
+    --hub-adm-value-h: 19px;
+    --hub-control-h: 19px;
+    --hub-table-body-size: 11px;
+    --hub-account-detail-columns-gap: 0.36rem;
+    --hub-account-detail-frame-gap: var(--hub-account-detail-columns-gap);
+    height: min(var(--hub-modal-max-h, 768px), var(--hub-modal-max-vh));
+    min-height: 0;
+    max-height: min(var(--hub-modal-max-h, 768px), var(--hub-modal-max-vh));
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-workspace-user-avatar {
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 0.5rem;
+    font-size: 0.72rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .user-access-modal__header-name {
+    line-height: 1.25;
+    font-size: 12px;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-toc-nav__item {
+    min-height: 1.4rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-toc-nav__label {
+    padding: 0.12rem 0.28rem;
+    gap: 0.24rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-tool-detail-modal__layout {
+    padding: 0.36rem;
+    gap: 0.36rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    :is(.hub-tool-detail-panel__head, .hub-tool-detail-rail__head) {
+    padding: 0.24rem 0.44rem;
+    min-height: 0;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    :is(.hub-tool-detail-panel__body, .hub-tool-detail-rail__body) {
+    padding: 0.28rem 0.36rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-crm-detail-toc-rail
+    .hub-tool-detail-rail__body {
+    padding: 0.22rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-account-detail-modal__rail {
+    gap: 0.36rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-account-detail-modal__main-scroll {
+    scrollbar-gutter: auto;
+    gap: 0.22rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-adm-credentials-stack {
+    gap: 0.22rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-adm-section-block {
+    padding: 0.22rem 0.38rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-adm-section-block__rows {
+    gap: 0.16rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-adm-section-block > .hub-adm-section-label + .hub-adm-section-block__rows {
+    margin-top: 0.15rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-adm-form-row {
+    row-gap: 0.16rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    :is(.hub-adm-inline-field, .hub-adm-click-edit, .hub-adm-readonly-value) {
+    min-height: 18px;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-user-status-copy {
+    margin-top: 0.12rem;
+    font-size: 10.5px;
+    line-height: 1.3;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .user-access-modal__header:has(.user-access-modal__header-center) {
+    padding: 0.34rem 0.55rem;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) minmax(8rem, 13.5rem) minmax(0, 1fr);
+    grid-template-rows: auto;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .user-access-modal__header:has(.user-access-modal__header-center)
+    .user-access-modal__header-main {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .user-access-modal__header:has(.user-access-modal__header-center)
+    .user-access-modal__header-center {
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
+    max-width: 13.5rem;
+    justify-self: center;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    .hub-tool-detail-modal__footer-inner {
+    padding: 0.36rem 0.55rem 0.42rem;
+    gap: 0.45rem;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    :is(.hub-tool-detail-modal__confirm, .hub-tool-detail-modal__secondary) {
+    min-width: 6.25rem;
+    min-height: 1.8rem;
+    padding: 0.26rem 0.72rem;
+    border-radius: 9px;
+    font-size: 11px;
+  }
+
+  .hub-workspace-user-modal
+    .modal-shell.hub-tool-detail-modal.hub-account-detail-modal
+    a.hub-adm-trailing-action {
+    width: 1.15rem;
+    height: 1.15rem;
+  }
+}
+
+/* Extension 800×600 popup: 2-col ADM grid keeps label + value balanced without 3-col value crush. */
+@media (max-width: 1023px) {
+  .hub-workspace-user-modal
+    :is(.hub-account-detail-modal, .hub-add-modal)
+    .hub-adm-form-row--aligned:not(.hub-adm-form-row--single),
+  .hub-workspace-user-modal
+    :is(.hub-account-detail-modal, .hub-add-modal)
+    .hub-adm-meta-row.hub-adm-form-row--aligned {
+    grid-template-columns:
+      var(--hub-adm-label-w) minmax(0, 1fr)
+      var(--hub-adm-label-w) minmax(0, 1fr);
+  }
+
+  .hub-workspace-user-modal
+    :is(.hub-account-detail-modal, .hub-add-modal)
+    :is(.hub-adm-meta-row, #hub-user-credentials)
+    .hub-adm-form-row--aligned
+    > .hub-adm-inline-field:last-child
+    > .hub-adm-inline-field__value,
+  .hub-workspace-user-modal
+    :is(.hub-account-detail-modal, .hub-add-modal)
+    .hub-adm-meta-row.hub-adm-form-row--aligned
+    > .hub-adm-inline-field:last-child
+    > .hub-adm-inline-field__value {
+    grid-column: 2 / -1;
+  }
+}

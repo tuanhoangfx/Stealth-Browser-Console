@@ -447,7 +447,7 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
     }
 
     // Mobile Stealth Bridge direct fallback on :6003 / :6004 (`📱 Android` tab in P0003)
-    if (urlPath.startsWith("/api/mobile-stealth/")) {
+    if (urlPath.startsWith("/api/mobile-stealth/") || urlPath === "/api/android-vault/slot-labels") {
       try {
         if (req.method === "GET" && urlPath === "/api/mobile-stealth/execution-board") {
           return sendJson(res, 200, collectMobileFarmExecutionBoard());
@@ -468,7 +468,7 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
           }
           return sendJson(res, out?.ok ? 200 : 400, out);
         }
-        if (urlPath === "/api/mobile-stealth/slot-labels") {
+        if (urlPath === "/api/mobile-stealth/slot-labels" || urlPath === "/api/android-vault/slot-labels") {
           if (req.method === "GET") {
             const enrichVault = query.get("enrichVault") !== "0";
             const out = await getS9SlotLabels({ enrichVault });

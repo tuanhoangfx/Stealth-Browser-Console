@@ -30,7 +30,32 @@ const {
 const {
   toPersonalMirrorCode100xx,
 } = require("../lib/agent-personal-mirror-100xx.cjs");
+const fs = require("node:fs");
 const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
+const {
+  resolveWorkspaceFilePath,
+  importWorkspaceModule,
+} = require("../lib/workspace-module-resolve.cjs");
+
+async function invokeWorkspaceModuleRoute(ctx, send, relParts, exportName, buildArgs) {
+  try {
+    const mod = await importWorkspaceModule(relParts);
+    if (!mod || typeof mod[exportName] !== "function") {
+      return send.json(ctx.res, 500, {
+        ok: false,
+        error: `${relParts[relParts.length - 1]} (${exportName}) not found in workspace`,
+      });
+    }
+    const arg = typeof buildArgs === "function" ? buildArgs(ctx) : ctx.body || {};
+    const out = await mod[exportName](arg);
+    return send.json(ctx.res, 200, out);
+  } catch (err) {
+    return send.json(ctx.res, 500, {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
 
 function normalizeProfileCodeToken(raw) {
   const digits = String(raw || "").replace(/\D/g, "");
@@ -282,27 +307,132 @@ function buildProfileRoutes(deps) {
       },
     },
     {
+      id: "profiles.transfer-service-cookies",
+      method: "POST",
+      pattern: /^\/api\/(?:stealth\/)?profiles\/transfer-service-cookies$/,
+      async handler(ctx) {
+        try {
+          const { transferServiceCookiesBetweenProfiles } = require("../lib/profile-cookie-transfer.cjs");
+          const workerSessions = await refreshWorkerSessionsSnapshot().catch(() => []);
+          const localRunningRows =
+            (typeof sessionManager.listRunning === "function" ? sessionManager.listRunning() : []) || [];
+          const runningRows = mergeTaskbarHeadedRows(
+            mergeLocalAndWorkerSessions(localRunningRows, workerSessions),
+          );
+          const runningById = new Map();
+          for (const r of runningRows) {
+            const rid = String(r?.id || r?.profileId || "").trim();
+            if (!rid) continue;
+            const prev = runningById.get(rid);
+            if (!prev || (r.headless !== true && r.shadowLane !== true)) {
+              runningById.set(rid, r);
+            }
+          }
+          const out = transferServiceCookiesBetweenProfiles({
+            fromBrowser: ctx.body?.fromBrowser || ctx.body?.fromProfile || "",
+            toBrowser: ctx.body?.toBrowser || ctx.body?.toProfile || "",
+            service: ctx.body?.service || "Gmail",
+            expectedAccount: ctx.body?.expectedAccount || ctx.body?.email || "",
+            profileService,
+            userDataRoot,
+            runningById,
+          });
+          return send.json(ctx.res, 200, out);
+        } catch (err) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
+    },
+    {
       id: "profiles.run-account-automation",
       method: "POST",
       pattern: /^\/api\/(?:stealth\/)?profiles\/run-account-automation$/,
+      handler: (ctx) =>
+        invokeWorkspaceModuleRoute(
+          ctx,
+          send,
+          ["P0002-Social-Hub", "server", "stealth-cdp", "00-core", "04-firebase-idp-and-automation-task.mjs"],
+          "runSingleAccountAutomationTask",
+        ),
+    },
+    {
+      id: "profiles.biometric-vault.get",
+      method: "GET",
+      pattern: /^\/api\/(?:stealth\/)?biometric-vault$/,
+      handler: (ctx) =>
+        invokeWorkspaceModuleRoute(
+          ctx,
+          send,
+          ["P0002-Social-Hub", "server", "stealth-cdp", "04-ai-creative", "05-282-harvest-and-biometric-id-card.mjs"],
+          "syncAndLoadProfileBiometricVault",
+          (reqCtx) => ({
+            forceRefresh: (reqCtx.query || new URLSearchParams()).get("refresh") === "1",
+          }),
+        ),
+    },
+    {
+      id: "profiles.biometric-vault.sync",
+      method: "POST",
+      pattern: /^\/api\/(?:stealth\/)?biometric-vault\/sync$/,
+      handler: (ctx) =>
+        invokeWorkspaceModuleRoute(
+          ctx,
+          send,
+          ["P0002-Social-Hub", "server", "stealth-cdp", "04-ai-creative", "05-282-harvest-and-biometric-id-card.mjs"],
+          "syncAndLoadProfileBiometricVault",
+          () => ({ forceRefresh: true }),
+        ),
+    },
+    {
+      id: "profiles.reset-fb-password-via-mail",
+      method: "POST",
+      pattern: /^\/api\/(?:stealth\/)?reset-fb-password-via-mail$/,
+      handler: (ctx) =>
+        invokeWorkspaceModuleRoute(
+          ctx,
+          send,
+          ["P0002-Social-Hub", "server", "stealth-cdp", "05-google-family", "01-discord-and-fb-password-reset.mjs"],
+          "resetFacebookPasswordViaSameBrowserMail",
+          (reqCtx) => {
+            const body = reqCtx.body || {};
+            return {
+              codes: Array.isArray(body.codes) ? body.codes : [],
+              maxAccounts: body.maxAccounts || 8,
+              concurrency: Math.min(3, Number(body.concurrency) || 2),
+              runLive: Boolean(body.runLive),
+            };
+          },
+        ),
+    },
+    {
+      id: "profiles.checkpoint-screenshot",
+      method: "GET",
+      pattern: /^\/api\/checkpoints\/([^/]+)$/,
       async handler(ctx) {
         try {
-          const { importWorkspaceModule } = require("../lib/workspace-module-resolve.cjs");
-          const mod = await importWorkspaceModule([
-            "P0002-Social-Hub",
-            "server",
-            "stealth-cdp",
-            "00-core",
-            "04-firebase-idp-and-automation-task.mjs",
-          ]);
-          if (!mod || typeof mod.runSingleAccountAutomationTask !== "function") {
-            return send.json(ctx.res, 500, {
-              ok: false,
-              error: "04-firebase-idp-and-automation-task.mjs not found in workspace",
-            });
+          const rawFile = decodeURIComponent(ctx.params?.[1] || "").trim();
+          if (!/^checkpoint-[a-zA-Z0-9._-]+\.png$/i.test(rawFile)) {
+            return send.json(ctx.res, 400, { ok: false, error: "Invalid checkpoint screenshot filename." });
           }
-          const out = await mod.runSingleAccountAutomationTask(ctx.body || {});
-          return send.json(ctx.res, 200, out);
+          const filePath = resolveWorkspaceFilePath(["P0002-Social-Hub", "data", "checkpoints", rawFile]);
+          if (!filePath) {
+            return send.json(ctx.res, 404, { ok: false, error: "Checkpoint screenshot not found." });
+          }
+          const buf = fs.readFileSync(filePath);
+          if (ctx.res && typeof ctx.res.writeHead === "function") {
+            ctx.res.writeHead(200, {
+              "Content-Type": "image/png",
+              "Access-Control-Allow-Origin": "*",
+              "Cache-Control": "public, max-age=3600",
+              "Content-Length": buf.length,
+            });
+            ctx.res.end(buf);
+            return;
+          }
+          return send.json(ctx.res, 200, { ok: true, filePath, size: buf.length });
         } catch (err) {
           return send.json(ctx.res, 500, {
             ok: false,

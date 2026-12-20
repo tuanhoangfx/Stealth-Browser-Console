@@ -8,13 +8,9 @@ const DEFAULT_HUB_AUTH_DIAGNOSE_CHANNEL = "hubAuth:diagnose";
 
 const ALLOWED_HUB_AUTH_HOSTS = new Set([
   "hub-api.infi28.com",
-  "hub-api.infi.io.vn",
   "api.infi28.com",
-  "api.infi.io.vn",
   "sb-api.infi28.com",
-  "sb-api.infi.io.vn",
   "infi28.com",
-  "infi.io.vn",
 ]);
 
 const TRANSIENT_GATEWAY_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
@@ -51,19 +47,8 @@ function buildRelayCandidateUrls(rawUrl) {
 
   add(parsed.toString());
 
-  if (host.endsWith(".infi28.com")) {
-    const ioHost = host.replace(/\.infi28\.com$/, ".infi.io.vn");
-    add(`https://${ioHost}${pathAndQuery}`);
+  if (host.endsWith(".infi28.com") || host === "infi28.com") {
     add(`https://hub.czpgo.workers.dev/__infi_proxy/${host}${pathAndQuery}`);
-  } else if (host.endsWith(".infi.io.vn")) {
-    const comHost = host.replace(/\.infi\.io\.vn$/, ".infi28.com");
-    add(`https://${comHost}${pathAndQuery}`);
-    add(`https://hub.czpgo.workers.dev/__infi_proxy/${comHost}${pathAndQuery}`);
-  } else if (host === "infi28.com" || host === "infi.io.vn") {
-    const comHost = "infi28.com";
-    const ioHost = "infi.io.vn";
-    add(`https://${host === comHost ? ioHost : comHost}${pathAndQuery}`);
-    add(`https://hub.czpgo.workers.dev/__infi_proxy/${comHost}${pathAndQuery}`);
   } else if (/\.czpgo\.workers\.dev$/.test(host) && parsed.pathname.startsWith("/__infi_proxy/")) {
     const rest = parsed.pathname.slice("/__infi_proxy/".length);
     const slashIdx = rest.indexOf("/");
@@ -71,9 +56,6 @@ function buildRelayCandidateUrls(rawUrl) {
     const proxiedPath = `${slashIdx >= 0 ? rest.slice(slashIdx) : "/"}${parsed.search}`;
     if (isAllowedHubAuthHost(proxiedHost)) {
       add(`https://${proxiedHost}${proxiedPath}`);
-      if (proxiedHost.endsWith(".infi28.com")) {
-        add(`https://${proxiedHost.replace(/\.infi28\.com$/, ".infi.io.vn")}${proxiedPath}`);
-      }
     }
   }
 

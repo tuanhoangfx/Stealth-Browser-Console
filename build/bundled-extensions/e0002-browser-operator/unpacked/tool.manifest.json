@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "code": "E0002",
+  "id": "browser-operator",
+  "aliases": [
+    "E0002",
+    "E0002-browser-operator"
+  ],
+  "name": "E0002 Browser Operator",
+  "type": "Extension",
+  "category": "Extension",
+  "owner": "Extension",
+  "status": "Active",
+  "icon": "icons/e0002.svg",
+  "summary": "Chrome MV3 extension that approves Muse scan sends to Group Feed, joins Facebook groups, and operates Facebook 2FA/Captcha challenges.",
+  "stack": [
+    "Chrome Extension",
+    "Manifest V3",
+    "JavaScript"
+  ],
+  "commands": {
+    "install": "Stealth loads this unpacked extension on profile launch"
+  },
+  "deployTarget": "local",
+  "docs": {
+    "readme": "README.md",
+    "changelog": "CHANGELOG.md",
+    "chromeManifest": "manifest.json"
+  },
+  "github": {
+    "repo": "tuanhoangfx/E0002-browser-operator",
+    "branch": "main",
+    "manifestPath": "tool.manifest.json"
+  },
+  "health": {
+    "status": "Active",
+    "note": "CWS published v0.1.56 — bpccbocjndlkbdfddfclmpgabcomlech"
+  },
+  "release": {
+    "version": "0.1.57",
+    "readiness": [
+      "manifest-v3",
+      "operator-cdp-contract",
+      "captcha-solver-bridge",
+      "stealth-stage-sync"
+    ],
+    "latestPublished": {
+      "tag": "v0.1.44",
+      "url": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/tag/v0.1.44",
+      "publishedAt": "2026-12-17T05:37:07.220Z",
+      "asset": {
+        "name": "E0002-browser-operator-v0.1.56.zip",
+        "downloadUrl": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/download/v0.1.56/E0002-browser-operator-v0.1.56.zip",
+        "size": 423925,
+        "sha256": "64f09b1cde03a76bd2e7225c15999a5e4acf71300a097b0426e71093b6f8819f"
+      }
+    }
+  },
+  "urls": {
+    "local": "chrome://extensions",
+    "app": "https://github.com/tuanhoangfx/E0002-browser-operator/releases",
+    "appLocal": "http://127.0.0.1:5175",
+    "chromeWebStore": "https://chromewebstore.google.com/detail/e0002-browser-operator/bpccbocjndlkbdfddfclmpgabcomlech?hl=vi",
+    "chromeWebStoreId": "bpccbocjndlkbdfddfclmpgabcomlech",
+    "chromeWebStorePublisherId": "2a7913fe-ce44-44df-817f-c62be3f9cef2",
+    "privacyPolicy": "https://databox.infi28.com/e0002-privacy.html"
+  },
+  "manifestUpdatedAt": "2026-12-20T10:07:10.363Z",
+  "versions": {
+    "current": "0.1.57",
+    "latestPublished": "0.1.44"
+  },
+  "ship": {
+    "schemaVersion": 1,
+    "fastPath": "Push",
+    "releasePath": "Release",
+    "deployTarget": "local",
+    "playbook": "Tool/docs/playbooks/release-fast-path.md",
+    "script": "powershell -File E:\\Dev\\Tool\\scripts\\ship-product.ps1",
+    "preShip": [
+      "check-version-sync"
+    ],
+    "preShipCommands": {
+      "check-version-sync": "node E:\\Dev\\Tool\\scripts\\check-version-sync.mjs --product-root . --no-warn-published"
+    },
+    "syncedAt": "2026-10-28T14:11:22.665Z"
+  },
+  "chromeWebStore": {
+    "listingStatus": "published",
+    "visibility": "public",
+    "submittedAt": "2026-12-18",
+    "lastStatusAt": "2026-12-20T10:06:22.356Z",
+    "submittedVersion": "0.1.56",
+    "submittedState": "PENDING_REVIEW",
+    "publishedVersion": "0.1.56"
+  }
+}

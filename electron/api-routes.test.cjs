@@ -1009,8 +1009,37 @@ function test(name, fn) {
 
       const waitingBatchRoute = routes.find((r) => r.id === "profiles.waiting-batch");
       const automationRoute = routes.find((r) => r.id === "profiles.run-account-automation");
+      const biometricGetRoute = routes.find((r) => r.id === "profiles.biometric-vault.get");
+      const biometricSyncRoute = routes.find((r) => r.id === "profiles.biometric-vault.sync");
+      const fbResetRoute = routes.find((r) => r.id === "profiles.reset-fb-password-via-mail");
+      const checkpointShotRoute = routes.find((r) => r.id === "profiles.checkpoint-screenshot");
       assert.ok(waitingBatchRoute);
       assert.ok(automationRoute);
+      assert.ok(biometricGetRoute);
+      assert.ok(biometricSyncRoute);
+      assert.ok(fbResetRoute);
+      assert.ok(checkpointShotRoute);
+
+      assert.strictEqual(biometricGetRoute.pattern.test("/api/stealth/biometric-vault"), true);
+      assert.strictEqual(biometricSyncRoute.pattern.test("/api/stealth/biometric-vault/sync"), true);
+      assert.strictEqual(fbResetRoute.pattern.test("/api/stealth/reset-fb-password-via-mail"), true);
+      assert.strictEqual(checkpointShotRoute.pattern.test("/api/checkpoints/checkpoint-0049-282.png"), true);
+      const badShotRes = await checkpointShotRoute.handler({
+        params: ["/api/checkpoints/bad.txt", "bad.txt"],
+        query: new URLSearchParams(),
+        res: {},
+        req: { headers: {} },
+        body: null,
+      });
+      assert.strictEqual(badShotRes.code, 400);
+      const missingShotRes = await checkpointShotRoute.handler({
+        params: ["/api/checkpoints/checkpoint-nonexistent-999999.png", "checkpoint-nonexistent-999999.png"],
+        query: new URLSearchParams(),
+        res: {},
+        req: { headers: {} },
+        body: null,
+      });
+      assert.strictEqual(missingShotRes.code, 404);
 
       const batchHttpRes = await waitingBatchRoute.handler({
         params: [],

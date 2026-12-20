@@ -9,6 +9,7 @@ import {
 import { Puzzle, Trash2 } from "lucide-react";
 import {
   fetchExtensionsStatus,
+  healExtensionServiceWorkers,
   installStoreExtension,
   listProfiles,
   reloadOpenProfilesExtensions,
@@ -210,6 +211,26 @@ export const SystemExtensionsPage = memo(function SystemExtensionsPage({
     }
   }, [pushToast]);
 
+  const onHealSw = useCallback(async () => {
+    setBusy(true);
+    setJobLabel("Inspecting open headed profiles and healing dead MV3 Service Workers…");
+    try {
+      const result = await healExtensionServiceWorkers({ force: true });
+      const message =
+        result.healedCount > 0
+          ? `Healed ${result.healedCount} MV3 Service Worker(s) across ${result.inspectedCount} open headed profile(s).`
+          : `Checked ${result.inspectedCount} open headed profile(s) — 0 dead Service Workers found.`;
+      setJobLabel(message);
+      pushToast(message, "success");
+      await refresh();
+    } catch (err) {
+      setJobLabel(null);
+      pushToast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  }, [pushToast, refresh]);
+
   const onDeleteSelected = useCallback(async () => {
     if (!selectedExtensions.length) return;
     setBusy(true);
@@ -283,6 +304,7 @@ export const SystemExtensionsPage = memo(function SystemExtensionsPage({
         onOpenInstall={openInstall}
         onDeleteSelected={openDeleteSelected}
         onReloadOpenProfiles={() => void onReloadOpenProfiles()}
+        onHealSw={() => void onHealSw()}
         headerActions={headerActions}
         centerStats={centerStats}
         kpis={kpis}

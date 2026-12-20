@@ -1045,10 +1045,66 @@ async function verifyInstagramCookiesLiveViaHttp(cookies = [], timeoutMs = 4500,
   }
 }
 
+async function fetchClaudeRestrictedAppealState(cookieHeader, timeoutMs = 3500, fetchFn = fetch) {
+  const hdrs = {
+    cookie: cookieHeader,
+    accept: "application/json",
+    "user-agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  };
+  const subTimeout = Math.min(timeoutMs, 3500);
+  const [appealRes, standingRes] = await Promise.all([
+    fetchFn("https://claude.ai/api/account/current_appeal", {
+      method: "GET",
+      headers: hdrs,
+      signal: AbortSignal.timeout(subTimeout),
+    }).catch(() => null),
+    fetchFn("https://claude.ai/api/account/standing", {
+      method: "GET",
+      headers: hdrs,
+      signal: AbortSignal.timeout(subTimeout),
+    }).catch(() => null),
+  ]);
+  const appealData = appealRes?.ok ? await appealRes.json().catch(() => null) : null;
+  const standingData = standingRes?.ok ? await standingRes.json().catch(() => null) : null;
+  const appealStatus = String(appealData?.status || "").trim().toLowerCase();
+  const tsRef = String(standingData?.ts_reference || "").trim();
+  const isOpenAppeal =
+    /^(open|pending|submitted|in_review|reviewing)$/i.test(appealStatus) &&
+    standingData?.restored_by_appeal !== true;
+  if (isOpenAppeal) {
+    return {
+      appealSubmitted: true,
+      appealRejected: false,
+      appealStatus,
+      appealCreatedAt: String(appealData?.created_at || "").trim() || null,
+      tsReference: tsRef || null,
+    };
+  }
+  const isRejectedAppeal =
+    /^(rejected|denied|closed|dismissed|declined)$/i.test(appealStatus) &&
+    standingData?.restored_by_appeal !== true;
+  if (isRejectedAppeal) {
+    return {
+      appealSubmitted: false,
+      appealRejected: true,
+      appealStatus,
+      appealCreatedAt: String(appealData?.created_at || "").trim() || null,
+      tsReference: tsRef || null,
+    };
+  }
+  return {
+    appealSubmitted: false,
+    appealRejected: false,
+    tsReference: tsRef || null,
+  };
+}
+
 /**
  * Verifies `.claude.ai` `sessionKey` cookie against `https://claude.ai/api/organizations`:
  * - `200 OK` with `[{ uuid }]` -> `{ ok: true, loggedIn: true, resultCode: "claude_api_organizations", claudeOrgUuid }`
- * - `403 account_banned` -> `{ ok: true, loggedIn: false, banned: true, restricted: true, status: "not_logged_in", rowStatus: "disable", resultCode: "account_disabled_banned" }`
+ * - `403 account_banned` + `/api/account/current_appeal` `status="open"` -> `{ ok: true, loggedIn: false, banned: true, restricted: true, appealSubmitted: true, status: "challenged", rowStatus: "appeal", resultCode: "disabled_appeal_submitted" }`
+ * - `403 account_banned` (no open appeal) -> `{ ok: true, loggedIn: false, banned: true, restricted: true, status: "challenged", rowStatus: "disable", resultCode: "account_disabled_banned" }`
  * - `401/403 account_session_invalid` -> `{ ok: true, loggedIn: false, expired: true, status: "not_logged_in", resultCode: "login_page" }`
  */
 async function verifyClaudeCookiesLiveViaHttp(cookies = [], timeoutMs = 4500, fetchFn = fetch) {
@@ -1087,12 +1143,46 @@ async function verifyClaudeCookiesLiveViaHttp(cookies = [], timeoutMs = 4500, fe
             /trust_and_safety|banned|suspended|disabled/i.test(String(o.api_disabled_reason || "")),
         );
       if (allOrgsTrustSafetyDisabled) {
+        const appealProbe = await fetchClaudeRestrictedAppealState(cookieHeader, timeoutMs, fetchFn);
+        if (appealProbe.appealSubmitted) {
+          return {
+            ok: true,
+            loggedIn: false,
+            banned: true,
+            restricted: true,
+            appealSubmitted: true,
+            tsReference: appealProbe.tsReference,
+            appealCreatedAt: appealProbe.appealCreatedAt,
+            status: "challenged",
+            rowStatus: "appeal",
+            resultCode: "disabled_appeal_submitted",
+            evidence: `Claude:disabled_appeal_submitted (/api/account/current_appeal status=${appealProbe.appealStatus}${appealProbe.tsReference ? ` · ${appealProbe.tsReference}` : ""})`,
+            note: `We got your request (https://claude.ai/restricted · appeal ${appealProbe.appealStatus}${appealProbe.tsReference ? ` · ${appealProbe.tsReference}` : ""})`,
+          };
+        }
+        if (appealProbe.appealRejected) {
+          return {
+            ok: true,
+            loggedIn: false,
+            banned: true,
+            restricted: true,
+            appealRejected: true,
+            appealStatus: appealProbe.appealStatus,
+            ...(appealProbe.tsReference ? { tsReference: appealProbe.tsReference } : {}),
+            status: "challenged",
+            rowStatus: "disable",
+            resultCode: "appeal_rejected",
+            evidence: `Claude:appeal_rejected (/api/account/current_appeal status=${appealProbe.appealStatus}${appealProbe.tsReference ? ` · ${appealProbe.tsReference}` : ""})`,
+            note: `Your account will remain closed (https://claude.ai/restricted · appeal ${appealProbe.appealStatus}${appealProbe.tsReference ? ` · ${appealProbe.tsReference}` : ""})`,
+          };
+        }
         return {
           ok: true,
           loggedIn: false,
           banned: true,
           restricted: true,
-          status: "not_logged_in",
+          ...(appealProbe.tsReference ? { tsReference: appealProbe.tsReference } : {}),
+          status: "challenged",
           rowStatus: "disable",
           resultCode: "account_disabled_banned",
           evidence: "Claude:account_disabled_banned (/api/organizations trust_and_safety disabled)",
@@ -1151,12 +1241,46 @@ async function verifyClaudeCookiesLiveViaHttp(cookies = [], timeoutMs = 4500, fe
         errCode.includes("disabled") ||
         errCode.includes("suspended"))
     ) {
+      const appealProbe = await fetchClaudeRestrictedAppealState(cookieHeader, timeoutMs, fetchFn);
+      if (appealProbe.appealSubmitted) {
+        return {
+          ok: true,
+          loggedIn: false,
+          banned: true,
+          restricted: true,
+          appealSubmitted: true,
+          tsReference: appealProbe.tsReference,
+          appealCreatedAt: appealProbe.appealCreatedAt,
+          status: "challenged",
+          rowStatus: "appeal",
+          resultCode: "disabled_appeal_submitted",
+          evidence: `Claude:disabled_appeal_submitted (/api/account/current_appeal status=${appealProbe.appealStatus}${appealProbe.tsReference ? ` · ${appealProbe.tsReference}` : ""})`,
+          note: `We got your request (https://claude.ai/restricted · appeal ${appealProbe.appealStatus}${appealProbe.tsReference ? ` · ${appealProbe.tsReference}` : ""})`,
+        };
+      }
+      if (appealProbe.appealRejected) {
+        return {
+          ok: true,
+          loggedIn: false,
+          banned: true,
+          restricted: true,
+          appealRejected: true,
+          appealStatus: appealProbe.appealStatus,
+          ...(appealProbe.tsReference ? { tsReference: appealProbe.tsReference } : {}),
+          status: "challenged",
+          rowStatus: "disable",
+          resultCode: "appeal_rejected",
+          evidence: `Claude:appeal_rejected (/api/account/current_appeal status=${appealProbe.appealStatus}${appealProbe.tsReference ? ` · ${appealProbe.tsReference}` : ""})`,
+          note: `Your account will remain closed (https://claude.ai/restricted · appeal ${appealProbe.appealStatus}${appealProbe.tsReference ? ` · ${appealProbe.tsReference}` : ""})`,
+        };
+      }
       return {
         ok: true,
         loggedIn: false,
         banned: true,
         restricted: true,
-        status: "not_logged_in",
+        ...(appealProbe.tsReference ? { tsReference: appealProbe.tsReference } : {}),
+        status: "challenged",
         rowStatus: "disable",
         resultCode: "account_disabled_banned",
         evidence: "Claude:account_disabled_banned (/api/organizations HTTP 403 account_banned)",

@@ -100,7 +100,11 @@ const hubAuthSmoke = spawnSync(
 if ((hubAuthSmoke.status ?? 1) !== 0) process.exit(hubAuthSmoke.status ?? 1);
 
 const releaseProd =
-  (process.argv.includes("--release-prod") || process.env.STEALTH_RELEASE_PROD === "1") &&
+  !process.argv.includes("--dev-only") &&
+  (process.argv.includes("--release-prod") ||
+    process.argv.includes("--apply-prod") ||
+    process.env.STEALTH_RELEASE_PROD === "1" ||
+    process.env.STEALTH_APPLY_PROD === "1") &&
   process.env.STEALTH_SKIP_BUILD_HOT_SYNC !== "1";
 
 if (releaseProd) {

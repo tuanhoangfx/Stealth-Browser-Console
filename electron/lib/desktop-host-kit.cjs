@@ -241,6 +241,59 @@ function isHotPatchFreshForResources(resourcesDir) {
   return true;
 }
 
+function readUpdatedAtFromManifestJson(manifestPath) {
+  try {
+    if (!manifestPath || !fs.existsSync(manifestPath)) return "";
+    const raw = fs.readFileSync(manifestPath, "utf8");
+    if (!raw || raw.includes("\u0000")) return "";
+    const at = String(JSON.parse(raw)?.manifestUpdatedAt || "").trim();
+    return at && Number.isFinite(Date.parse(at)) ? at : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Resolve newest `manifestUpdatedAt` timestamp across hot-patch, workspace, and app.asar manifests.
+ */
+function resolveDesktopProductVersionUpdatedAt(app, opts = {}) {
+  const packaged = Boolean(app?.isPackaged);
+  const electronDir = opts.electronDir || __dirname;
+  const repoRoot = opts.repoRoot || (packaged ? process.resourcesPath || "" : path.resolve(electronDir, ".."));
+  const isDevWorkspace =
+    opts.isDevWorkspace ??
+    (!packaged ||
+      String(electronDir).toLowerCase().includes("\\e:\\dev\\") ||
+      String(electronDir).toLowerCase().startsWith("e:\\dev\\"));
+
+  let best = "";
+  try {
+    const devWorkspaceManifest = packaged
+      ? path.resolve(process.resourcesPath || "", "..", "..", "..", "tool.manifest.json")
+      : path.join(repoRoot, "tool.manifest.json");
+    const localParentManifest = path.resolve(electronDir, "..", "tool.manifest.json");
+    const localGrandParentManifest = path.resolve(electronDir, "..", "..", "tool.manifest.json");
+    const hotPatchManifest =
+      packaged && process.resourcesPath && isHotPatchFreshForResources(process.resourcesPath)
+        ? path.join(process.resourcesPath, "hot-patch", "tool.manifest.json")
+        : null;
+    const asarManifest = packaged ? path.join(process.resourcesPath || "", "app.asar", "tool.manifest.json") : null;
+    const altManifest = packaged ? path.join(process.resourcesPath || "", "app", "tool.manifest.json") : null;
+    const candidates = isDevWorkspace
+      ? [hotPatchManifest, devWorkspaceManifest, localParentManifest, localGrandParentManifest, asarManifest, altManifest]
+      : [hotPatchManifest, asarManifest, altManifest, localParentManifest, localGrandParentManifest];
+    for (const candidate of candidates) {
+      const at = readUpdatedAtFromManifestJson(candidate);
+      if (at && (!best || Date.parse(at) > Date.parse(best))) {
+        best = at;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return best;
+}
+
 /**
  * Resolve true product version from `package.json` (never returning unpackaged Electron runtime semver).
  */
@@ -2258,6 +2311,7 @@ function createDesktopHotReloadControlBridge(opts = {}) {
 
     let uiReloaded = 0;
     const version = resolveDesktopProductVersion(app, { electronDir });
+    const versionUpdatedAt = resolveDesktopProductVersionUpdatedAt(app, { electronDir });
     if (body.reloadUi !== false) {
       const wins = (typeof getWindows === "function" ? getWindows() : []) || [];
       const targetIndex =
@@ -2281,13 +2335,12 @@ function createDesktopHotReloadControlBridge(opts = {}) {
             win.webContents.reloadIgnoringCache();
           }
           uiReloaded += 1;
-          if (version) {
-            win.webContents
-              .executeJavaScript(
-                `window.__HUB_ELECTRON_VERSION__ = ${JSON.stringify(version)}; window.dispatchEvent(new Event("hub:electron-dev-ready"));`,
-                true,
-              )
-              .catch(() => {});
+          if (version || versionUpdatedAt) {
+            const injectParts = [];
+            if (version) injectParts.push(`window.__HUB_ELECTRON_VERSION__ = ${JSON.stringify(version)};`);
+            if (versionUpdatedAt) injectParts.push(`window.__HUB_ELECTRON_VERSION_AT__ = ${JSON.stringify(versionUpdatedAt)};`);
+            injectParts.push('window.dispatchEvent(new Event("hub:electron-dev-ready"));');
+            win.webContents.executeJavaScript(injectParts.join(" "), true).catch(() => {});
           }
         } catch {
           /* ignore individual window reload error */
@@ -2336,6 +2389,7 @@ function createDesktopHotReloadControlBridge(opts = {}) {
       code: String(code || "").toUpperCase(),
       pid: process.pid,
       version,
+      ...(versionUpdatedAt ? { versionUpdatedAt } : {}),
       hotPatchRoot: moduleReload.hotPatchRoot || null,
       evictedCount: moduleReload.evictedCount || 0,
       evicted: moduleReload.evicted || [],
@@ -2687,6 +2741,7 @@ module.exports = {
   parseLatestYml,
   hasPackagedAppUpdateYml,
   resolveDesktopProductVersion,
+  resolveDesktopProductVersionUpdatedAt,
   resolveLocalDistIndexHtml,
   promoteStagedHotPatchDist,
   buildPackagedHostNodeEnv,

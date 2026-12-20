@@ -2,7 +2,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { resolveStealthUserDataRoot } = require("./user-data-root.cjs");
 const vaultUserScope = require("./vault-user-scope.cjs");
-const { hasPlanDowngradeErrorLock } = require("./multiplatform-sync/p0020-snapshot-builder.cjs");
+const {
+  hasPlanDowngradeErrorLock,
+  mergePreserveNewerForwardingSnapshot,
+} = require("./multiplatform-sync/p0020-snapshot-builder.cjs");
 
 let _createClient = null;
 function getSupabaseCreateClient() {
@@ -30,7 +33,7 @@ function getSupabaseCreateClient() {
 
 /** Legacy cloud 2FA vault — opt-in via STEALTH_TWOFA_VAULT_REF only. */
 const LEGACY_VAULT_REF = "zurfouqanjcubgneuctp";
-const DEFAULT_LENOVO_VAULT_URL = "https://sb-api.infi.io.vn";
+const DEFAULT_LENOVO_VAULT_URL = "https://sb-api.infi28.com";
 
 let _client = null;
 let _clientConfigKey = "";
@@ -650,8 +653,21 @@ async function patchStealthSnapshotByAccountId(accountId, snapshot, { status = n
   try {
     const { userId } = await resolveScopedVaultUserId();
     const client = getClient();
+    let mergedSnapshot = snapshot;
+    try {
+      const { data: existingRow } = await client
+        .from("twofa_accounts")
+        .select("stealth_snapshot")
+        .eq("id", id)
+        .maybeSingle();
+      if (existingRow?.stealth_snapshot && typeof existingRow.stealth_snapshot === "object") {
+        mergedSnapshot = mergePreserveNewerForwardingSnapshot(snapshot, existingRow.stealth_snapshot);
+      }
+    } catch {
+      /* fail-open: DB BEFORE UPDATE trigger still preserves user_set_password */
+    }
     const patch = {
-      stealth_snapshot: snapshot,
+      stealth_snapshot: mergedSnapshot,
       stealth_checked_at: checkedAt,
       // Omit client updated_at so origin-pg stamps server now() atomically for delta sync.
     };

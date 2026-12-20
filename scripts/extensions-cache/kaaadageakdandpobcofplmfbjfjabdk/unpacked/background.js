@@ -2,10 +2,13 @@ import {
   formatSyncError,
   isJwtExpired,
   parseApiErrorBody,
+  parseJwtPayload,
   refreshAuthIfNeeded,
   signInWorkspaceDual,
   userHeaders,
+  userProfileFieldsFromAuthUser,
 } from "./auth-session.js";
+import { hubDisplayEmail, hubWorkspaceIdentityLabel } from "./vendor/hub-identity/hub-login.js";
 import {
   applyCookieEditorJson,
   bindingRouteKey,
@@ -22,6 +25,10 @@ import {
 import { startVaultRealtime, stopVaultRealtime } from "./vault-realtime.js";
 import { canUseVault } from "./vault-crypto.js";
 import { probeCookieSchemaOk } from "./schema-probe.js";
+import {
+  createStealthProfileDetector,
+  isCustomer8xxxProfileCode,
+} from "./hub-vanilla/dist/hub-stealth-profile-detect.mjs";
 import { resolveHubUserModalProfile } from "./hub-workspace-profile-role.js";
 import {
   effectiveCookieDomain,
@@ -61,7 +68,6 @@ import {
   ensureSiteTabForDomain,
   getCookiesForDomain,
   jwtEmailFromAuth,
-  jwtPayload,
   parkGoogleTabsBeforeCookieSwap,
   patchNote,
   recordRouteActivityOnCloud,
@@ -70,6 +76,20 @@ import {
   syncSingleRouteWithVault,
   toSnapshotLines,
 } from "./sync-engine-core.js";
+import {
+  broadcastSsoLogout,
+  fetchP0003SsoStatus,
+  pullSsoBundleFromPeersOrStealth,
+  pushSsoBundle,
+  registerSsoExternalListener,
+  requestP0003AutoLogin,
+  startStealthAuthSseWatcher,
+} from "./sso-bridge.js";
+import {
+  fetchWithSupabaseMirrorFailover,
+  normalizeAuthPlaneOrigin,
+  normalizeSupabaseOrigin,
+} from "./supabase-mirror-failover.js";
 
 const STORAGE_AUTH = "e0001-bridge-auth-v1";
 const STORAGE_IDENTITY = "e0001-hub-identity-v1";
@@ -79,6 +99,7 @@ const STORAGE_BINDING_STATUS = "e0001-binding-status-v1";
 const STORAGE_SELECTED_BINDING = "e0001-selected-binding-v1";
 const STORAGE_LAST_SYNC = "e0001-last-sync";
 const STORAGE_LAST_ROUTE_PULL = "e0001-last-route-pull";
+const STORAGE_E0001_AUTH_ORIGIN = "e0001-auth-origin-v1";
 /** Coalesce Realtime / multi-tab storms against Lenovo PostgREST. */
 const ROUTE_PULL_MIN_INTERVAL_MS = 5_000;
 let routePullInflight = null;
@@ -96,6 +117,50 @@ let vaultPollTimer = null;
 let suppressVaultUploadUntil = 0;
 const activeLoadCookieLocks = new Map();
 let activeRuntimeOpsCount = 0;
+let e0001SsoLoggedOutExplicitly = false;
+let e0001LastSsoBootstrapAt = 0;
+
+const e0001StealthDetector = createStealthProfileDetector({
+  storageKey: "e0001-detected-stealth-profile-v1",
+});
+
+async function detectE0001ProfileCode() {
+  return e0001StealthDetector.detectStealthProfileCode().catch(() => "");
+}
+
+async function applyResolvedE0001SsoBundle(bundle) {
+  const writes = {};
+  if (bundle?.identity?.access_token) writes[STORAGE_IDENTITY] = bundle.identity;
+  if (bundle?.data?.access_token) writes[STORAGE_AUTH] = bundle.data;
+  if (!Object.keys(writes).length) return false;
+  if (bundle?.source === "P0003" || bundle?.channel === "p0003_auto_login") {
+    writes[STORAGE_E0001_AUTH_ORIGIN] = "p0003";
+  }
+  await chrome.storage.local.set(writes);
+  e0001SsoLoggedOutExplicitly = false;
+  routePullLastAt = 0;
+  routePullLastResult = null;
+  await bumpUiTick();
+  if (writes[STORAGE_AUTH]?.access_token) {
+    void pullCloudRoutes(writes[STORAGE_AUTH], { refreshVaultTransport: true }).catch(() => null);
+  }
+  return true;
+}
+
+async function tryBootstrapE0001SsoIfUnsigned({ force = false } = {}) {
+  if (e0001SsoLoggedOutExplicitly && !force) return false;
+  if (!force && Date.now() - e0001LastSsoBootstrapAt < 8_000) return false;
+  e0001LastSsoBootstrapAt = Date.now();
+  const profileCode = await detectE0001ProfileCode();
+  if (isCustomer8xxxProfileCode(profileCode)) return false;
+
+  let pulled = await pullSsoBundleFromPeersOrStealth({ selfCode: "E0001" }).catch(() => null);
+  if (!pulled?.ok || (!pulled.data?.access_token && !pulled.identity?.access_token)) {
+    pulled = await requestP0003AutoLogin({ profileCode }).catch(() => null);
+  }
+  if (!pulled?.ok) return false;
+  return applyResolvedE0001SsoBundle(pulled);
+}
 
 async function withActiveRuntimeOp(fn) {
   activeRuntimeOpsCount += 1;
@@ -257,11 +322,21 @@ async function clearStaleVaultErrors(schemaOk) {
 }
 
 async function getAuth() {
-  return getLocal(STORAGE_AUTH, null);
+  const raw = await getLocal(STORAGE_AUTH, null);
+  const { plane, changed } = normalizeAuthPlaneOrigin(raw);
+  if (changed && plane) {
+    await chrome.storage.local.set({ [STORAGE_AUTH]: plane }).catch(() => null);
+  }
+  return plane;
 }
 
 async function getIdentity() {
-  return getLocal(STORAGE_IDENTITY, null);
+  const raw = await getLocal(STORAGE_IDENTITY, null);
+  const { plane, changed } = normalizeAuthPlaneOrigin(raw);
+  if (changed && plane) {
+    await chrome.storage.local.set({ [STORAGE_IDENTITY]: plane }).catch(() => null);
+  }
+  return plane;
 }
 
 async function getBindings() {
@@ -274,8 +349,6 @@ const TOOL_TAB_URL_PATTERNS = [
   "http://127.0.0.1:5177/*",
   "https://databox.infi28.com/*",
   "https://*.infi28.com/*",
-  "https://databox.infi.io.vn/*",
-  "https://*.infi.io.vn/*",
   "https://tool-manager-zeta.vercel.app/*",
   "https://*.vercel.app/*",
 ];
@@ -366,7 +439,8 @@ async function pullCloudRoutes(auth, opts = {}) {
   };
 
   const runPull = async () => {
-  let url = `${auth.supabase_url}/rest/v1/rpc/note_cookie_routes_accessible_v2`;
+  const baseUrl = normalizeSupabaseOrigin(auth.supabase_url);
+  let url = `${baseUrl}/rest/v1/rpc/note_cookie_routes_accessible_v2`;
   let source = "rpc:v2";
   let res;
   let text = "";
@@ -374,7 +448,7 @@ async function pullCloudRoutes(auth, opts = {}) {
     res = await withTimeout(
       "pullRoutes-rpc-v2",
       (signal) =>
-        fetch(url, {
+        fetchWithSupabaseMirrorFailover(url, {
           method: "POST",
           headers: userHeaders(auth, { "Content-Type": "application/json" }),
           body: "{}",
@@ -383,12 +457,12 @@ async function pullCloudRoutes(auth, opts = {}) {
     );
     text = await res.text();
     if (!res.ok && /Could not find|schema cache|PGRST202|404/i.test(text)) {
-      url = `${auth.supabase_url}/rest/v1/rpc/note_cookie_routes_accessible`;
+      url = `${baseUrl}/rest/v1/rpc/note_cookie_routes_accessible`;
       source = "rpc:v1";
       res = await withTimeout(
         "pullRoutes-rpc-v1",
         (signal) =>
-          fetch(url, {
+          fetchWithSupabaseMirrorFailover(url, {
             method: "POST",
             headers: userHeaders(auth, { "Content-Type": "application/json" }),
             body: "{}",
@@ -398,20 +472,20 @@ async function pullCloudRoutes(auth, opts = {}) {
       text = await res.text();
     }
     if (!res.ok && /Could not find|schema cache|PGRST202|404/i.test(text)) {
-      url = `${auth.supabase_url}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,source_browser_id,source_label,source_locked_at,updated_at&enabled=eq.true&order=updated_at.desc`;
+      url = `${baseUrl}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,source_browser_id,source_label,source_locked_at,updated_at&enabled=eq.true&order=updated_at.desc`;
       source = "table:current";
       res = await withTimeout(
         "pullRoutes-table-current",
-        (signal) => fetch(url, { headers: userHeaders(auth), signal }),
+        (signal) => fetchWithSupabaseMirrorFailover(url, { headers: userHeaders(auth), signal }),
       );
       text = await res.text();
     }
     if (!res.ok && /source_browser_id|source_label|source_locked_at|schema cache|PGRST/i.test(text)) {
-      url = `${auth.supabase_url}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,updated_at&enabled=eq.true&order=updated_at.desc`;
+      url = `${baseUrl}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,updated_at&enabled=eq.true&order=updated_at.desc`;
       source = "table:legacy";
       res = await withTimeout(
         "pullRoutes-table-legacy",
-        (signal) => fetch(url, { headers: userHeaders(auth), signal }),
+        (signal) => fetchWithSupabaseMirrorFailover(url, { headers: userHeaders(auth), signal }),
       );
       text = await res.text();
     }
@@ -429,10 +503,10 @@ async function pullCloudRoutes(auth, opts = {}) {
 
   let rows = JSON.parse(text);
   if (Array.isArray(rows) && rows.length === 0 && source.startsWith("rpc:")) {
-    const verifyUrl = `${auth.supabase_url}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,source_browser_id,source_label,source_locked_at,updated_at&enabled=eq.true&order=updated_at.desc`;
+    const verifyUrl = `${baseUrl}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,source_browser_id,source_label,source_locked_at,updated_at&enabled=eq.true&order=updated_at.desc`;
     const verifyRes = await withTimeout(
       "pullRoutes-table-verify",
-      (signal) => fetch(verifyUrl, { headers: userHeaders(auth), signal }),
+      (signal) => fetchWithSupabaseMirrorFailover(verifyUrl, { headers: userHeaders(auth), signal }),
     );
     const verifyText = await verifyRes.text();
     if (verifyRes.ok) {
@@ -498,19 +572,40 @@ async function pullCloudRoutes(auth, opts = {}) {
   return routePullInflight;
 }
 
+function relayedAuthUserFields(msg) {
+  const jwtFields = userProfileFieldsFromAuthUser(
+    { id: msg.user_id ?? undefined, email: msg.user_email ?? undefined },
+    msg.access_token,
+  );
+  return {
+    ...jwtFields,
+    ...(msg.user_login_id ? { user_login_id: String(msg.user_login_id).trim() } : {}),
+    ...(msg.user_full_name ? { user_full_name: String(msg.user_full_name).trim() } : {}),
+    ...(msg.user_display_label ? { user_display_label: String(msg.user_display_label).trim() } : {}),
+    ...(msg.user_email_label ? { user_email_label: String(msg.user_email_label).trim() } : {}),
+    ...(msg.user_phone ? { user_phone: String(msg.user_phone).trim() } : {}),
+  };
+}
+
 async function storeAuthFromMessage(msg) {
   const relayOnly = msg.relayOnly === true;
   const { [STORAGE_AUTH]: prev } = await chrome.storage.local.get(STORAGE_AUTH);
+  const jwtFields = relayedAuthUserFields(msg);
   const nextAuth = {
     access_token: msg.access_token,
     refresh_token: msg.refresh_token,
     expires_at: msg.expires_at,
-    supabase_url: msg.supabase_url,
+    supabase_url: normalizeSupabaseOrigin(msg.supabase_url),
     supabase_anon_key: msg.supabase_anon_key,
     user_id: msg.user_id ?? prev?.user_id ?? null,
     user_email: msg.user_email ?? prev?.user_email ?? null,
+    ...jwtFields,
   };
   await chrome.storage.local.set({ [STORAGE_AUTH]: nextAuth });
+  e0001SsoLoggedOutExplicitly = false;
+  void getIdentity()
+    .then((idAuth) => pushSsoBundle({ selfCode: "E0001", identity: idAuth, data: nextAuth }))
+    .catch(() => null);
   if (relayOnly) {
     await pullCloudRoutes(nextAuth, { refreshVaultTransport: false }).catch((err) => {
       console.warn("[E0001] pull cloud routes (relay)", err);
@@ -526,12 +621,12 @@ async function storeAuthFromMessage(msg) {
 }
 
 function restUrl(auth, table, query = "") {
-  const base = auth.supabase_url.replace(/\/$/, "");
+  const base = normalizeSupabaseOrigin(auth.supabase_url);
   return `${base}/rest/v1/${table}${query ? `?${query}` : ""}`;
 }
 
 async function restJson(auth, table, query, opts = {}) {
-  const res = await fetch(restUrl(auth, table, query), {
+  const res = await fetchWithSupabaseMirrorFailover(restUrl(auth, table, query), {
     method: opts.method ?? "GET",
     headers: userHeaders(auth, {
       "Content-Type": "application/json",
@@ -707,7 +802,8 @@ async function ensureAuthForRoutePull({ waitMs = 0 } = {}) {
 
 /** HubWorkspaceUserModal profile claims — parity buildWorkspaceUserProfileRows (hub-ui). */
 function jwtUserProfileFromAuth(auth) {
-  const payload = jwtPayload(auth);
+  if (!auth) return {};
+  const payload = parseJwtPayload(auth?.access_token) || {};
   const meta = payload?.app_metadata ?? {};
   const umeta = payload?.user_metadata ?? {};
   const role = String(auth?.user_role ?? meta.role ?? umeta.role ?? "user");
@@ -715,15 +811,86 @@ function jwtUserProfileFromAuth(auth) {
   const createdAt = auth?.user_created_at ?? payload?.created_at ?? umeta.created_at ?? null;
   const lastSignInAt =
     auth?.user_last_sign_in_at ?? payload?.last_sign_in_at ?? umeta.last_sign_in_at ?? null;
+  const rawEmail = String(auth?.user_email ?? payload?.email ?? "").trim();
+  const userLoginId = hubWorkspaceIdentityLabel({
+    loginId: auth?.user_login_id ?? umeta.login_id ?? umeta.username ?? "",
+    contactEmail: auth?.user_email_label ?? umeta.contact_email ?? "",
+    profileEmail: umeta.email ?? "",
+    authEmail: rawEmail,
+  });
+  const userFullName = String(
+    auth?.user_full_name ?? umeta.full_name ?? umeta.display_name ?? umeta.name ?? "",
+  ).trim();
+  const userDisplayLabel =
+    String(auth?.user_display_label ?? "").trim() || userFullName || userLoginId || "";
+  const userEmailLabel =
+    String(auth?.user_email_label ?? "").trim() ||
+    hubDisplayEmail({
+      contactEmail: umeta.contact_email ?? "",
+      profileEmail: umeta.email ?? "",
+      authEmail: rawEmail,
+    });
   return {
     userRole: role,
     userProvider: provider,
     userCreatedAt: createdAt,
     userLastSignInAt: lastSignInAt,
-    userLoginId: String(auth?.user_login_id ?? umeta.login_id ?? umeta.username ?? "").trim(),
-    userDisplayLabel: String(auth?.user_display_label ?? umeta.full_name ?? umeta.name ?? "").trim(),
-    userFullName: String(umeta.full_name ?? umeta.name ?? "").trim(),
+    userLoginId,
+    userDisplayLabel,
+    userFullName,
+    userEmailLabel,
     userPhone: String(auth?.user_phone ?? umeta.phone ?? "").trim(),
+    userZalo: String(auth?.user_zalo ?? umeta.zalo ?? "").trim(),
+    userTelegram: String(auth?.user_telegram ?? umeta.telegram ?? "").trim(),
+    userMeta: String(auth?.user_meta ?? umeta.meta ?? "").trim(),
+    userNotes: typeof auth?.user_notes === "string" ? auth.user_notes : (typeof umeta.notes === "string" ? umeta.notes : ""),
+    userAvatarUrl: String(auth?.user_avatar_url ?? umeta.avatar_url ?? "").trim(),
+  };
+}
+
+function mergeModalProfiles(primary, secondary) {
+  const a = primary || {};
+  const b = secondary || {};
+  const userLoginId = a.userLoginId || b.userLoginId || "";
+  const userFullName = a.userFullName || b.userFullName || "";
+  const userDisplayLabel = a.userDisplayLabel || b.userDisplayLabel || userFullName || userLoginId || "";
+  return {
+    hubIdentityUserId: a.hubIdentityUserId || b.hubIdentityUserId || null,
+    userLoginId,
+    userDisplayLabel,
+    userFullName,
+    userEmailLabel: a.userEmailLabel || b.userEmailLabel || "",
+    userPhone: a.userPhone || b.userPhone || "",
+    userZalo: a.userZalo || b.userZalo || "",
+    userTelegram: a.userTelegram || b.userTelegram || "",
+    userMeta: a.userMeta || b.userMeta || "",
+    userNotes: a.userNotes || b.userNotes || "",
+    userAvatarUrl: a.userAvatarUrl || b.userAvatarUrl || "",
+    userRole: a.userRole && a.userRole !== "user" ? a.userRole : (b.userRole || a.userRole || "user"),
+    userProvider: a.userProvider || b.userProvider || "email",
+    userCreatedAt: a.userCreatedAt || b.userCreatedAt || null,
+    userLastSignInAt: a.userLastSignInAt || b.userLastSignInAt || null,
+  };
+}
+
+function applyResolvedProfileToSession(session, profile) {
+  if (!session || !profile) return session;
+  return {
+    ...session,
+    ...(profile.userLoginId ? { user_login_id: profile.userLoginId } : {}),
+    ...(profile.userDisplayLabel ? { user_display_label: profile.userDisplayLabel } : {}),
+    ...(profile.userFullName ? { user_full_name: profile.userFullName } : {}),
+    ...(profile.userEmailLabel ? { user_email_label: profile.userEmailLabel } : {}),
+    ...(profile.userPhone ? { user_phone: profile.userPhone } : {}),
+    ...(profile.userZalo ? { user_zalo: profile.userZalo } : {}),
+    ...(profile.userTelegram ? { user_telegram: profile.userTelegram } : {}),
+    ...(profile.userMeta ? { user_meta: profile.userMeta } : {}),
+    ...(profile.userNotes ? { user_notes: profile.userNotes } : {}),
+    ...(profile.userAvatarUrl ? { user_avatar_url: profile.userAvatarUrl } : {}),
+    user_role: profile.userRole,
+    user_provider: profile.userProvider,
+    user_created_at: profile.userCreatedAt,
+    user_last_sign_in_at: profile.userLastSignInAt,
   };
 }
 
@@ -1541,6 +1708,43 @@ function scheduleDebouncedSync() {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === "E0001_AUTH_P0003_STATUS") {
+    Promise.all([fetchP0003SsoStatus(), detectE0001ProfileCode()])
+      .then(([p0003, profileCode]) => {
+        sendResponse({
+          ...p0003,
+          blocked8xxx: isCustomer8xxxProfileCode(profileCode),
+          profileCode,
+        });
+      })
+      .catch(() => sendResponse({ ok: false, hasP0003Account: false }));
+    return true;
+  }
+  if (msg?.type === "E0001_AUTH_SIGN_IN_WITH_P0003") {
+    void withActiveRuntimeOp(async () => {
+      const profileCode = await detectE0001ProfileCode();
+      if (isCustomer8xxxProfileCode(profileCode)) {
+        sendResponse({ ok: false, blocked: true, error: "Auto-login is disabled on customer 8xxx profiles." });
+        return;
+      }
+      const bundle = await requestP0003AutoLogin({ profileCode });
+      if (!bundle?.ok || (!bundle.data?.access_token && !bundle.identity?.access_token)) {
+        sendResponse({ ok: false, error: bundle?.error || "Sign in to P0003 Stealth Browser Console first." });
+        return;
+      }
+      await applyResolvedE0001SsoBundle(bundle);
+      void pushSsoBundle({ selfCode: "E0001", identity: bundle.identity, data: bundle.data });
+      const activeUser = bundle.identity || bundle.data || {};
+      sendResponse({
+        ok: true,
+        userEmail: activeUser.user_email_label || activeUser.user_email || bundle.accountEmail || "",
+        userLoginId: activeUser.user_login_id || null,
+        userDisplayLabel: activeUser.user_display_label || activeUser.user_full_name || bundle.accountEmail || "",
+        userId: activeUser.user_id || "",
+      });
+    }).catch((e) => sendResponse({ ok: false, error: formatSyncError(e) }));
+    return true;
+  }
   if (msg?.type === "EXTENSION_SIGN_IN" || msg?.type === "EXTENSION_SIGN_UP") {
     const mode = msg.type === "EXTENSION_SIGN_UP" ? "signup" : "signin";
     void withActiveRuntimeOp(async () => {
@@ -1549,19 +1753,45 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         msg.password,
         mode,
       );
-      const writes = { [STORAGE_IDENTITY]: identity };
+      if (!data) {
+        await chrome.storage.local.remove([
+          STORAGE_AUTH,
+          STORAGE_BINDINGS,
+          STORAGE_BINDING_STATUS,
+          STORAGE_SELECTED_BINDING,
+          STORAGE_LAST_ROUTE_PULL,
+        ]);
+      } else {
+        await chrome.storage.local.remove([
+          STORAGE_BINDINGS,
+          STORAGE_BINDING_STATUS,
+          STORAGE_SELECTED_BINDING,
+          STORAGE_LAST_ROUTE_PULL,
+        ]);
+      }
+      const writes = { [STORAGE_IDENTITY]: identity, [STORAGE_E0001_AUTH_ORIGIN]: "manual" };
       if (data) writes[STORAGE_AUTH] = data;
       await chrome.storage.local.set(writes);
+      e0001SsoLoggedOutExplicitly = false;
+      void pushSsoBundle({ selfCode: "E0001", identity, data });
+      routePullLastAt = 0;
+      routePullLastResult = null;
+      await bumpUiTick();
 
       // Respond before Hub roster / Data Box — those used to keep "Signing in…" up 10–30s.
+      const initialLabel =
+        identity.user_display_label ||
+        identity.user_login_id ||
+        identity.user_email_label ||
+        hubDisplayEmail({ authEmail: identity.user_email }) ||
+        "";
       sendResponse({
         ok: true,
-        userEmail: identity.user_email,
+        userEmail: identity.user_email_label || hubDisplayEmail({ authEmail: identity.user_email }) || "",
         userLoginId: identity.user_login_id || null,
-        userDisplayLabel:
-          identity.user_display_label || identity.user_login_id || identity.user_email || "",
+        userDisplayLabel: initialLabel,
         userId: identity.user_id,
-        warning: data
+        warning: data || (dataPending && !dataError)
           ? null
           : dataError ||
             "Signed in on Tool Hub. Cookie cloud sync needs Data Box when the project is active.",
@@ -1576,24 +1806,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         resolveHubUserModalProfile(identity, data)
           .then(async (profile) => {
             if (!profile) return;
-            const nextIdentity = {
-              ...identity,
-              user_role: profile.userRole,
-              user_provider: profile.userProvider,
-              user_created_at: profile.userCreatedAt,
-              user_last_sign_in_at: profile.userLastSignInAt,
-            };
+            const nextIdentity = applyResolvedProfileToSession(identity, profile);
             const nextWrites = { [STORAGE_IDENTITY]: nextIdentity };
             if (data) {
-              nextWrites[STORAGE_AUTH] = {
-                ...data,
-                user_role: profile.userRole,
-                user_provider: profile.userProvider,
-                user_created_at: profile.userCreatedAt,
-                user_last_sign_in_at: profile.userLastSignInAt,
-              };
+              nextWrites[STORAGE_AUTH] = applyResolvedProfileToSession(data, profile);
             }
             await chrome.storage.local.set(nextWrites);
+            await bumpUiTick();
+            void pushSsoBundle({
+              selfCode: "E0001",
+              identity: nextIdentity,
+              data: nextWrites[STORAGE_AUTH] || data,
+            });
           })
           .catch((err) => console.warn("[E0001] profile after sign-in", err)),
       );
@@ -1603,24 +1827,33 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           dataPending
             .then(async ({ session: pendingData, error: pendingError }) => {
               if (!pendingData) {
+                const errMsg = pendingError || "Data Box session failed — re-link or sign in again.";
                 if (pendingError) console.warn("[E0001] Data Box plane", pendingError);
+                await chrome.storage.local.set({
+                  [STORAGE_LAST_ROUTE_PULL]: {
+                    at: new Date().toISOString(),
+                    ok: false,
+                    count: 0,
+                    source: "auth:dataPending",
+                    userId: null,
+                    error: errMsg,
+                  },
+                });
+                await bumpUiTick();
                 return;
               }
-              const pendingProfile = await resolveHubUserModalProfile(identity, pendingData).catch(() => null);
-              await chrome.storage.local.set({
-                [STORAGE_AUTH]: pendingProfile
-                  ? {
-                      ...pendingData,
-                      user_role: pendingProfile.userRole,
-                      user_provider: pendingProfile.userProvider,
-                      user_created_at: pendingProfile.userCreatedAt,
-                      user_last_sign_in_at: pendingProfile.userLastSignInAt,
-                    }
-                  : pendingData,
-              });
+              await chrome.storage.local.set({ [STORAGE_AUTH]: pendingData });
+              void pushSsoBundle({ selfCode: "E0001", identity, data: pendingData });
               await pullCloudRoutes(pendingData, { force: true, refreshVaultTransport: true }).catch((err) => {
                 console.warn("[E0001] pull cloud routes after dataPending", err);
               });
+              const pendingProfile = await resolveHubUserModalProfile(identity, pendingData).catch(() => null);
+              if (pendingProfile) {
+                await chrome.storage.local.set({
+                  [STORAGE_AUTH]: applyResolvedProfileToSession(pendingData, pendingProfile),
+                });
+                await bumpUiTick();
+              }
             })
             .catch((err) => console.warn("[E0001] dataPending", err)),
         );
@@ -1631,7 +1864,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           .then(async () => (data ? await getAuth() : null))
           .then((auth) =>
             auth
-              ? pullCloudRoutes(auth, { refreshVaultTransport: true }).catch((err) => {
+              ? pullCloudRoutes(auth, { force: true, refreshVaultTransport: true }).catch((err) => {
                   console.warn("[E0001] pull cloud routes after sign-in", err);
                   return null;
                 })
@@ -1647,20 +1880,39 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "STORE_IDENTITY") {
     chrome.storage.local
       .get(STORAGE_IDENTITY)
-      .then(({ [STORAGE_IDENTITY]: prev }) => ({
-        access_token: msg.access_token,
-        refresh_token: msg.refresh_token,
-        expires_at: msg.expires_at,
-        supabase_url: msg.supabase_url,
-        supabase_anon_key: msg.supabase_anon_key,
-        user_id: msg.user_id ?? prev?.user_id ?? null,
-        user_email: msg.user_email ?? prev?.user_email ?? null,
-      }))
-      .then((nextIdentity) =>
-        chrome.storage.local.set({
+      .then(({ [STORAGE_IDENTITY]: prev }) => {
+        const jwtFields = relayedAuthUserFields(msg);
+        return {
+          access_token: msg.access_token,
+          refresh_token: msg.refresh_token,
+          expires_at: msg.expires_at,
+          supabase_url: msg.supabase_url,
+          supabase_anon_key: msg.supabase_anon_key,
+          user_id: msg.user_id ?? prev?.user_id ?? null,
+          user_email: msg.user_email ?? prev?.user_email ?? null,
+          ...jwtFields,
+        };
+      })
+      .then(async (nextIdentity) => {
+        await chrome.storage.local.set({
           [STORAGE_IDENTITY]: nextIdentity,
-        }),
-      )
+        });
+        e0001SsoLoggedOutExplicitly = false;
+        void getAuth()
+          .then((dtAuth) => pushSsoBundle({ selfCode: "E0001", identity: nextIdentity, data: dtAuth }))
+          .catch(() => null);
+        await bumpUiTick();
+        if (nextIdentity.access_token && (!nextIdentity.user_login_id || !nextIdentity.user_full_name)) {
+          void resolveHubUserModalProfile(nextIdentity, null)
+            .then(async (profile) => {
+              if (!profile) return;
+              const enriched = applyResolvedProfileToSession(nextIdentity, profile);
+              await chrome.storage.local.set({ [STORAGE_IDENTITY]: enriched });
+              await bumpUiTick();
+            })
+            .catch(() => null);
+        }
+      })
       .then(() => sendResponse({ ok: true }))
       .catch((e) => sendResponse({ ok: false, error: String(e) }));
     return true;
@@ -1672,10 +1924,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg?.type === "LOG_OUT") {
+    e0001SsoLoggedOutExplicitly = true;
+    void broadcastSsoLogout({ selfCode: "E0001" });
     chrome.storage.local
       .remove([
         STORAGE_AUTH,
         STORAGE_IDENTITY,
+        STORAGE_E0001_AUTH_ORIGIN,
         STORAGE_BINDINGS,
         STORAGE_SELECTED_BINDING,
         STORAGE_LAST_SYNC,
@@ -1941,16 +2196,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         getBindings(),
         getBindingStatus(),
         getLocal(STORAGE_SELECTED_BINDING, null),
-      ]).then(async ([rawAuth, rawIdentity, prefs, lastRoutePull, storedBindings, storedStatus, selectedNoteId]) => {
+      ]).then(async ([rawAuthInit, rawIdentityInit, prefs, lastRoutePull, storedBindings, storedStatus, selectedNoteId]) => {
+        let rawAuth = rawAuthInit;
+        let rawIdentity = rawIdentityInit;
+        if (
+          (!rawAuth?.access_token || isJwtExpired(rawAuth)) &&
+          (!rawIdentity?.access_token || isJwtExpired(rawIdentity))
+        ) {
+          const bootstrapped = await tryBootstrapE0001SsoIfUnsigned();
+          if (bootstrapped) {
+            [rawAuth, rawIdentity] = await Promise.all([getAuth(), getIdentity()]);
+          }
+        }
         if (msg?.light === true) {
-          const auth =
-            rawAuth?.refresh_token && isJwtExpired(rawAuth)
-              ? await refreshAuthIfNeeded(rawAuth, STORAGE_AUTH)
-              : rawAuth;
-          const identity =
-            rawIdentity?.refresh_token && isJwtExpired(rawIdentity)
-              ? await refreshAuthIfNeeded(rawIdentity, STORAGE_IDENTITY)
-              : rawIdentity;
+          const auth = rawAuth;
+          const identity = rawIdentity;
           const bindings = Array.isArray(storedBindings) ? storedBindings : [];
           const hasSupabase = Boolean(auth?.supabase_url && auth?.supabase_anon_key);
           const hasJwt = Boolean(auth?.access_token);
@@ -1958,7 +2218,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           const hasIdentityJwt = Boolean(identity?.access_token && !isJwtExpired(identity));
           const sessionReady = hasIdentityJwt || (hasSupabase && hasJwt && !sessionExpired);
           const manifest = chrome.runtime.getManifest();
-          const modalProfile = jwtUserProfileFromAuth(identity || auth);
+          const modalProfile = mergeModalProfiles(
+            jwtUserProfileFromAuth(identity),
+            jwtUserProfileFromAuth(auth),
+          );
+          const rawEmail = jwtEmailFromAuth(auth) || identity?.user_email || rawIdentity?.user_email || null;
+          const displayEmail =
+            modalProfile.userEmailLabel ||
+            identity?.user_email_label ||
+            rawIdentity?.user_email_label ||
+            hubDisplayEmail({ authEmail: rawEmail }) ||
+            "";
+          const resolvedLoginId =
+            modalProfile.userLoginId ||
+            identity?.user_login_id ||
+            rawIdentity?.user_login_id ||
+            auth?.user_login_id ||
+            null;
           const browserId = await getBrowserId();
           sendResponse({
             light: true,
@@ -1974,15 +2250,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             userId: authUserId(auth) || authUserId(identity) || identity?.user_id || rawIdentity?.user_id || null,
             dataUserId: authUserId(auth) || null,
             hubIdentityUserId: authUserId(identity) || identity?.user_id || rawIdentity?.user_id || null,
-            userEmail: jwtEmailFromAuth(auth) || identity?.user_email || rawIdentity?.user_email || null,
-            userLoginId: modalProfile.userLoginId || identity?.user_login_id || rawIdentity?.user_login_id || null,
+            userEmail: displayEmail,
+            userEmailLabel: displayEmail,
+            userLoginId: resolvedLoginId,
             userDisplayLabel:
               modalProfile.userDisplayLabel ||
               identity?.user_display_label ||
               rawIdentity?.user_display_label ||
+              resolvedLoginId ||
               null,
             userFullName: modalProfile.userFullName || null,
             userPhone: modalProfile.userPhone || null,
+            userZalo: modalProfile.userZalo || null,
+            userTelegram: modalProfile.userTelegram || null,
+            userMeta: modalProfile.userMeta || null,
+            userNotes: modalProfile.userNotes || "",
+            userAvatarUrl: modalProfile.userAvatarUrl || null,
             userRole: modalProfile.userRole,
             userProvider: modalProfile.userProvider,
             userCreatedAt: modalProfile.userCreatedAt,
@@ -2064,12 +2347,34 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           bindingStatus = (await getBindingStatus()) ?? bindingStatus;
         }
       }
+      const jwtFallback = mergeModalProfiles(
+        jwtUserProfileFromAuth(identity || rawIdentity),
+        jwtUserProfileFromAuth(auth),
+      );
       const modalProfile = hasIdentityJwt
-        ? await resolveHubUserModalProfile(identity, auth)
+        ? mergeModalProfiles(await resolveHubUserModalProfile(identity, auth), jwtFallback)
         : {
-            ...jwtUserProfileFromAuth(auth),
+            ...jwtFallback,
             hubIdentityUserId: authUserId(auth) || rawIdentity?.user_id || null,
           };
+      if (
+        identity &&
+        modalProfile.userLoginId &&
+        (!identity.user_login_id ||
+          !identity.user_full_name ||
+          (modalProfile.userAvatarUrl && identity.user_avatar_url !== modalProfile.userAvatarUrl) ||
+          (modalProfile.userZalo && !identity.user_zalo))
+      ) {
+        void chrome.storage.local.set({
+          [STORAGE_IDENTITY]: applyResolvedProfileToSession(identity, modalProfile),
+        });
+      }
+      const rawFullEmail = jwtEmailFromAuth(auth) || rawIdentity?.user_email || null;
+      const displayFullEmail =
+        modalProfile.userEmailLabel ||
+        rawIdentity?.user_email_label ||
+        hubDisplayEmail({ authEmail: rawFullEmail }) ||
+        "";
 
       sendResponse({
         linked: sessionReady,
@@ -2088,11 +2393,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           null,
         dataUserId: authUserId(auth) || null,
         hubIdentityUserId: modalProfile.hubIdentityUserId || rawIdentity?.user_id || null,
-        userEmail: jwtEmailFromAuth(auth) || rawIdentity?.user_email || null,
+        userEmail: displayFullEmail,
+        userEmailLabel: displayFullEmail,
         userLoginId: modalProfile.userLoginId || rawIdentity?.user_login_id || null,
         userDisplayLabel: modalProfile.userDisplayLabel || rawIdentity?.user_display_label || null,
         userFullName: modalProfile.userFullName || null,
         userPhone: modalProfile.userPhone || null,
+        userZalo: modalProfile.userZalo || null,
+        userTelegram: modalProfile.userTelegram || null,
+        userMeta: modalProfile.userMeta || null,
+        userNotes: modalProfile.userNotes || "",
+        userAvatarUrl: modalProfile.userAvatarUrl || null,
         userRole: modalProfile.userRole,
         userProvider: modalProfile.userProvider,
         userCreatedAt: modalProfile.userCreatedAt,
@@ -2303,6 +2614,86 @@ async function checkAndHotReloadFromStealthConsole(force = false) {
 }
 
 void syncE0001TotpClock();
+void getAuth().then((a) => {
+  if (!a?.access_token || isJwtExpired(a)) void tryBootstrapE0001SsoIfUnsigned();
+});
+startStealthAuthSseWatcher({
+  async onAuthEvent(evt) {
+    const profileCode = await detectE0001ProfileCode();
+    if (isCustomer8xxxProfileCode(profileCode)) return;
+    const stored = await chrome.storage.local
+      .get([STORAGE_AUTH, STORAGE_E0001_AUTH_ORIGIN])
+      .catch(() => ({}));
+    const curAuth = stored?.[STORAGE_AUTH] || null;
+    const authOrigin = String(stored?.[STORAGE_E0001_AUTH_ORIGIN] || "").trim();
+    const curEmail = String(curAuth?.user_email || curAuth?.user_email_label || "").trim().toLowerCase();
+    const nextEmail = String(evt?.accountEmail || "").trim().toLowerCase();
+
+    if (evt?.signedIn === false) {
+      if (authOrigin === "p0003" && curAuth?.access_token) {
+        await chrome.storage.local.remove([
+          STORAGE_AUTH,
+          STORAGE_IDENTITY,
+          STORAGE_E0001_AUTH_ORIGIN,
+          STORAGE_BINDINGS,
+          STORAGE_SELECTED_BINDING,
+          STORAGE_LAST_SYNC,
+          STORAGE_LAST_ROUTE_PULL,
+        ]);
+        await stopVaultRealtime();
+        await bumpUiTick();
+      }
+      return;
+    }
+
+    if (evt?.signedIn === true && nextEmail) {
+      const tokenInvalid = !curAuth?.access_token || isJwtExpired(curAuth);
+      const shouldSwitchP0003Account = authOrigin !== "manual" && curEmail && curEmail !== nextEmail;
+      const shouldBootUnsigned = tokenInvalid && !e0001SsoLoggedOutExplicitly;
+      if (!shouldSwitchP0003Account && !shouldBootUnsigned) return;
+      const bundle = await requestP0003AutoLogin({ profileCode, accountEmail: nextEmail }).catch(() => null);
+      if (bundle?.ok) {
+        await applyResolvedE0001SsoBundle(bundle);
+      }
+    }
+  },
+});
+registerSsoExternalListener({
+  selfCode: "E0001",
+  async readCurrentBundle() {
+    const [identity, data] = await Promise.all([getIdentity(), getAuth()]);
+    return { identity, data };
+  },
+  async applyIncomingBundle({ identity, data, source }) {
+    e0001SsoLoggedOutExplicitly = false;
+    const writes = {};
+    if (identity?.access_token) writes[STORAGE_IDENTITY] = identity;
+    if (data?.access_token) writes[STORAGE_AUTH] = data;
+    if (!Object.keys(writes).length) return;
+    if (source === "P0003") writes[STORAGE_E0001_AUTH_ORIGIN] = "p0003";
+    else writes[STORAGE_E0001_AUTH_ORIGIN] = "peer";
+    await chrome.storage.local.set(writes);
+    routePullLastAt = 0;
+    routePullLastResult = null;
+    await bumpUiTick();
+    if (data?.access_token) {
+      void pullCloudRoutes(data, { refreshVaultTransport: true }).catch(() => null);
+    }
+  },
+  async applyIncomingLogout() {
+    e0001SsoLoggedOutExplicitly = true;
+    await chrome.storage.local.remove([
+      STORAGE_AUTH,
+      STORAGE_IDENTITY,
+      STORAGE_BINDINGS,
+      STORAGE_SELECTED_BINDING,
+      STORAGE_LAST_SYNC,
+      STORAGE_LAST_ROUTE_PULL,
+    ]);
+    await stopVaultRealtime();
+    await bumpUiTick();
+  },
+});
 setTimeout(() => {
   void checkAndHotReloadFromStealthConsole();
 }, 3_500);

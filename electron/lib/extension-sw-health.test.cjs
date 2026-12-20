@@ -108,3 +108,145 @@ test("inspectMv3ServiceWorkerFleetHealth reports healthy vs needs-heal and skips
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("detectDeadSwInCdpTargets and healRunningProfilesDeadServiceWorkers detect missing/stale SW and skip 8xxx/9xxx/headless", async () => {
+  const {
+    detectDeadSwInCdpTargets,
+    healRunningProfilesDeadServiceWorkers,
+  } = require("./extension-sw-healer.cjs");
+
+  const secSettings = {
+    ehlfggnaljhaehaaflmcojimgbolilcb: {
+      state: 1,
+      manifest: { name: "E0001 Cookie Bridge", version: "1.2.85" },
+      serviceworkerevents: [],
+    },
+    kldoeipllnpkahkaceadgjpblglmdjck: {
+      state: 1,
+      manifest: { name: "E0002 Browser Operator", version: "0.1.54" },
+      service_worker_registration_info: { version: "0.1.54" },
+      serviceworkerevents: ["runtime.onInstalled"],
+    },
+  };
+  const targets = [
+    {
+      type: "service_worker",
+      url: "chrome-extension://kldoeipllnpkahkaceadgjpblglmdjck/background.js",
+    },
+  ];
+
+  const issues = detectDeadSwInCdpTargets(targets, secSettings, {
+    e0001: "1.2.85",
+    e0002: "0.1.55",
+  });
+  assert.equal(issues.length, 2);
+  assert.equal(issues[0].kind, "e0001");
+  assert.equal(issues[0].reason, "missing_or_poisoned_sw");
+  assert.equal(issues[1].kind, "e0002");
+  assert.equal(issues[1].reason, "version_mismatch");
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-sw-healer-"));
+  const origFetch = globalThis.fetch;
+  try {
+    for (const code of ["0043", "8005", "9991"]) {
+      const defDir = path.join(root, "profiles", code, "Default");
+      fs.mkdirSync(defDir, { recursive: true });
+      fs.writeFileSync(path.join(defDir, "Secure Preferences"), JSON.stringify({ extensions: { settings: secSettings } }), "utf8");
+    }
+
+    // Start a tiny loopback mock /json/list server so fetchJsonLoopback sees the targets
+    const http = require("node:http");
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/json/list") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(targets));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    const port = srv.address().port;
+
+    const healedPorts = [];
+    const mockSessionManager = {
+      listRunning: () => [
+        { id: "0043", name: "0043", debugPort: port, headless: false },
+        { id: "0099", name: "0099", debugPort: port, headless: true },
+        { id: "8005", name: "8005", debugPort: port, headless: false },
+        { id: "9991", name: "9991", debugPort: port, headless: false },
+      ],
+    };
+
+    try {
+      const result = await healRunningProfilesDeadServiceWorkers({
+        userDataRoot: root,
+        sessionManager: mockSessionManager,
+        expectedVersions: { e0001: "1.2.85", e0002: "0.1.55" },
+        force: true,
+        cdpHealFn: async ({ debugPort, extIds }) => {
+          healedPorts.push({ debugPort, extIds });
+          return { ok: true, method: "mock", reloadedIds: extIds, liveSwIdsAfter: extIds };
+        },
+      });
+      assert.equal(result.inspectedCount, 1);
+      assert.equal(result.healedCount, 1);
+      assert.equal(healedPorts.length, 1);
+      assert.deepEqual(healedPorts[0].extIds.sort(), [
+        "ehlfggnaljhaehaaflmcojimgbolilcb",
+        "kldoeipllnpkahkaceadgjpblglmdjck",
+      ]);
+      assert.ok(result.skipped.some((s) => s.profileCode === "8005" && s.reason === "protected_8xxx_or_9xxx"));
+      assert.ok(result.skipped.some((s) => s.profileCode === "9991" && s.reason === "protected_8xxx_or_9xxx"));
+      assert.ok(result.skipped.some((s) => s.profileCode === "0099" && s.reason === "headless_or_shadow"));
+    } finally {
+      await new Promise((r) => srv.close(r));
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("hasMissingOrStaleSwInPrefs flags only poisoned or outdated E0001/E0002 profiles", () => {
+  const { hasMissingOrStaleSwInPrefs } = require("./extension-sw-healer.cjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-sw-prefcheck-"));
+  try {
+    const mk = (name, settings) => {
+      const defDir = path.join(root, name, "Default");
+      fs.mkdirSync(defDir, { recursive: true });
+      fs.writeFileSync(path.join(defDir, "Secure Preferences"), JSON.stringify({ extensions: { settings } }), "utf8");
+      return path.join(root, name);
+    };
+
+    const healthyDir = mk("healthy", {
+      ehlfggnaljhaehaaflmcojimgbolilcb: {
+        state: 1,
+        manifest: { name: "E0001 Cookie Bridge", version: "1.2.86" },
+        service_worker_registration_info: { version: "1.2.86" },
+        serviceworkerevents: ["runtime.onStartup"],
+      },
+    });
+    const poisonedDir = mk("poisoned", {
+      kldoeipllnpkahkaceadgjpblglmdjck: {
+        state: 1,
+        manifest: { name: "E0002 Browser Operator", version: "0.1.56" },
+        serviceworkerevents: [],
+      },
+    });
+    const staleDir = mk("stale", {
+      ehlfggnaljhaehaaflmcojimgbolilcb: {
+        state: 1,
+        manifest: { name: "E0001 Cookie Bridge", version: "1.2.82" },
+        service_worker_registration_info: { version: "1.2.82" },
+        serviceworkerevents: ["runtime.onInstalled"],
+      },
+    });
+
+    assert.equal(hasMissingOrStaleSwInPrefs(healthyDir, { e0001: "1.2.86", e0002: "0.1.56" }), false);
+    assert.equal(hasMissingOrStaleSwInPrefs(poisonedDir, { e0001: "1.2.86", e0002: "0.1.56" }), true);
+    assert.equal(hasMissingOrStaleSwInPrefs(staleDir, { e0001: "1.2.86", e0002: "0.1.56" }), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
