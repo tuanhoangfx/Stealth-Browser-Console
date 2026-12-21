@@ -663,14 +663,44 @@ function buildSystemAndRuntimeRoutes(deps) {
           }
         };
 
+        const probeWindowPreloadReady = async (win) => {
+          const wc = win?.webContents;
+          if (!wc || wc.isDestroyed?.()) return false;
+          if (wc.isCrashed?.()) return false;
+          const runOnce = () =>
+            new Promise((resolve) => {
+              let settled = false;
+              const done = (ok) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve(Boolean(ok));
+              };
+              const timer = setTimeout(() => done(false), 1500);
+              if (typeof timer.unref === "function") timer.unref();
+              Promise.resolve()
+                .then(() => wc.executeJavaScript("Boolean(window.routerApi && window.stealthApi)", true))
+                .then((val) => done(Boolean(val)))
+                .catch(() => done(false));
+            });
+
+          if (await runOnce()) return true;
+          const stillLoading = Boolean(wc.isLoading?.());
+          await new Promise((r) => setTimeout(r, stillLoading ? 600 : 250));
+          if (!win || win.isDestroyed?.() || !win.webContents || win.webContents.isDestroyed?.()) return false;
+          if (win.webContents.isCrashed?.()) return false;
+          if (await runOnce()) return true;
+          // Avoid false-positive destroy/recreate while renderer is still actively loading a fresh page.
+          if (win.webContents.isLoading?.()) return true;
+          return false;
+        };
+
         const healWindowPreloadIfBroken = async (win, targetIndex, hpVer, { forceShow = false } = {}) => {
           if (!win || win.isDestroyed()) return win;
-          const hasPreload = await win.webContents
-            .executeJavaScript("Boolean(window.routerApi && window.stealthApi)", true)
-            .catch(() => false);
+          const hasPreload = await probeWindowPreloadReady(win);
           if (hasPreload) return win;
 
-          const { BrowserWindow } = require("electron");
+          const { app, BrowserWindow } = require("electron");
           const wasVisible = forceShow || win.isVisible();
           const defaultPreload = path.join(electronDir, "preload.cjs");
           const unpackedPreload =
@@ -679,14 +709,30 @@ function buildSystemAndRuntimeRoutes(deps) {
               : defaultPreload;
           const iconPath = resolveConsoleIconPath();
           let chromeOpts = { autoHideMenuBar: true, backgroundColor: "#0b1020" };
+          let desktopMenuApi = null;
           try {
-            const { getDesktopWindowChromeOptions } = require("../lib/desktop-app-menu.cjs");
-            if (typeof getDesktopWindowChromeOptions === "function") {
-              chromeOpts = getDesktopWindowChromeOptions();
+            desktopMenuApi = require("../lib/desktop-app-menu.cjs");
+            if (typeof desktopMenuApi?.getDesktopWindowChromeOptions === "function") {
+              chromeOpts = desktopMenuApi.getDesktopWindowChromeOptions();
             }
           } catch {
             /* fallback */
           }
+          let title = "Stealth Browser Console";
+          let devBadgeApi = null;
+          try {
+            devBadgeApi = require("../lib/electron-dev-badge.cjs");
+            if (typeof devBadgeApi?.formatElectronWindowTitle === "function") {
+              title = devBadgeApi.formatElectronWindowTitle("Stealth Browser Console");
+            }
+          } catch {
+            /* fallback */
+          }
+          const isDevRuntime = Boolean(
+            (app && !app.isPackaged) || process.env.STEALTH_DEV_ISOLATED === "1",
+          );
+          // sandbox MUST stay false: electron/preload.cjs requires ./lib/desktop-host-kit.cjs
+          // (matches electron/main.cjs:1836). sandbox: true breaks window.stealthApi & routerApi.
           const newWin = new BrowserWindow({
             ...chromeOpts,
             width: 1380,
@@ -694,16 +740,40 @@ function buildSystemAndRuntimeRoutes(deps) {
             minWidth: 1100,
             minHeight: 720,
             backgroundColor: "#0b1020",
-            title: "Stealth Browser Console",
+            title,
             show: false,
             ...(iconPath ? { icon: iconPath } : {}),
             webPreferences: {
               preload: unpackedPreload,
               contextIsolation: true,
               nodeIntegration: false,
-              sandbox: true,
+              sandbox: false,
             },
           });
+          if (typeof devBadgeApi?.attachElectronDevWindowBadge === "function") {
+            try {
+              devBadgeApi.attachElectronDevWindowBadge(newWin, {
+                productName: "Stealth Browser Console",
+                version: hpVer || app?.getVersion?.() || "",
+                isDev: isDevRuntime,
+              });
+            } catch {
+              /* ignore */
+            }
+          }
+          try {
+            const { bindRendererReloadShortcuts } = require("../lib/renderer-reload.cjs");
+            if (typeof bindRendererReloadShortcuts === "function") {
+              bindRendererReloadShortcuts(newWin, (w) => {
+                if (w && !w.isDestroyed() && fs.existsSync(targetIndex)) {
+                  return w.loadFile(targetIndex);
+                }
+                return Promise.resolve();
+              });
+            }
+          } catch {
+            /* ignore */
+          }
           newWin.on("close", (event) => {
             const { isAppQuitting } = require("../lib/app-quit-state.cjs");
             if (isAppQuitting()) return;

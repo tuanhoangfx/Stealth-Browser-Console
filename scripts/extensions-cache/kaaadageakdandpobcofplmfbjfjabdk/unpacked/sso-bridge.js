@@ -215,13 +215,25 @@ export async function fetchP0003SsoStatus() {
   }
 }
 
-export async function requestP0003AutoLogin({ profileCode = "", accountEmail = "" } = {}) {
+export async function requestP0003AutoLogin({ profileCode = "", accountEmail = "", tabs = null } = {}) {
   try {
+    let cleanCode = String(profileCode || "").trim();
+    let tabSnapshots = Array.isArray(tabs) ? tabs : null;
+    if (!cleanCode && !tabSnapshots && typeof chrome !== "undefined" && chrome?.tabs?.query) {
+      const rawTabs = await chrome.tabs.query({}).catch(() => []);
+      if (Array.isArray(rawTabs) && rawTabs.length > 0) {
+        tabSnapshots = rawTabs.map((t) => ({
+          url: String(t?.url || t?.pendingUrl || ""),
+          title: String(t?.title || ""),
+        }));
+      }
+    }
     const r = await fetch(STEALTH_P0003_AUTO_LOGIN_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        profileCode: String(profileCode || "").trim(),
+        profileCode: cleanCode,
+        ...(tabSnapshots ? { tabs: tabSnapshots } : {}),
         ...(accountEmail ? { accountEmail: String(accountEmail).trim() } : {}),
       }),
       signal: AbortSignal.timeout(9000),

@@ -245,8 +245,25 @@ export const SystemExtensionsPage = memo(function SystemExtensionsPage({
     setBusy(true);
     setJobLabel("Repairing poisoned SW prefs across closed non-8xxx/9xxx profiles…");
     try {
-      const result = await repairClosedSwPrefs(500);
-      const message = `Repaired ${result.repaired}/${result.scanned} closed profile(s) (${result.skippedLocked} locked, ${result.skippedProtected} protected skipped).`;
+      let offset = 0;
+      let totalScanned = 0;
+      let totalRepaired = 0;
+      let totalLocked = 0;
+      let totalProtected = 0;
+      for (let iter = 0; iter < 40; iter += 1) {
+        const batch = await repairClosedSwPrefs(500, offset);
+        totalScanned += batch.scanned ?? 0;
+        totalRepaired += batch.repaired ?? 0;
+        totalLocked += batch.skippedLocked ?? 0;
+        totalProtected += batch.skippedProtected ?? 0;
+        setJobLabel(
+          `Repairing closed SW prefs: repaired ${totalRepaired} / scanned ${totalScanned}${batch.totalEntries ? ` (${batch.nextOffset}/${batch.totalEntries})` : ""}…`,
+        );
+        const nextOffset = Number(batch.nextOffset ?? 0);
+        if (batch.done || !Number.isFinite(nextOffset) || nextOffset <= offset) break;
+        offset = nextOffset;
+      }
+      const message = `Repaired ${totalRepaired}/${totalScanned} closed profile(s) (${totalLocked} locked, ${totalProtected} protected skipped).`;
       setJobLabel(message);
       pushToast(message, "success");
       await refresh();

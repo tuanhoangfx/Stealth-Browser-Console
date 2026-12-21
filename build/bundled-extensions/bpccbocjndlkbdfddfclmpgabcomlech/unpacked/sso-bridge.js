@@ -30,19 +30,36 @@ const ALLOWED_PEER_EXTENSION_IDS = new Set([
   ...KNOWN_EXTENSION_IDS.E0002,
 ]);
 
-export function isPlausibleJwt(token) {
+export function parseJwtClaims(token) {
   const s = String(token || "").trim();
-  if (!s) return false;
+  if (!s) return null;
   const parts = s.split(".");
-  if (parts.length !== 3) return false;
+  if (parts.length !== 3) return null;
   try {
     const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
     const json = JSON.parse(atob(padded));
-    return Boolean(json && (json.sub || json.role));
+    return json && typeof json === "object" ? json : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isPlausibleJwt(token) {
+  const json = parseJwtClaims(token);
+  return Boolean(json && (json.sub || json.role));
+}
+
+export function isJwtUnexpired(token, minRemainingSec = 60, nowSec = Math.floor(Date.now() / 1000)) {
+  const json = parseJwtClaims(token);
+  if (!json || !(json.sub || json.role)) return false;
+  const exp = Number(json.exp || 0);
+  if (!Number.isFinite(exp) || exp <= 0) return false;
+  return exp - nowSec > minRemainingSec;
+}
+
+export function hasFreshDataPlane(bundle, minRemainingSec = 60) {
+  return Boolean(bundle && typeof bundle === "object" && isJwtUnexpired(bundle?.data?.access_token, minRemainingSec));
 }
 
 export function isValidSsoBundle(bundle) {
@@ -129,7 +146,7 @@ export async function broadcastSsoLogout({ selfCode } = {}) {
   return { ok: true };
 }
 
-export async function pullSsoBundleFromPeersOrStealth({ selfCode } = {}) {
+export async function pullSsoBundleFromPeersOrStealth({ selfCode, requireFreshData = true } = {}) {
   const peers = peerIdsForSelf(selfCode);
   for (const peerId of peers) {
     const resp = await sendPeerExternalMessage(
@@ -138,6 +155,7 @@ export async function pullSsoBundleFromPeersOrStealth({ selfCode } = {}) {
       850,
     );
     if (resp?.ok && resp?.hasSession && isValidSsoBundle(resp)) {
+      if (requireFreshData && !hasFreshDataPlane(resp, 60)) continue;
       return {
         ok: true,
         channel: `peer:${peerId}`,
@@ -156,13 +174,15 @@ export async function pullSsoBundleFromPeersOrStealth({ selfCode } = {}) {
     if (r.ok) {
       const body = await r.json().catch(() => null);
       if (body?.ok && body?.hasSession && isValidSsoBundle(body)) {
-        return {
-          ok: true,
-          channel: "p0003_broker",
-          source: body.source || "p0003",
-          identity: body.identity || null,
-          data: body.data || null,
-        };
+        if (!requireFreshData || hasFreshDataPlane(body, 60)) {
+          return {
+            ok: true,
+            channel: "p0003_broker",
+            source: body.source || "p0003",
+            identity: body.identity || null,
+            data: body.data || null,
+          };
+        }
       }
     }
   } catch {
@@ -195,13 +215,25 @@ export async function fetchP0003SsoStatus() {
   }
 }
 
-export async function requestP0003AutoLogin({ profileCode = "", accountEmail = "" } = {}) {
+export async function requestP0003AutoLogin({ profileCode = "", accountEmail = "", tabs = null } = {}) {
   try {
+    let cleanCode = String(profileCode || "").trim();
+    let tabSnapshots = Array.isArray(tabs) ? tabs : null;
+    if (!cleanCode && !tabSnapshots && typeof chrome !== "undefined" && chrome?.tabs?.query) {
+      const rawTabs = await chrome.tabs.query({}).catch(() => []);
+      if (Array.isArray(rawTabs) && rawTabs.length > 0) {
+        tabSnapshots = rawTabs.map((t) => ({
+          url: String(t?.url || t?.pendingUrl || ""),
+          title: String(t?.title || ""),
+        }));
+      }
+    }
     const r = await fetch(STEALTH_P0003_AUTO_LOGIN_URL, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        profileCode: String(profileCode || "").trim(),
+        profileCode: cleanCode,
+        ...(tabSnapshots ? { tabs: tabSnapshots } : {}),
         ...(accountEmail ? { accountEmail: String(accountEmail).trim() } : {}),
       }),
       signal: AbortSignal.timeout(9000),

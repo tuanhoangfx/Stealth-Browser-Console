@@ -200,7 +200,7 @@ if (!gotSingleInstanceLock) {
             "Content-Type": "application/json",
             "Content-Length": Buffer.byteLength(payload),
           },
-          timeout: 800,
+          timeout: 2500,
         },
         (res) => {
           let raw = "";
@@ -236,7 +236,7 @@ if (!gotSingleInstanceLock) {
       });
       req.write(payload);
       req.end();
-      setTimeout(() => app.exit(0), 900).unref();
+      setTimeout(() => app.exit(0), 2800).unref();
     } catch {
       app.exit(0);
     }

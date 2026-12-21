@@ -1803,7 +1803,7 @@ async function saveAirwallexApiKeysAssist(msg = {}) {
 
 /* ── Universal Service + P0003 Active Profile Zero-Select Vault Resolver ── */
 const VAULT_ROW_SELECT =
-  "id,browser,service,account,service_uid,password,secret,backup_code,mail_recover,mail_forward,status,quota_status,plan_package,plan_status,ownership,stealth_snapshot,row_scope";
+  "id,browser,service,account,service_uid,password,secret,backup_code,mail_recover,mail_forward,mail_google,status,quota_status,plan_package,plan_status,ownership,stealth_snapshot,row_scope";
 
 function findServiceSpecByName(serviceName = "") {
   const clean = String(serviceName || "").trim().toLowerCase();
@@ -1843,11 +1843,13 @@ function mapVaultRowToAssistAccount(row, { mailPwByEmail, gmailMasterOnProfile, 
   const cleanSecret = normalizeTotpSecret(rawSecret);
   const mailRecover = String(row?.mail_recover || "").trim().toLowerCase();
   const mailForward = String(row?.mail_forward || "").trim().toLowerCase();
+  const mailGoogle = String(row?.mail_google || snap?.verified_mail_google || "").trim().toLowerCase();
   const effectiveMailbox = mailRecover || mailForward || accountLower;
   const mailPw =
     mailPwByEmail.get(accountLower) ||
     (mailRecover ? mailPwByEmail.get(mailRecover) : "") ||
     (mailForward ? mailPwByEmail.get(mailForward) : "") ||
+    (mailGoogle ? mailPwByEmail.get(mailGoogle) : "") ||
     "";
 
   return {
@@ -1864,6 +1866,8 @@ function mapVaultRowToAssistAccount(row, { mailPwByEmail, gmailMasterOnProfile, 
     backupCode: String(row.backup_code || "").trim(),
     mailRecover,
     mailForward,
+    mailGoogle,
+    mailGooglePassword: mailGoogle ? mailPwByEmail.get(mailGoogle) || "" : "",
     webmailUrl: resolveWebmailRecoveryUrl(effectiveMailbox),
     mailPassword: mailPw,
     status: String(row.status || ""),
@@ -2032,15 +2036,31 @@ async function resolveVaultAssistForTab({
 
     const candidateRows = [...mergedById.values()];
 
-    // Fetch linked mail password for the top candidate if not already in profileRows
+    // Fetch linked mail password for top candidate & linked mail_google if not already in profileRows
     const primaryEmailCandidate = String(matchedOnProfile[0]?.account || candidateRows[0]?.account || "")
       .trim()
       .toLowerCase();
-    if (primaryEmailCandidate && primaryEmailCandidate.includes("@") && !mailPwByEmail.has(primaryEmailCandidate)) {
+    const primaryGoogleMailCandidate = String(
+      matchedOnProfile[0]?.mail_google ||
+        matchedOnProfile[0]?.stealth_snapshot?.verified_mail_google ||
+        candidateRows[0]?.mail_google ||
+        candidateRows[0]?.stealth_snapshot?.verified_mail_google ||
+        "",
+    )
+      .trim()
+      .toLowerCase();
+    const missingMailQueries = [primaryEmailCandidate, primaryGoogleMailCandidate].filter(
+      (em, idx, arr) => em && em.includes("@") && !mailPwByEmail.has(em) && arr.indexOf(em) === idx,
+    );
+    if (missingMailQueries.length > 0) {
       try {
+        const mailFilter =
+          missingMailQueries.length === 1
+            ? `account=ilike.${encodeURIComponent(missingMailQueries[0])}`
+            : `account=in.(${encodeURIComponent(missingMailQueries.map((v) => `"${v.replace(/"/g, "")}"`).join(","))})`;
         const mRes = await restGetJson(
           dataAuth,
-          `twofa_accounts?select=account,password,service&deleted_at=is.null&row_scope=eq.mail&account=ilike.${encodeURIComponent(primaryEmailCandidate)}&limit=5`,
+          `twofa_accounts?select=account,password,service&deleted_at=is.null&row_scope=eq.mail&${mailFilter}&limit=8`,
           { timeoutMs: 3500 },
         );
         const mRows = mRes.ok ? mRes.data : [];

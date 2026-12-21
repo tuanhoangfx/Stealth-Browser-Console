@@ -34,10 +34,10 @@
   },
   "health": {
     "status": "Active",
-    "note": "CWS in_review v0.1.59 (live v0.1.57) — bpccbocjndlkbdfddfclmpgabcomlech"
+    "note": "CWS in_review v0.1.61 (live v0.1.60) — bpccbocjndlkbdfddfclmpgabcomlech"
   },
   "release": {
-    "version": "0.1.59",
+    "version": "0.1.62",
     "readiness": [
       "manifest-v3",
       "operator-cdp-contract",
@@ -49,10 +49,10 @@
       "url": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/tag/v0.1.44",
       "publishedAt": "2026-12-17T05:37:07.220Z",
       "asset": {
-        "name": "E0002-browser-operator-v0.1.56.zip",
-        "downloadUrl": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/download/v0.1.56/E0002-browser-operator-v0.1.56.zip",
-        "size": 423925,
-        "sha256": "64f09b1cde03a76bd2e7225c15999a5e4acf71300a097b0426e71093b6f8819f"
+        "name": "E0002-browser-operator-v0.1.62.zip",
+        "downloadUrl": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/download/v0.1.62/E0002-browser-operator-v0.1.62.zip",
+        "size": 433354,
+        "sha256": "ed4545969424513d56186a74e47fcd5a7539ee015b162e39621aa1a45dd03284"
       }
     }
   },
@@ -65,9 +65,9 @@
     "chromeWebStorePublisherId": "2a7913fe-ce44-44df-817f-c62be3f9cef2",
     "privacyPolicy": "https://databox.infi28.com/e0002-privacy.html"
   },
-  "manifestUpdatedAt": "2026-12-20T11:39:32.110Z",
+  "manifestUpdatedAt": "2026-12-21T08:10:01.378Z",
   "versions": {
-    "current": "0.1.59",
+    "current": "0.1.62",
     "latestPublished": "0.1.44"
   },
   "ship": {
@@ -88,10 +88,10 @@
   "chromeWebStore": {
     "listingStatus": "in_review",
     "visibility": "public",
-    "submittedAt": "2026-12-20",
-    "lastStatusAt": "2026-12-20T11:39:32.110Z",
-    "submittedVersion": "0.1.59",
+    "submittedAt": "2026-12-21",
+    "lastStatusAt": "2026-12-21T08:06:04.379Z",
+    "submittedVersion": "0.1.61",
     "submittedState": "PENDING_REVIEW",
-    "publishedVersion": "0.1.57"
+    "publishedVersion": "0.1.60"
   }
 }

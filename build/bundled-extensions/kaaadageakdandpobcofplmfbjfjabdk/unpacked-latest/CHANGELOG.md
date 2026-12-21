@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-21 - Header/Options Dark-Light toggle, Light table AA, Kalodata domain parity
+
+- Version: `1.2.90`
+- Timestamp: 2026-12-21 15:02 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add Quick Theme button in Header/Options, WCAG AA Light table contrast, and Kalodata sibling/SPA domain support
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
+## 2026-12-21 - Synced Dark/Light theme toggle in Settings modal
+
+- Version: `1.2.89`
+- Timestamp: 2026-12-21 14:07 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Sync Hub-UI Dark/Light theme controller (e0002-hud-theme-v1) and popup light palette
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
 ## 2026-12-20 - Opaque dark HUD SSOT and SSO reconcile tests
 
 - Version: `1.2.88`

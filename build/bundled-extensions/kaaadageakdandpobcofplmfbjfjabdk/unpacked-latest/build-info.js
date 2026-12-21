@@ -1,7 +1,7 @@
 /** Shipped build label (bump when releasing extension). */
 window.E0001_BUILD = {
-  version: "1.2.88",
-  updated: "2026-12-20T18:30:49+07:00",
+  version: "1.2.90",
+  updated: "2026-12-21T15:02:01+07:00",
   toolLocal: "http://127.0.0.1:5177/cookie",
   toolProd: "https://databox.infi28.com/cookie",
   toolProdLegacy: "https://tool-manager-zeta.vercel.app/?screen=cookie",

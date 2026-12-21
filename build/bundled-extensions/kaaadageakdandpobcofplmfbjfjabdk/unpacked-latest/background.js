@@ -147,12 +147,35 @@ async function applyResolvedE0001SsoBundle(bundle) {
   return true;
 }
 
+async function scrubLeakedP0003SsoIf8xxx(profileCode) {
+  if (!isCustomer8xxxProfileCode(profileCode)) return false;
+  const st = await chrome.storage.local.get([STORAGE_E0001_AUTH_ORIGIN]).catch(() => ({}));
+  if (st?.[STORAGE_E0001_AUTH_ORIGIN] === "p0003") {
+    await chrome.storage.local.remove([
+      STORAGE_AUTH,
+      STORAGE_IDENTITY,
+      STORAGE_E0001_AUTH_ORIGIN,
+      STORAGE_BINDINGS,
+      STORAGE_SELECTED_BINDING,
+      STORAGE_LAST_SYNC,
+      STORAGE_LAST_ROUTE_PULL,
+    ]);
+    await stopVaultRealtime().catch(() => {});
+    await bumpUiTick();
+    return true;
+  }
+  return false;
+}
+
 async function tryBootstrapE0001SsoIfUnsigned({ force = false } = {}) {
   if (e0001SsoLoggedOutExplicitly && !force) return false;
   if (!force && Date.now() - e0001LastSsoBootstrapAt < 2_000) return false;
   e0001LastSsoBootstrapAt = Date.now();
   const profileCode = await detectE0001ProfileCode({ force: Boolean(force) });
-  if (isCustomer8xxxProfileCode(profileCode)) return false;
+  if (isCustomer8xxxProfileCode(profileCode)) {
+    await scrubLeakedP0003SsoIf8xxx(profileCode);
+    return false;
+  }
 
   let pulled = await pullSsoBundleFromPeersOrStealth({ selfCode: "E0001", requireFreshData: true }).catch(() => null);
   if (!pulled?.ok || !pulled.data?.access_token || isJwtExpired(pulled.data)) {

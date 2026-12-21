@@ -3210,3 +3210,54 @@ tbody tr[role="button"]:focus-visible {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* Synced Opt-in Light Theme (`e0002-hud-theme-v1 = "light"` across HUD & Popup) */
+html.theme-hub[data-hub-theme="light"] {
+  color-scheme: light;
+  --bg: #f8fafc;
+  --panel: #ffffff;
+  --panel-2: #f1f5f9;
+  --text: #0f172a;
+  --muted: #64748b;
+  --border: #cbd5e1;
+  --hub-surface: #ffffff;
+  --hub-surface-2: #f1f5f9;
+  --hub-border: #cbd5e1;
+  --hub-text-primary: #0f172a;
+  --hub-text-muted: #64748b;
+}
+
+html.theme-hub[data-hub-theme="light"] .hub-sidebar-shell,
+html.theme-hub[data-hub-theme="light"] .app-tab-header {
+  border-color: #cbd5e1;
+}
+
+html.theme-hub[data-hub-theme="light"] .modal-shell,
+html.theme-hub[data-hub-theme="light"] .cookie-share-panel {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+
+html.theme-hub[data-hub-theme="light"] .solver-stat-card,
+html.theme-hub[data-hub-theme="light"] .solver-form-card,
+html.theme-hub[data-hub-theme="light"] .vault-detail-box,
+html.theme-hub[data-hub-theme="light"] .solver-input {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+html.theme-hub[data-hub-theme="light"] .cookie-bulk-btn,
+html.theme-hub[data-hub-theme="light"] .settings-zoom-step-btn {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+html.theme-hub[data-hub-theme="light"] .cookie-bulk-btn--active,
+html.theme-hub[data-hub-theme="light"] .settings-zoom-step-btn.is-active {
+  background: #e0e7ff;
+  border-color: #6366f1;
+  color: #312e81;
+}

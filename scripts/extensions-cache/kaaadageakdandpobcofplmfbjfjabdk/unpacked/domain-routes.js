@@ -182,8 +182,20 @@ export function isElevenLabsDomain(domain = "") {
   return normalized === "elevenlabs.io" || normalized.endsWith(".elevenlabs.io");
 }
 
+export function isKalodataDomain(domain = "") {
+  const normalized = normalizeDomainHost(domain);
+  return (
+    normalized === "kalodata.com" ||
+    normalized.endsWith(".kalodata.com") ||
+    normalized === "kalowave.com" ||
+    normalized.endsWith(".kalowave.com")
+  );
+}
+
 const SPA_STORAGE_AUTH_DOMAINS = Object.freeze([
   "elevenlabs.io",
+  "kalodata.com",
+  "boost.kalowave.com",
   ...GOOGLE_OSID_APP_DOMAINS.flatMap((entry) => entry.matchHosts),
   "leonardo.ai",
   "runwayml.com",
@@ -219,6 +231,7 @@ export function relatedCookieDomains(domain = "") {
   const scope = effectiveCookieDomain(domain);
   if (!scope) return [];
   if (isClaudeFamilyDomain(scope)) return [".claude.ai", ".claude.com", ".anthropic.com"];
+  if (isKalodataDomain(scope)) return [".kalodata.com"];
   return [scope];
 }
 
@@ -233,6 +246,10 @@ export function effectiveCookieDomain(domain = "") {
     return legacy ? `.${legacy}` : osidApp.canonicalDomain;
   }
   if (isGoogleDomain(domain)) return ".google.com";
+  if (isKalodataDomain(domain)) {
+    const clean = normalizeDomainHost(domain);
+    return clean.endsWith("kalowave.com") ? ".boost.kalowave.com" : ".kalodata.com";
+  }
   const normalized = normalizeDomainHost(domain);
   if (!normalized) return String(domain ?? "").trim();
   return domain.trim().startsWith(".") ? domain.trim() : `.${normalized}`;
@@ -610,6 +627,11 @@ export function extraSetHostsForCookieHost(host = "") {
     hosts.add("anthropic.com");
     hosts.add("console.anthropic.com");
   }
+  if (isKalodataDomain(normalized)) {
+    hosts.add("kalodata.com");
+    hosts.add("www.kalodata.com");
+    hosts.add("app.kalodata.com");
+  }
   return hosts;
 }
 
@@ -645,6 +667,13 @@ export function extraCookieQueryUrls(base = "") {
       "https://www.claude.com/",
       "https://console.anthropic.com/",
       "https://anthropic.com/",
+    ];
+  }
+  if (isKalodataDomain(scope)) {
+    return [
+      "https://kalodata.com/",
+      "https://www.kalodata.com/",
+      "https://app.kalodata.com/",
     ];
   }
   return [];

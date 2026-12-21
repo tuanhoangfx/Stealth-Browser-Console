@@ -2,7 +2,7 @@
   "name": "e0002-browser-operator",
   "private": true,
   "type": "module",
-  "version": "0.1.59",
+  "version": "0.1.62",
   "description": "E0002 Browser Operator — Manifest V3 extension that approves Muse scans and joins Facebook groups on the scan list.",
   "scripts": {
     "test": "node scripts/run-tests.mjs",

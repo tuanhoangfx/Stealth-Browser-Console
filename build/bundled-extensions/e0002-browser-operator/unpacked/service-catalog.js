@@ -50,6 +50,7 @@ export const SERVICE_CATALOG = Object.freeze([
     authedSurface: (h, p) =>
       (h === "cursor.com" || h.endsWith(".cursor.com")) &&
       (p.startsWith("/dashboard") || p.startsWith("/settings") || p.startsWith("/agents")),
+    supportsGoogleOAuth: true,
     twoStepEmailFirst: true,
     otpRegex: /cursor|workos|code|verify|sign in/i,
   },
@@ -240,6 +241,7 @@ export const SERVICE_CATALOG = Object.freeze([
     alwaysMount: (_h, p) => /^\/(?:login|signup|settings|projects|folder|design)/i.test(p) || p === "/",
     authedSurface: (_h, p) => !/^\/(?:login|signup)(\/|$)/i.test(p) && (p === "/" || /^\/(?:settings|folder|projects|design)/i.test(p)),
     compactOnAuthedChat: (_h, p) => !/^\/(?:login|signup|settings)(\/|$)/i.test(p),
+    supportsGoogleOAuth: true,
     twoStepEmailFirst: true,
     otpRegex: /canva|code|login|verify/i,
   },
@@ -502,6 +504,25 @@ export const SERVICE_CATALOG = Object.freeze([
     authHosts: [],
     authPathRe: /^\/(?:app\/login|app\/signup|login|signup)/i,
     otpRegex: /airwallex|verification|security code/i,
+  },
+  {
+    service: "Kalodata",
+    aliases: ["Kalodata", "Kalowave"],
+    accent: "#3b82f6",
+    badgeBg: "rgba(59,130,246,0.18)",
+    badgeColor: "#93c5fd",
+    loginUrl: "https://www.kalodata.com/login",
+    hosts: ["kalodata.com", "www.kalodata.com", "app.kalodata.com", "kalowave.com", "boost.kalowave.com"],
+    authHosts: [],
+    authPathRe: /^\/(?:login|sign-in|signin|register|auth|verify)/i,
+    alwaysMount: (_h, p) =>
+      /^\/(?:login|sign-in|signin|register|auth|explore|dashboard|product|shop|creator|video|live|analytics|settings|member|billing|pricing)/i.test(
+        p || "/",
+      ),
+    authedSurface: (_h, p) => !/^\/(?:login|sign-in|signin|register|auth)(\/|$)/i.test(p || "/"),
+    supportsGoogleOAuth: true,
+    twoStepEmailFirst: false,
+    otpRegex: /kalodata|kalowave|verification|verify|code|mã\s*xác/i,
   },
   {
     service: "Infi Mail",

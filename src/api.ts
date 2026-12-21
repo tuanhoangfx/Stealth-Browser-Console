@@ -795,24 +795,30 @@ export async function healExtensionServiceWorkers(
   throw new Error("Failed to heal MV3 Service Workers on open profiles");
 }
 
-export async function repairClosedSwPrefs(limit = 500): Promise<{
+export type RepairClosedSwResult = {
   ok: boolean;
+  totalEntries: number;
+  offset: number;
+  nextOffset: number;
+  done: boolean;
   scanned: number;
   repaired: number;
   repairedCodes: string[];
   skippedLocked: number;
   skippedProtected: number;
-}> {
+};
+
+export async function repairClosedSwPrefs(limit = 500, offset = 0): Promise<RepairClosedSwResult> {
   for (const base of ["http://127.0.0.1:6003", "http://127.0.0.1:6004"]) {
     try {
       const res = await fetch(`${base}/api/extensions/repair-closed-sw`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ limit }),
+        body: JSON.stringify({ offset, limit }),
       });
       if (!res.ok) continue;
       const data = await res.json();
-      if (data?.ok) return data;
+      if (data?.ok) return data as RepairClosedSwResult;
     } catch {
       // try next port
     }

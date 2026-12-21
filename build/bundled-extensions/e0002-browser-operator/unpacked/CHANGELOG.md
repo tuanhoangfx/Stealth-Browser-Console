@@ -1,5 +1,53 @@
 # Changelog
 
+## 2026-12-21 - 1-Click Google OAuth HUD button via linked mail_google
+
+- Version: `0.1.62`
+- Timestamp: 2026-12-21 15:09 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Map P0020 mail_google and add 1-Click Google OAuth trigger + accounts.google.com handoff on E0002 HUD
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs
+
+---
+## 2026-12-21 - Header/Options theme toggle, Light table AA, Kalodata auto-login
+
+- Version: `0.1.61`
+- Timestamp: 2026-12-21 15:02 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add Kalodata SERVICE_CATALOG + Phone->Email/ToS/Code-Mode login assist, Header/Options Quick Theme, and Light table WCAG AA contrast
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs
+
+---
+## 2026-12-21 - Synced Dark/Light theme toggle across Popup Settings & HUD
+
+- Version: `0.1.60`
+- Timestamp: 2026-12-21 14:08 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Sync Hub-UI Dark/Light theme controller (e0002-hud-theme-v1) between Popup Settings modal and Floating HUD
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs
+
+---
 ## 2026-12-20 - Add opt-in Light HUD theme toggle in Floating HUD
 
 - Version: `0.1.59`

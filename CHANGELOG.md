@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-21 - Multi-batch Repair Closed SW loop
+
+- Version: `9.2.708`
+- Timestamp: 2026-12-21 14:10 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Loop paginated Repair Closed SW batches until done with live scanned/repaired progress
+
+### Verification
+
+- tsc --noEmit
+
+---
+## 2026-12-21 - Fix healWindowPreloadIfBroken sandbox:false and second-instance timeout
+
+- Version: `9.2.707`
+- Timestamp: 2026-12-21 13:58 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Change healWindowPreloadIfBroken BrowserWindow sandbox from true to false so preload.cjs can require desktop-host-kit.cjs, add retry/isLoading guard to probeWindowPreloadReady, bind reload shortcuts/dev badge on recreated window, and raise second-instance hot-reload timeout from 800ms to 2500ms
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/routes/system-and-runtime-routes.test.cjs
+
+---
 ## 2026-12-20 - Add offset batch pagination to repair-closed-sw
 
 - Version: `9.2.706`

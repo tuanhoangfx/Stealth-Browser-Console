@@ -71,10 +71,98 @@
     return `${el.name || ""} ${el.id || ""} ${el.placeholder || ""} ${el.autocomplete || ""} ${el.getAttribute("aria-label") || ""}`.toLowerCase();
   }
 
+  let kalodataTabSwitchKey = "";
+  let kalodataCodeModeKey = "";
+
+  function prepareKalodataLoginForm(idValue = "", hasPassword = true) {
+    if (platform.service !== "Kalodata") return { switched: false };
+    const pathname = String(window.location.pathname || "/");
+    if (!/\/(?:login|sign-in|signin|register|auth)/i.test(pathname)) {
+      return { switched: false };
+    }
+    const cleanId = String(idValue || "").trim();
+    const isEmailAccount = cleanId.includes("@");
+
+    const emailFieldVisible = Array.from(
+      document.querySelectorAll(
+        'input[type="email"], input[id*="email" i], input[name*="email" i], input[placeholder*="email" i]',
+      ),
+    ).some((el) => isVisible(el) && !el.closest(`#${HUD_ID}`));
+
+    if (isEmailAccount && !emailFieldVisible) {
+      const tabKey = `${window.location.pathname}:${cleanId}`;
+      if (kalodataTabSwitchKey !== tabKey) {
+        const emailTab = Array.from(
+          document.querySelectorAll('[role="tab"], button, div, span, a'),
+        ).find((el) => {
+          if (el.closest(`#${HUD_ID}`) || !isVisible(el)) return false;
+          if (el.children.length > 2) return false;
+          const txt = String(el.innerText || el.textContent || "").trim();
+          return /^(?:e-?mail|đăng\s*nhập\s*bằng\s*email)$/i.test(txt);
+        });
+        if (emailTab) {
+          kalodataTabSwitchKey = tabKey;
+          try {
+            emailTab.click();
+          } catch {
+            /* ignore */
+          }
+          return { switched: true, reason: "email_tab" };
+        }
+      }
+    }
+
+    // Auto-check Kalodata Terms of Service checkbox when present & unchecked
+    const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]')).filter(
+      (cb) => !cb.closest(`#${HUD_ID}`) && !cb.disabled,
+    );
+    for (const cb of checkboxes) {
+      if (!cb.checked && (isVisible(cb) || cb.closest("label, .ant-checkbox-wrapper"))) {
+        try {
+          cb.click();
+        } catch {
+          cb.checked = true;
+          cb.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }
+    }
+
+    // Many Kalodata accounts in P0020 have no static password (`hasPass: false`) -> switch to "Log in with code"
+    if (!hasPassword && findPasswordInput()) {
+      const codeKey = `${window.location.pathname}:code:${cleanId}`;
+      if (kalodataCodeModeKey !== codeKey) {
+        const codeSwitch = Array.from(
+          document.querySelectorAll("button, a, span, div"),
+        ).find((el) => {
+          if (el.closest(`#${HUD_ID}`) || !isVisible(el)) return false;
+          if (el.children.length > 2) return false;
+          const txt = String(el.innerText || el.textContent || "").trim();
+          return /^(?:log\s*in\s*with\s*code|đăng\s*nhập\s*bằng\s*mã(?:\s*xác\s*minh)?)$/i.test(txt);
+        });
+        if (codeSwitch) {
+          kalodataCodeModeKey = codeKey;
+          try {
+            codeSwitch.click();
+          } catch {
+            /* ignore */
+          }
+          return { switched: true, reason: "code_mode" };
+        }
+      }
+    }
+
+    return { switched: false };
+  }
+
   function findIdentifierInput() {
+    const isKalodataEmailPref =
+      platform.service === "Kalodata" &&
+      String(activeAccount?.account || "").includes("@");
     const selectors = [
       'input[type="email"]',
       'input[name="email"]',
+      'input[id*="email" i]',
+      'input[placeholder*="email" i]',
       'input[name="identifier"]',
       'input[name="loginfmt"]',
       'input[name="login"]',
@@ -91,6 +179,7 @@
       for (const el of candidates) {
         const hint = fieldHint(el);
         if (/\b(?:search|query|filter|promo|coupon|code|otp|totp|verification|pin)\b/i.test(hint)) continue;
+        if (isKalodataEmailPref && /\bphone\b/i.test(hint) && !/\bemail\b/i.test(hint)) continue;
         if (sel === 'input[type="text"]' || sel === "input:not([type])") {
           if (!/\b(?:email|mail|user|login|phone|account|identifier|uid)\b/i.test(hint)) continue;
         }
@@ -634,8 +723,9 @@
             </div>
 
             <div class="e0002-v2-sub-bar">
-              <span id="e0002-cur-plan-pill" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Plan: —</span>
-              <button type="button" id="e0002-cur-relogin-btn" class="e0002-btn e0002-btn--xs" style="height:22px;" title="Open ${escapeHudHtml(platform.service)} sign-in URL">${HUD_ICONS.rotateCcw || ""}<span>Login Flow</span></button>
+              <span id="e0002-cur-plan-pill" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Plan: —</span>
+              <button type="button" id="e0002-cur-google-oauth-btn" class="e0002-btn e0002-btn--xs e0002-btn--cyan" style="height:22px;flex-shrink:0;" hidden title="1-Click Continue with Google using linked mail_google">${HUD_ICONS.externalLink || ""}<span>Google OAuth</span></button>
+              <button type="button" id="e0002-cur-relogin-btn" class="e0002-btn e0002-btn--xs" style="height:22px;flex-shrink:0;" title="Open ${escapeHudHtml(platform.service)} sign-in URL">${HUD_ICONS.rotateCcw || ""}<span>Login Flow</span></button>
             </div>
           </div>
 
@@ -811,6 +901,7 @@
       magicBtn: qHud("#e0002-cur-magic-btn"),
       openMailBtn: qHud("#e0002-cur-open-mail"),
       backupPwBtn: qHud("#e0002-cur-backup-pw"),
+      googleOAuthBtn: qHud("#e0002-cur-google-oauth-btn"),
       reloginBtn: qHud("#e0002-cur-relogin-btn"),
       captureOpenBtn: qHud("#e0002-cur-capture-open"),
       syncBtn: qHud("#e0002-cur-sync-btn"),
@@ -940,6 +1031,7 @@
       if (els.fillEmailBtn) els.fillEmailBtn.disabled = true;
       if (els.fillPwBtn) els.fillPwBtn.disabled = true;
       if (els.backupPwBtn) els.backupPwBtn.hidden = true;
+      if (els.googleOAuthBtn) els.googleOAuthBtn.hidden = true;
       renderTotpLiveRow();
       return;
     }
@@ -970,7 +1062,189 @@
       els.backupPwBtn.hidden = !hasBackup;
       els.backupPwBtn.disabled = !hasBackup;
     }
+    if (els.googleOAuthBtn) {
+      const linkedGoogle = resolveLinkedGoogleEmail(activeAccount);
+      const showGoogleBtn = Boolean(linkedGoogle) && (Boolean(activeAccount.mailGoogle) || Boolean(platform.supportsGoogleOAuth));
+      els.googleOAuthBtn.hidden = !showGoogleBtn;
+      els.googleOAuthBtn.disabled = !linkedGoogle;
+      els.googleOAuthBtn.title = linkedGoogle
+        ? `1-Click Continue with Google (${linkedGoogle})`
+        : "No linked Google account (mail_google)";
+    }
     renderTotpLiveRow();
+  }
+
+  const PENDING_GOOGLE_OAUTH_KEY = "e0002-pending-google-oauth-v1";
+  let pendingGoogleOAuthConsumed = false;
+
+  function resolveLinkedGoogleEmail(acct) {
+    if (!acct) return "";
+    const candidates = [acct.mailGoogle, acct.account, acct.mailRecover];
+    for (const cand of candidates) {
+      const clean = String(cand || "").trim().toLowerCase();
+      if (/^[^\s@]+@gmail\.com$/i.test(clean)) return clean;
+    }
+    return String(acct.mailGoogle || "").trim().toLowerCase();
+  }
+
+  function findGoogleOAuthTriggerButton() {
+    const candidates = Array.from(document.querySelectorAll('button, a, [role="button"], div, span')).filter((el) => {
+      if (el.closest(`#${HUD_ID}`) || !isVisible(el)) return false;
+      if (el.children.length > 4) return false;
+      const cls = String(el.className || "").toLowerCase();
+      const testId = String(el.getAttribute("data-testid") || el.getAttribute("data-provider") || "").toLowerCase();
+      const aria = String(el.getAttribute("aria-label") || el.getAttribute("title") || "").trim();
+      const txt = String(el.innerText || el.textContent || "").trim().replace(/\s+/g, " ");
+      if (!txt && !aria && !testId.includes("google") && !cls.includes("google")) return false;
+      if (/continue\s+with\s+google|sign\s*in\s+with\s+google|log\s*in\s+with\s+google|tiếp\s*tục\s*(?:với|bằng)\s*google|đăng\s*nhập\s*(?:với|bằng)\s*google/i.test(`${txt} ${aria}`)) {
+        return true;
+      }
+      if (/^(?:google)$/i.test(txt) && (el.tagName === "BUTTON" || el.tagName === "A" || el.getAttribute("role") === "button" || cls.includes("google") || cls.includes("oauth") || cls.includes("social") || cls.includes("third"))) {
+        return true;
+      }
+      if ((testId.includes("google") || cls.includes("google-login") || cls.includes("oauth-google")) && (el.tagName === "BUTTON" || el.tagName === "A" || el.getAttribute("role") === "button")) {
+        return true;
+      }
+      return false;
+    });
+    candidates.sort((a, b) => {
+      const score = (el) => {
+        const tag = el.tagName;
+        return (tag === "BUTTON" || tag === "A" ? 0 : 10) + el.children.length;
+      };
+      return score(a) - score(b);
+    });
+    return candidates[0] || null;
+  }
+
+  async function processPendingGoogleOAuthHandoff() {
+    if (pendingGoogleOAuthConsumed) return false;
+    let bag = null;
+    try {
+      bag = await chrome.storage?.local?.get?.([PENDING_GOOGLE_OAUTH_KEY]);
+    } catch {
+      bag = null;
+    }
+    const pending = bag?.[PENDING_GOOGLE_OAUTH_KEY];
+    if (!pending || !pending.email || Date.now() - Number(pending.ts || 0) > 120_000) {
+      return false;
+    }
+    const cleanEmail = String(pending.email).trim().toLowerCase();
+
+    // 1. On accounts.google.com chooser / email step: pick matching linked Google email
+    if (host === "accounts.google.com") {
+      const accountTile = Array.from(
+        document.querySelectorAll('[data-identifier], [data-email], li[role="link"], div[role="link"]'),
+      ).find((el) => {
+        if (el.closest(`#${HUD_ID}`) || !isVisible(el)) return false;
+        const idAttr = String(el.getAttribute("data-identifier") || el.getAttribute("data-email") || "").trim().toLowerCase();
+        if (idAttr === cleanEmail) return true;
+        const txt = String(el.innerText || "").toLowerCase();
+        return txt.includes(cleanEmail);
+      });
+      if (accountTile) {
+        pendingGoogleOAuthConsumed = true;
+        void chrome.storage?.local?.remove?.([PENDING_GOOGLE_OAUTH_KEY]);
+        setStatus(`Selecting linked Gmail (${cleanEmail})...`, "ok");
+        accountTile.click();
+        return true;
+      }
+      const idInp = findIdentifierInput();
+      if (idInp) {
+        pendingGoogleOAuthConsumed = true;
+        void chrome.storage?.local?.remove?.([PENDING_GOOGLE_OAUTH_KEY]);
+        setNativeInputValue(idInp, cleanEmail);
+        setTimeout(() => clickContinueEmailButton(), 240);
+        setStatus(`Filled linked Gmail (${cleanEmail}) & continuing...`, "ok");
+        return true;
+      }
+      return false;
+    }
+
+    // 2. Back on service login screen after redirect: click ToS + Google button automatically
+    if (pending.autoClickOnLogin) {
+      if (platform.service === "Kalodata") {
+        prepareKalodataLoginForm(cleanEmail, true);
+      }
+      const triggerBtn = findGoogleOAuthTriggerButton();
+      if (triggerBtn) {
+        pendingGoogleOAuthConsumed = true;
+        void chrome.storage?.local?.set?.({
+          [PENDING_GOOGLE_OAUTH_KEY]: { ...pending, autoClickOnLogin: false, ts: Date.now() },
+        });
+        setStatus(`Launching Google OAuth (${cleanEmail})...`, "ok");
+        triggerBtn.click();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async function handleOneClickGoogleOAuth() {
+    if (authRequiredState) {
+      setStatus("Sign in to E0002 first.", "warn");
+      return;
+    }
+    const googleEmail = resolveLinkedGoogleEmail(activeAccount);
+    if (!googleEmail) {
+      setStatus("No linked Gmail / mail_google configured for this slot.", "warn");
+      return;
+    }
+    await navigator.clipboard.writeText(googleEmail).catch(() => {});
+
+    // On Kalodata, ToS checkbox must be ticked before clicking Google OAuth button
+    if (platform.service === "Kalodata") {
+      prepareKalodataLoginForm(googleEmail, true);
+    }
+
+    const payload = {
+      email: googleEmail,
+      service: platform.service,
+      loginUrl: platform.loginUrl || window.location.href,
+      ts: Date.now(),
+      autoClickOnLogin: false,
+    };
+
+    const triggerBtn = findGoogleOAuthTriggerButton();
+    if (triggerBtn) {
+      try {
+        await chrome.storage?.local?.set?.({ [PENDING_GOOGLE_OAUTH_KEY]: payload });
+      } catch {
+        /* ignore */
+      }
+      setStatus(`Launching Google OAuth (${googleEmail})...`, "ok");
+      triggerBtn.click();
+      return;
+    }
+
+    if (host === "accounts.google.com") {
+      try {
+        await chrome.storage?.local?.set?.({ [PENDING_GOOGLE_OAUTH_KEY]: payload });
+      } catch {
+        /* ignore */
+      }
+      pendingGoogleOAuthConsumed = false;
+      const handled = await processPendingGoogleOAuthHandoff();
+      if (!handled) {
+        setStatus(`Copied ${googleEmail} — choose it on Google sign-in.`, "warn");
+      }
+      return;
+    }
+
+    if (!platform.isAuthRoute && platform.loginUrl) {
+      try {
+        await chrome.storage?.local?.set?.({
+          [PENDING_GOOGLE_OAUTH_KEY]: { ...payload, autoClickOnLogin: true },
+        });
+      } catch {
+        /* ignore */
+      }
+      setStatus(`Opening ${platform.service} login for Google OAuth (${googleEmail})...`, "ok");
+      window.location.href = platform.loginUrl;
+      return;
+    }
+
+    setStatus(`Google OAuth button not found on screen — copied ${googleEmail}.`, "warn");
   }
 
   function preferredLoginIdentifier(acct) {
@@ -994,6 +1268,19 @@
     if (!idValue) {
       setStatus("Selected P0020 row has no account/email identifier.", "warn");
       return false;
+    }
+    const kaloPrep = prepareKalodataLoginForm(idValue, Boolean(activeAccount.password));
+    if (kaloPrep.switched) {
+      setStatus(
+        kaloPrep.reason === "code_mode"
+          ? "Switched Kalodata to Email OTP login mode..."
+          : "Switched Kalodata from Phone to Email login tab...",
+        "muted",
+      );
+      setTimeout(() => {
+        void applyFillIdentifier(autoContinue);
+      }, 260);
+      return true;
     }
     const idInp = findIdentifierInput();
     if (!idInp) {
@@ -2066,6 +2353,21 @@
       return;
     }
 
+    if (host === "accounts.google.com" || platform.isAuthRoute) {
+      void processPendingGoogleOAuthHandoff();
+    }
+
+    if (platform.service === "Kalodata") {
+      const kaloAuto = prepareKalodataLoginForm(
+        preferredLoginIdentifier(activeAccount),
+        Boolean(activeAccount.password),
+      );
+      if (kaloAuto.switched) {
+        setTimeout(() => autoAssistCurrentScreen(), 280);
+        return;
+      }
+    }
+
     const idInp = findIdentifierInput();
     const pwInp = findPasswordInput();
     const otpTarget = findOtpInputs();
@@ -2932,6 +3234,9 @@
     });
     els.openMailBtn?.addEventListener("click", () => {
       void handleOpenMailRecoverTab();
+    });
+    els.googleOAuthBtn?.addEventListener("click", () => {
+      void handleOneClickGoogleOAuth();
     });
     els.reloginBtn?.addEventListener("click", () => {
       window.location.href = platform.loginUrl || window.location.href;

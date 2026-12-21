@@ -304,6 +304,8 @@
   let autoPolledEmailOtpKey = "";
   let autoOtpRetryTimer = null;
   let refreshInFlight = false;
+  let assistRetryCount = 0;
+  let assistRetryTimer = null;
   let totpTickerId = null;
   let totpFetchInFlight = false;
   let lastTotpFetchedEpoch = -1;
@@ -547,6 +549,7 @@
           </div>
           <div class="e0002-v2-hdr-right">
             <span id="e0002-cur-user" class="e0002-v2-user-pill" hidden></span>
+            <button type="button" id="e0002-cur-theme" class="e0002-v2-icon-btn" title="Switch HUD theme (Dark / Light)" aria-label="Switch HUD theme">${HUD_ICONS.sun || "☀"}</button>
             <button type="button" id="e0002-cur-refresh" class="e0002-v2-icon-btn" title="Refresh P0003 profile &amp; P0020 vault" aria-label="Refresh profile and vault">${HUD_ICONS.refresh || "↻"}</button>
             <button type="button" id="e0002-cur-min" class="e0002-v2-icon-btn" title="Minimize to corner pill (${HUD_TOGGLE_SHORTCUT})" aria-label="Minimize HUD">−</button>
           </div>
@@ -774,6 +777,7 @@
       webCountBadge: qHud("#e0002-cur-web-count"),
       slotBadge: qHud("#e0002-cur-slot"),
       minBtn: qHud("#e0002-cur-min"),
+      themeBtn: qHud("#e0002-cur-theme"),
       loginGate: qHud("#e0002-cur-login-gate"),
       authP0003Btn: qHud("#e0002-cur-auth-p0003-btn"),
       authLogin: qHud("#e0002-cur-auth-login"),
@@ -846,6 +850,7 @@
     };
 
     wireHudEvents();
+    syncHudCollapseAndGate();
   }
 
   function setStatus(text, tone = "muted") {
@@ -2681,6 +2686,43 @@
   }
 
   function wireHudEvents() {
+    const STORAGE_HUD_THEME = "e0002-hud-theme-v1";
+    let currentHudTheme = "dark";
+    const applyHudTheme = (mode) => {
+      currentHudTheme = mode === "light" ? "light" : "dark";
+      if (mountedHud?.setTheme) mountedHud.setTheme(currentHudTheme);
+      else if (root) root.setAttribute("data-hud-theme", currentHudTheme);
+      if (els.themeBtn) {
+        els.themeBtn.innerHTML = currentHudTheme === "light" ? HUD_ICONS.moon || "☾" : HUD_ICONS.sun || "☀";
+        els.themeBtn.title =
+          currentHudTheme === "light" ? "Switch HUD to Dark theme" : "Switch HUD to Light theme";
+      }
+    };
+    try {
+      chrome.storage?.local?.get?.([STORAGE_HUD_THEME], (bag) => {
+        if (bag?.[STORAGE_HUD_THEME] === "light" || bag?.[STORAGE_HUD_THEME] === "dark") {
+          applyHudTheme(bag[STORAGE_HUD_THEME]);
+        }
+      });
+      chrome.storage?.onChanged?.addListener?.((changes, area) => {
+        if (area === "local" && changes?.[STORAGE_HUD_THEME]) {
+          applyHudTheme(changes[STORAGE_HUD_THEME].newValue);
+        }
+      });
+    } catch {
+      /* ignore */
+    }
+    els.themeBtn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const next = currentHudTheme === "light" ? "dark" : "light";
+      applyHudTheme(next);
+      try {
+        chrome.storage?.local?.set?.({ [STORAGE_HUD_THEME]: next });
+      } catch {
+        /* ignore */
+      }
+    });
+
     els.minBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       setHudCollapsed(!hudCollapsed);
@@ -3252,6 +3294,13 @@
       return;
     }
     refreshInFlight = true;
+    if (assistRetryTimer) {
+      clearTimeout(assistRetryTimer);
+      assistRetryTimer = null;
+    }
+    if (wantMountNow && !hudMounted) {
+      ensureHudDom();
+    }
 
     try {
       let probeNonce = "";
@@ -3277,7 +3326,22 @@
         document.title = prevT;
       }
 
-      if (!resp) return;
+      if (!resp) {
+        if (wantMountNow) {
+          ensureHudDom();
+          setStatus("Connecting to E0002 service worker...", "warn");
+          const delays = [900, 2200, 4500];
+          if (assistRetryCount < delays.length) {
+            const waitMs = delays[assistRetryCount++];
+            assistRetryTimer = setTimeout(() => {
+              assistRetryTimer = null;
+              void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
+            }, waitMs);
+          }
+        }
+        return;
+      }
+      assistRetryCount = 0;
       lastDynamicProbeHref = curHref;
 
       const onCheckout = isCheckoutSurface();
@@ -3391,18 +3455,7 @@
   // React immediately when user signs in or signs out from E0002 Popup or another tab
   chrome.storage?.onChanged?.addListener?.((changes, area) => {
     if (area === "local" && changes[STORAGE_DATA_AUTH]) {
-      const retryMountIfMissing = () => {
-    if (!hudMounted && !refreshInFlight) {
       void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-    }
-  };
-  window.addEventListener("focus", retryMountIfMissing);
-  window.addEventListener("pageshow", retryMountIfMissing);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") retryMountIfMissing();
-  });
-
-  void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
     }
   });
 
@@ -3414,18 +3467,7 @@
       forceMountedByTrigger = true;
       ensureHudDom();
       setHudCollapsed(false);
-      const retryMountIfMissing = () => {
-    if (!hudMounted && !refreshInFlight) {
       void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-    }
-  };
-  window.addEventListener("focus", retryMountIfMissing);
-  window.addEventListener("pageshow", retryMountIfMissing);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") retryMountIfMissing();
-  });
-
-  void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
       return;
     }
     setHudCollapsed(!hudCollapsed);
@@ -3438,18 +3480,7 @@
     if (!hudMounted || !root || !document.getElementById(HUD_ID)) {
       forceMountedByTrigger = true;
       ensureHudDom();
-      const retryMountIfMissing = () => {
-    if (!hudMounted && !refreshInFlight) {
       void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-    }
-  };
-  window.addEventListener("focus", retryMountIfMissing);
-  window.addEventListener("pageshow", retryMountIfMissing);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") retryMountIfMissing();
-  });
-
-  void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
     }
     setActiveRailTab(tab, { expand: true });
     if (authRequiredState) return;
@@ -3511,18 +3542,7 @@
       return false;
     }
     if (msg?.type === "E0002_AUTH_STATE_CHANGED") {
-      const retryMountIfMissing = () => {
-    if (!hudMounted && !refreshInFlight) {
       void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-    }
-  };
-  window.addEventListener("focus", retryMountIfMissing);
-  window.addEventListener("pageshow", retryMountIfMissing);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") retryMountIfMissing();
-  });
-
-  void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
       return false;
     }
     if (msg?.type === "E0002_FILL_GENERATED_PASSWORD" && msg.password) {
@@ -3577,34 +3597,12 @@
     if (window.location.href !== lastObservedHref) {
       lastObservedHref = window.location.href;
       checkoutDrawerUserToggled = false;
-      const retryMountIfMissing = () => {
-    if (!hudMounted && !refreshInFlight) {
       void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-    }
-  };
-  window.addEventListener("focus", retryMountIfMissing);
-  window.addEventListener("pageshow", retryMountIfMissing);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") retryMountIfMissing();
-  });
-
-  void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
       return;
     }
     if (!hudMounted) {
       if (shouldMountNow()) {
-        const retryMountIfMissing = () => {
-    if (!hudMounted && !refreshInFlight) {
-      void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-    }
-  };
-  window.addEventListener("focus", retryMountIfMissing);
-  window.addEventListener("pageshow", retryMountIfMissing);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") retryMountIfMissing();
-  });
-
-  void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
+        void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
       }
     } else if (!authRequiredState) {
       if (isCheckoutSurface() && !checkoutDrawerUserToggled && !checkoutDrawerOpen) {
@@ -3645,18 +3643,7 @@
       clearTimeout(captureTypingTimer);
       captureTypingTimer = setTimeout(() => {
         if (!hudMounted && shouldMountNow()) {
-          const retryMountIfMissing = () => {
-    if (!hudMounted && !refreshInFlight) {
-      void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-    }
-  };
-  window.addEventListener("focus", retryMountIfMissing);
-  window.addEventListener("pageshow", retryMountIfMissing);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") retryMountIfMissing();
-  });
-
-  void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
+          void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
         } else {
           inspectPageForUnsavedCredentials();
         }

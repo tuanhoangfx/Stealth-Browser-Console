@@ -474,3 +474,60 @@ table.routes-table.hub-users-table--web-links {
   font-size: 11.5px;
   color: var(--muted, #8a93b2);
 }
+
+/* Dense Light-mode WCAG AA overrides for Operators & Web Links tables */
+html.theme-hub[data-hub-theme="light"] .operator-cell-badge {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+html.theme-hub[data-hub-theme="light"] .operator-cell-name,
+html.theme-hub[data-hub-theme="light"] .web-category-pill,
+html.theme-hub[data-hub-theme="light"] .vault-detail-row__val {
+  color: #0f172a;
+}
+
+html.theme-hub[data-hub-theme="light"] .operator-mono-pill,
+html.theme-hub[data-hub-theme="light"] .web-feature-text {
+  color: #475569;
+}
+
+html.theme-hub[data-hub-theme="light"] .operator-active-tab-pill {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+html.theme-hub[data-hub-theme="light"] .route-row--active-tab td {
+  background: #f0fdf4;
+}
+
+html.theme-hub[data-hub-theme="light"] .operator-action-btn {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+html.theme-hub[data-hub-theme="light"] .operator-action-btn:hover:not(:disabled) {
+  background: #e0f2fe;
+  border-color: #38bdf8;
+  color: #0369a1;
+}
+
+html.theme-hub[data-hub-theme="light"] .operator-action-btn--primary {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+html.theme-hub[data-hub-theme="light"] .solver-tier-badge {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+html.theme-hub[data-hub-theme="light"] .solver-tier-badge--warn {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}

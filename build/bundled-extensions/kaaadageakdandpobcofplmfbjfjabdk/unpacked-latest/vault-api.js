@@ -6,6 +6,7 @@ import {
   isFacebookDomain,
   isGoogleDomain,
   isGoogleOsidAppDomain,
+  isKalodataDomain,
   summarizeGoogleCookieNames,
 } from "./domain-routes.js";
 import { hasNonEmptyAuthStorage } from "./site-auth-storage.js";
@@ -345,7 +346,11 @@ function urlsForSet(c) {
     name.startsWith("__Secure-") ||
     name.startsWith("__Host-");
   const scheme =
-    secure || isFacebookDomain(host) || isGoogleDomain(host) || isGoogleOsidAppDomain(host)
+    secure ||
+    isFacebookDomain(host) ||
+    isGoogleDomain(host) ||
+    isGoogleOsidAppDomain(host) ||
+    isKalodataDomain(host)
       ? "https"
       : "http";
   const isStrictHostOnly = Boolean(c.hostOnly) || name.startsWith("__Host-");
