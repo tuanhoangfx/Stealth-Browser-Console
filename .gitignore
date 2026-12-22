@@ -45,3 +45,6 @@ profiles/
 desk-host.env.json
 .*.pid
 .*.state.json
+
+# SSOT binary & build artifact guards
+dist-deploy-*.tgz

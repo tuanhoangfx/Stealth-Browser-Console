@@ -1571,36 +1571,48 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === "E0002_WEB_SHEET_GET") {
     (async () => {
-      const res = await loadUserWebSheetDirectory(
-        {
-          sheetId: msg.sheetId || "",
-          forceRefresh: Boolean(msg.forceRefresh),
-        },
-        { requireSession: requireAuthenticatedDataSession },
-      );
-      sendResponse(res);
+      try {
+        const res = await loadUserWebSheetDirectory(
+          {
+            sheetId: msg.sheetId || "",
+            forceRefresh: Boolean(msg.forceRefresh),
+          },
+          { requireSession: requireAuthenticatedDataSession },
+        );
+        sendResponse(res || { ok: false, error: "Empty response from Web Sheet loader." });
+      } catch (err) {
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
     })();
     return true;
   }
 
   if (msg.type === "E0002_WEB_SHEET_TOGGLE_PIN") {
     (async () => {
-      const res = await toggleUserWebSheetPin(
-        { url: msg.url || "" },
-        { requireSession: requireAuthenticatedDataSession },
-      );
-      sendResponse(res);
+      try {
+        const res = await toggleUserWebSheetPin(
+          { url: msg.url || "" },
+          { requireSession: requireAuthenticatedDataSession },
+        );
+        sendResponse(res || { ok: false, error: "Could not toggle Web Sheet pin." });
+      } catch (err) {
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
     })();
     return true;
   }
 
   if (msg.type === "E0002_WEB_SHEET_RECORD_OPEN") {
     (async () => {
-      const res = await recordUserWebSheetOpen(
-        { urls: Array.isArray(msg.urls) ? msg.urls : [msg.url || ""] },
-        { requireSession: requireAuthenticatedDataSession },
-      );
-      sendResponse(res);
+      try {
+        const res = await recordUserWebSheetOpen(
+          { urls: Array.isArray(msg.urls) ? msg.urls : [msg.url || ""] },
+          { requireSession: requireAuthenticatedDataSession },
+        );
+        sendResponse(res || { ok: false, error: "Could not record Web Sheet open." });
+      } catch (err) {
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
     })();
     return true;
   }

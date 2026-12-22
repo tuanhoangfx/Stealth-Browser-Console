@@ -17,3 +17,6 @@ data/
 *.zip
 *.local.json
 checkout-runtime.local.json
+
+# SSOT binary & build artifact guards
+dist-deploy-*.tgz

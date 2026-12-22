@@ -390,7 +390,59 @@ let autoSubmitTimerId = null;
 let autoClaimOfferClickedAt = 0;
 let autoCheckoutStartedForHref = "";
 let lastAutoPlanProbeAt = 0;
-let lastCheckoutStateDetail = { text: "", tone: "info", cardLabel: "" };
+let checkoutContextInvalidated = false;
+let lastCheckoutStateDetail = { text: "", tone: "info", cardLabel: "", contextInvalidated: false };
+
+function isCheckoutContextInvalidatedError(errOrMsg) {
+  return /context\s*invalidated/i.test(String(errOrMsg || ""));
+}
+
+function markCheckoutContextInvalidated() {
+  checkoutContextInvalidated = true;
+  if (autoSubmitTimerId) {
+    clearTimeout(autoSubmitTimerId);
+    autoSubmitTimerId = null;
+  }
+  updateHudStatus("E0002 updated — click Reload Page to reconnect.", "warn", "", { contextInvalidated: true });
+}
+
+async function sendCheckoutRuntimeMessage(payload) {
+  if (checkoutContextInvalidated) {
+    return { ok: false, __contextInvalidated: true, error: "Extension context invalidated." };
+  }
+  return await new Promise((resolve) => {
+    let settled = false;
+    const done = (val) => {
+      if (settled) return;
+      settled = true;
+      if (val?.__contextInvalidated || isCheckoutContextInvalidatedError(val?.error)) {
+        markCheckoutContextInvalidated();
+      }
+      resolve(val);
+    };
+    try {
+      const maybePromise = chrome.runtime.sendMessage(payload, (resp) => {
+        const errMsg = chrome.runtime?.lastError?.message || "";
+        if (errMsg) {
+          done({ ok: false, __contextInvalidated: isCheckoutContextInvalidatedError(errMsg), error: errMsg });
+          return;
+        }
+        done(resp ?? null);
+      });
+      if (maybePromise && typeof maybePromise.then === "function") {
+        maybePromise
+          .then((resp) => done(resp ?? null))
+          .catch((err) => {
+            const msg = String(err?.message || err || "");
+            done({ ok: false, __contextInvalidated: isCheckoutContextInvalidatedError(msg), error: msg });
+          });
+      }
+    } catch (err) {
+      const msg = String(err?.message || err || "");
+      done({ ok: false, __contextInvalidated: isCheckoutContextInvalidatedError(msg), error: msg });
+    }
+  });
+}
 
 function emitCheckoutBridgeEvent(detail = {}) {
   if (!IS_TOP_FRAME) return;
@@ -432,11 +484,12 @@ function isOpenAiPromoCheckoutSession() {
   return /chatgpt\.com\/(checkout\/|veterans-claim)/i.test(String(location.href || ""));
 }
 
-function updateHudStatus(text, tone = "info", cardLabel = "") {
+function updateHudStatus(text, tone = "info", cardLabel = "", extra = null) {
   lastCheckoutStateDetail = {
     text: String(text || ""),
     tone: String(tone || "info"),
     cardLabel: String(cardLabel || lastCheckoutStateDetail.cardLabel || ""),
+    contextInvalidated: Boolean(extra?.contextInvalidated || checkoutContextInvalidated),
   };
   emitCheckoutBridgeEvent(lastCheckoutStateDetail);
 }
@@ -475,13 +528,11 @@ function detectVisibleCaptchaChallenge() {
       try {
         if (sessionStorage.getItem("e0002_captcha_alerted_v1") !== "1") {
           sessionStorage.setItem("e0002_captcha_alerted_v1", "1");
-          chrome.runtime
-            .sendMessage({
-              type: "E0002_NOTIFY_CHECKOUT_CAPTCHA",
-              url: location.href,
-              cardAlias: lastKnownCardAlias || "visa-5623",
-            })
-            .catch(() => {});
+          void sendCheckoutRuntimeMessage({
+            type: "E0002_NOTIFY_CHECKOUT_CAPTCHA",
+            url: location.href,
+            cardAlias: lastKnownCardAlias || "visa-5623",
+          });
         }
       } catch {
         /* ignore */
@@ -510,10 +561,13 @@ async function requestCheckoutAutofill({ rotate = false, autoSubmit = false, for
   }
   updateHudStatus(rotate ? "Rotating to next vault card…" : "Filling card & billing address…", "info");
   try {
-    const res = await chrome.runtime.sendMessage({
+    const res = await sendCheckoutRuntimeMessage({
       type: rotate ? "E0002_ROTATE_CHECKOUT_CARD" : "E0002_EXECUTE_CHECKOUT_AUTOFILL",
       url: location.href,
     });
+    if (res?.__contextInvalidated || checkoutContextInvalidated) {
+      return { ok: false, contextInvalidated: true, error: res?.error || "Extension context invalidated." };
+    }
     if (res && res.ok) {
       lastKnownCardAlias = res.alias || res.last4 || "";
       const cardTag = res.alias ? `${res.alias} (*${res.last4 || ""})` : `*${res.last4 || "card"}`;
@@ -544,20 +598,18 @@ async function requestCheckoutAutofill({ rotate = false, autoSubmit = false, for
       // Follow-up passes to fill dynamically mounted Billing Address iframe on new Stripe customers
       for (const delayMs of [1800, 3500]) {
         setTimeout(() => {
-          if (detectVisibleCaptchaChallenge()) return;
-          chrome.runtime
-            .sendMessage({
-              type: "E0002_EXECUTE_CHECKOUT_AUTOFILL",
-              url: location.href,
-            })
-            .catch(() => {});
+          if (checkoutContextInvalidated || detectVisibleCaptchaChallenge()) return;
+          void sendCheckoutRuntimeMessage({
+            type: "E0002_EXECUTE_CHECKOUT_AUTOFILL",
+            url: location.href,
+          });
         }, delayMs);
       }
       if (autoSubmit) {
         if (autoSubmitTimerId) clearTimeout(autoSubmitTimerId);
         autoSubmitTimerId = setTimeout(() => {
           autoSubmitTimerId = null;
-          if (detectVisibleCaptchaChallenge()) return;
+          if (checkoutContextInvalidated || detectVisibleCaptchaChallenge()) return;
           if (isOpenAiPromoCheckoutSession() && (promoGuardLocked || getCheckoutSessionDeclineCount() >= 1) && !forceSubmit) {
             updateHudStatus(
               "🛡️ Promo Guard: stopped auto-submit after card decline",
@@ -566,12 +618,10 @@ async function requestCheckoutAutofill({ rotate = false, autoSubmit = false, for
             );
             return;
           }
-          chrome.runtime
-            .sendMessage({
-              type: "E0002_EXECUTE_CHECKOUT_AUTOFILL",
-              url: location.href,
-            })
-            .catch(() => {});
+          void sendCheckoutRuntimeMessage({
+            type: "E0002_EXECUTE_CHECKOUT_AUTOFILL",
+            url: location.href,
+          });
           setTimeout(() => {
             if (detectVisibleCaptchaChallenge()) return;
             const clicked = clickSubscribeSubmitButtonInTopFrame();
@@ -672,7 +722,7 @@ async function probeAndSyncChatGptPlan({ manual = false } = {}) {
       return { ok: true, synced: false, email, planType };
     }
 
-    const syncRes = await chrome.runtime.sendMessage({
+    const syncRes = await sendCheckoutRuntimeMessage({
       type: "E0002_SYNC_CHATGPT_PLUS_PLAN",
       email,
       planType: hasActiveSub ? "plus" : planType,
@@ -680,6 +730,9 @@ async function probeAndSyncChatGptPlan({ manual = false } = {}) {
       expiresAt,
       cardAlias: lastKnownCardAlias,
     });
+    if (syncRes?.__contextInvalidated || checkoutContextInvalidated) {
+      return { ok: false, contextInvalidated: true, email, planType, error: syncRes?.error || "Extension context invalidated." };
+    }
 
     if (syncRes?.ok) {
       sessionStorage.setItem("e0002_plus_synced_v1", `${email}:${hasActiveSub ? "plus" : planType}`);
@@ -782,18 +835,14 @@ function checkPageDeclineAlert() {
       }
       if (lastKnownCardAlias && lastDeclineReportedForAlias !== lastKnownCardAlias) {
         lastDeclineReportedForAlias = lastKnownCardAlias;
-        try {
-          chrome.runtime.sendMessage({
-            type: "E0002_REPORT_CARD_DECLINE",
-            alias: lastKnownCardAlias,
-            reason,
-            declineCode: "generic_decline",
-            sessionDeclineCount: decCount,
-            url: location.href,
-          });
-        } catch {
-          /* ignore */
-        }
+        void sendCheckoutRuntimeMessage({
+          type: "E0002_REPORT_CARD_DECLINE",
+          alias: lastKnownCardAlias,
+          reason,
+          declineCode: "generic_decline",
+          sessionDeclineCount: decCount,
+          url: location.href,
+        });
       }
       return true;
     }
@@ -803,6 +852,7 @@ function checkPageDeclineAlert() {
 
 function tickCheckoutOperator() {
   try {
+    if (checkoutContextInvalidated) return;
     if (IS_TOP_FRAME) {
       if (!e0002SignedIn) return;
       const captchaVisible = detectVisibleCaptchaChallenge();

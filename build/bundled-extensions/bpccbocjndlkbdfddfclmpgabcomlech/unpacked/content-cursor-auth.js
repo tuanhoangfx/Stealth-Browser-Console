@@ -71,10 +71,98 @@
     return `${el.name || ""} ${el.id || ""} ${el.placeholder || ""} ${el.autocomplete || ""} ${el.getAttribute("aria-label") || ""}`.toLowerCase();
   }
 
+  let kalodataTabSwitchKey = "";
+  let kalodataCodeModeKey = "";
+
+  function prepareKalodataLoginForm(idValue = "", hasPassword = true) {
+    if (platform.service !== "Kalodata") return { switched: false };
+    const pathname = String(window.location.pathname || "/");
+    if (!/\/(?:login|sign-in|signin|register|auth)/i.test(pathname)) {
+      return { switched: false };
+    }
+    const cleanId = String(idValue || "").trim();
+    const isEmailAccount = cleanId.includes("@");
+
+    const emailFieldVisible = Array.from(
+      document.querySelectorAll(
+        'input[type="email"], input[id*="email" i], input[name*="email" i], input[placeholder*="email" i]',
+      ),
+    ).some((el) => isVisible(el) && !el.closest(`#${HUD_ID}`));
+
+    if (isEmailAccount && !emailFieldVisible) {
+      const tabKey = `${window.location.pathname}:${cleanId}`;
+      if (kalodataTabSwitchKey !== tabKey) {
+        const emailTab = Array.from(
+          document.querySelectorAll('[role="tab"], button, div, span, a'),
+        ).find((el) => {
+          if (el.closest(`#${HUD_ID}`) || !isVisible(el)) return false;
+          if (el.children.length > 2) return false;
+          const txt = String(el.innerText || el.textContent || "").trim();
+          return /^(?:e-?mail|đăng\s*nhập\s*bằng\s*email)$/i.test(txt);
+        });
+        if (emailTab) {
+          kalodataTabSwitchKey = tabKey;
+          try {
+            emailTab.click();
+          } catch {
+            /* ignore */
+          }
+          return { switched: true, reason: "email_tab" };
+        }
+      }
+    }
+
+    // Auto-check Kalodata Terms of Service checkbox when present & unchecked
+    const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]')).filter(
+      (cb) => !cb.closest(`#${HUD_ID}`) && !cb.disabled,
+    );
+    for (const cb of checkboxes) {
+      if (!cb.checked && (isVisible(cb) || cb.closest("label, .ant-checkbox-wrapper"))) {
+        try {
+          cb.click();
+        } catch {
+          cb.checked = true;
+          cb.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }
+    }
+
+    // Many Kalodata accounts in P0020 have no static password (`hasPass: false`) -> switch to "Log in with code"
+    if (!hasPassword && findPasswordInput()) {
+      const codeKey = `${window.location.pathname}:code:${cleanId}`;
+      if (kalodataCodeModeKey !== codeKey) {
+        const codeSwitch = Array.from(
+          document.querySelectorAll("button, a, span, div"),
+        ).find((el) => {
+          if (el.closest(`#${HUD_ID}`) || !isVisible(el)) return false;
+          if (el.children.length > 2) return false;
+          const txt = String(el.innerText || el.textContent || "").trim();
+          return /^(?:log\s*in\s*with\s*code|đăng\s*nhập\s*bằng\s*mã(?:\s*xác\s*minh)?)$/i.test(txt);
+        });
+        if (codeSwitch) {
+          kalodataCodeModeKey = codeKey;
+          try {
+            codeSwitch.click();
+          } catch {
+            /* ignore */
+          }
+          return { switched: true, reason: "code_mode" };
+        }
+      }
+    }
+
+    return { switched: false };
+  }
+
   function findIdentifierInput() {
+    const isKalodataEmailPref =
+      platform.service === "Kalodata" &&
+      String(activeAccount?.account || "").includes("@");
     const selectors = [
       'input[type="email"]',
       'input[name="email"]',
+      'input[id*="email" i]',
+      'input[placeholder*="email" i]',
       'input[name="identifier"]',
       'input[name="loginfmt"]',
       'input[name="login"]',
@@ -91,6 +179,7 @@
       for (const el of candidates) {
         const hint = fieldHint(el);
         if (/\b(?:search|query|filter|promo|coupon|code|otp|totp|verification|pin)\b/i.test(hint)) continue;
+        if (isKalodataEmailPref && /\bphone\b/i.test(hint) && !/\bemail\b/i.test(hint)) continue;
         if (sel === 'input[type="text"]' || sel === "input:not([type])") {
           if (!/\b(?:email|mail|user|login|phone|account|identifier|uid)\b/i.test(hint)) continue;
         }
@@ -323,12 +412,16 @@
   const HUD_TOGGLE_SHORTCUT = formatHudShortcut("Ctrl+Shift+X");
   let p0003AutoLoginProbeSeq = 0;
   let activeRailTab = "vault";
+  let railTabUserToggled = false;
   let hudCollapsed = false;
   let mountedHud = null;
   let webDrawerOpen = false;
   let webSheetRows = [];
   let webSheetQuery = "";
   let webSheetLoaded = false;
+  let webSheetRetryCount = 0;
+  let webSheetRetryTimer = null;
+  let extensionContextInvalidated = false;
   let webSheetFilterMode = "all";
   let webSheetSelectedIdx = 0;
   let webSheetPinnedUrls = [];
@@ -434,6 +527,60 @@
     return false;
   }
 
+  function hasUsableVaultCredentials() {
+    return Boolean(
+      activeAccount &&
+        (activeAccount.password ||
+          activeAccount.hasTotp ||
+          activeAccount.mailRecover ||
+          activeAccount.serviceUid),
+    );
+  }
+
+  function resolveFlexibleRailTabForEnvironment({
+    onCheckout = false,
+    isIdleSurface = false,
+    respData = null,
+  } = {}) {
+    if (onCheckout) return "pay";
+    if (captureBarVisible) return "capture";
+    const pathname = String(window.location.pathname || "/");
+    const hasAuthForm = hasAuthDomForm();
+    if (hasAuthForm || platform.isDedicatedAuthHost || platform.isAuthRoute) {
+      return "vault";
+    }
+    const isAuthSurface = Boolean(platform.alwaysMount?.(host, pathname));
+    const isAuthedBrowsingSurface = Boolean(platform.isAuthedSurface?.(host, pathname));
+    const hasBoundService = Boolean(respData?.hasProfileBoundService);
+    if (
+      isIdleSurface ||
+      isAuthedBrowsingSurface ||
+      (!hasBoundService && !isAuthSurface && !hasUsableVaultCredentials())
+    ) {
+      return "web";
+    }
+    return "vault";
+  }
+
+  function applyFlexibleRailTabForEnvironment(options = {}) {
+    if (railTabUserToggled || checkoutDrawerUserToggled || captureBarVisible) return null;
+    const nextTab = resolveFlexibleRailTabForEnvironment(options);
+    if (nextTab === "pay") {
+      setCheckoutDrawerOpen(true, { expandBody: true, autoTriggered: true });
+      return "pay";
+    }
+    if (nextTab === "capture") {
+      setActiveRailTab("capture", { expand: true });
+      return "capture";
+    }
+    const keepCollapsed = Boolean(options.keepCollapsed || hudCollapsed);
+    setActiveRailTab(nextTab, { expand: !keepCollapsed });
+    if (nextTab === "web" && !webSheetLoaded && !authRequiredState) {
+      loadHudWebSheetDirectory(false);
+    }
+    return nextTab;
+  }
+
   function syncHudCollapseAndGate() {
     if (!hudMounted) return;
     if (mountedHud) {
@@ -461,6 +608,8 @@
     if (hudCollapsed) {
       setCustomDropdownOpen(false);
       setUnifiedCheckoutDdOpen(false);
+    } else if (activeRailTab === "web" && !webSheetLoaded && !authRequiredState) {
+      loadHudWebSheetDirectory(false);
     }
     syncHudCollapseAndGate();
   }
@@ -634,8 +783,9 @@
             </div>
 
             <div class="e0002-v2-sub-bar">
-              <span id="e0002-cur-plan-pill" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Plan: —</span>
-              <button type="button" id="e0002-cur-relogin-btn" class="e0002-btn e0002-btn--xs" style="height:22px;" title="Open ${escapeHudHtml(platform.service)} sign-in URL">${HUD_ICONS.rotateCcw || ""}<span>Login Flow</span></button>
+              <span id="e0002-cur-plan-pill" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Plan: —</span>
+              <button type="button" id="e0002-cur-google-oauth-btn" class="e0002-btn e0002-btn--xs e0002-btn--cyan" style="height:22px;flex-shrink:0;" hidden title="1-Click Continue with Google using linked mail_google">${HUD_ICONS.externalLink || ""}<span>Google OAuth</span></button>
+              <button type="button" id="e0002-cur-relogin-btn" class="e0002-btn e0002-btn--xs" style="height:22px;flex-shrink:0;" title="Open ${escapeHudHtml(platform.service)} sign-in URL">${HUD_ICONS.rotateCcw || ""}<span>Login Flow</span></button>
             </div>
           </div>
 
@@ -717,8 +867,11 @@
             </div>
           </div>
 
-          <div id="e0002-cur-status" class="e0002-v2-status">
-            Resolving active P0003 profile &amp; P0020 credentials...
+          <div id="e0002-cur-status-bar" style="margin-top:auto;display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <div id="e0002-cur-status" class="e0002-v2-status" style="margin-top:0;flex:1;min-width:0;">
+              Resolving active P0003 profile &amp; P0020 credentials...
+            </div>
+            <button type="button" id="e0002-cur-reload-tab-btn" class="e0002-btn e0002-btn--xs e0002-btn--amber" style="height:27px;padding:0 8px;flex-shrink:0;white-space:nowrap;" hidden title="Reload this tab to reconnect updated E0002 Extension">Reload Page</button>
           </div>
         </div>
       </div>
@@ -811,6 +964,7 @@
       magicBtn: qHud("#e0002-cur-magic-btn"),
       openMailBtn: qHud("#e0002-cur-open-mail"),
       backupPwBtn: qHud("#e0002-cur-backup-pw"),
+      googleOAuthBtn: qHud("#e0002-cur-google-oauth-btn"),
       reloginBtn: qHud("#e0002-cur-relogin-btn"),
       captureOpenBtn: qHud("#e0002-cur-capture-open"),
       syncBtn: qHud("#e0002-cur-sync-btn"),
@@ -847,6 +1001,7 @@
       captureSaveBtn: qHud("#e0002-cur-capture-save"),
       captureDismissBtn: qHud("#e0002-cur-capture-dismiss"),
       status: qHud("#e0002-cur-status"),
+      reloadTabBtn: qHud("#e0002-cur-reload-tab-btn"),
     };
 
     wireHudEvents();
@@ -858,6 +1013,42 @@
     els.status.textContent = text;
     els.status.style.color =
       tone === "ok" ? "#34d399" : tone === "warn" ? "#fbbf24" : tone === "err" ? "#f87171" : "#a1a1aa";
+  }
+
+  function isContextInvalidatedError(errOrMsg = "") {
+    return /context\s*invalidated/i.test(String(errOrMsg || ""));
+  }
+
+  function reloadHostTab() {
+    if (typeof window.__e0002OnReloadPage === "function") {
+      window.__e0002OnReloadPage();
+      return;
+    }
+    try {
+      window.location.reload();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function markExtensionContextInvalidated() {
+    extensionContextInvalidated = true;
+    if (assistRetryTimer) {
+      clearTimeout(assistRetryTimer);
+      assistRetryTimer = null;
+    }
+    if (webSheetRetryTimer) {
+      clearTimeout(webSheetRetryTimer);
+      webSheetRetryTimer = null;
+    }
+    ensureHudDom();
+    if (els.reloadTabBtn) {
+      els.reloadTabBtn.hidden = false;
+    }
+    setStatus("E0002 updated — click Reload Page to reconnect.", "warn");
+    if (els.webList && !webSheetLoaded) {
+      els.webList.innerHTML = `<div style="padding:12px 10px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;color:#fbbf24;font-size:11px;"><span>E0002 Extension reloaded — reload this page to restore Web Sheet.</span><button type="button" class="e0002-btn e0002-btn--sm e0002-btn--amber e0002-web-reload-btn" style="height:26px;padding:0 12px;">Reload Page</button></div>`;
+    }
   }
 
   function renderHeaderAndGate() {
@@ -940,6 +1131,7 @@
       if (els.fillEmailBtn) els.fillEmailBtn.disabled = true;
       if (els.fillPwBtn) els.fillPwBtn.disabled = true;
       if (els.backupPwBtn) els.backupPwBtn.hidden = true;
+      if (els.googleOAuthBtn) els.googleOAuthBtn.hidden = true;
       renderTotpLiveRow();
       return;
     }
@@ -970,7 +1162,189 @@
       els.backupPwBtn.hidden = !hasBackup;
       els.backupPwBtn.disabled = !hasBackup;
     }
+    if (els.googleOAuthBtn) {
+      const linkedGoogle = resolveLinkedGoogleEmail(activeAccount);
+      const showGoogleBtn = Boolean(linkedGoogle) && (Boolean(activeAccount.mailGoogle) || Boolean(platform.supportsGoogleOAuth));
+      els.googleOAuthBtn.hidden = !showGoogleBtn;
+      els.googleOAuthBtn.disabled = !linkedGoogle;
+      els.googleOAuthBtn.title = linkedGoogle
+        ? `1-Click Continue with Google (${linkedGoogle})`
+        : "No linked Google account (mail_google)";
+    }
     renderTotpLiveRow();
+  }
+
+  const PENDING_GOOGLE_OAUTH_KEY = "e0002-pending-google-oauth-v1";
+  let pendingGoogleOAuthConsumed = false;
+
+  function resolveLinkedGoogleEmail(acct) {
+    if (!acct) return "";
+    const candidates = [acct.mailGoogle, acct.account, acct.mailRecover];
+    for (const cand of candidates) {
+      const clean = String(cand || "").trim().toLowerCase();
+      if (/^[^\s@]+@gmail\.com$/i.test(clean)) return clean;
+    }
+    return String(acct.mailGoogle || "").trim().toLowerCase();
+  }
+
+  function findGoogleOAuthTriggerButton() {
+    const candidates = Array.from(document.querySelectorAll('button, a, [role="button"], div, span')).filter((el) => {
+      if (el.closest(`#${HUD_ID}`) || !isVisible(el)) return false;
+      if (el.children.length > 4) return false;
+      const cls = String(el.className || "").toLowerCase();
+      const testId = String(el.getAttribute("data-testid") || el.getAttribute("data-provider") || "").toLowerCase();
+      const aria = String(el.getAttribute("aria-label") || el.getAttribute("title") || "").trim();
+      const txt = String(el.innerText || el.textContent || "").trim().replace(/\s+/g, " ");
+      if (!txt && !aria && !testId.includes("google") && !cls.includes("google")) return false;
+      if (/continue\s+with\s+google|sign\s*in\s+with\s+google|log\s*in\s+with\s+google|tiếp\s*tục\s*(?:với|bằng)\s*google|đăng\s*nhập\s*(?:với|bằng)\s*google/i.test(`${txt} ${aria}`)) {
+        return true;
+      }
+      if (/^(?:google)$/i.test(txt) && (el.tagName === "BUTTON" || el.tagName === "A" || el.getAttribute("role") === "button" || cls.includes("google") || cls.includes("oauth") || cls.includes("social") || cls.includes("third"))) {
+        return true;
+      }
+      if ((testId.includes("google") || cls.includes("google-login") || cls.includes("oauth-google")) && (el.tagName === "BUTTON" || el.tagName === "A" || el.getAttribute("role") === "button")) {
+        return true;
+      }
+      return false;
+    });
+    candidates.sort((a, b) => {
+      const score = (el) => {
+        const tag = el.tagName;
+        return (tag === "BUTTON" || tag === "A" ? 0 : 10) + el.children.length;
+      };
+      return score(a) - score(b);
+    });
+    return candidates[0] || null;
+  }
+
+  async function processPendingGoogleOAuthHandoff() {
+    if (pendingGoogleOAuthConsumed) return false;
+    let bag = null;
+    try {
+      bag = await chrome.storage?.local?.get?.([PENDING_GOOGLE_OAUTH_KEY]);
+    } catch {
+      bag = null;
+    }
+    const pending = bag?.[PENDING_GOOGLE_OAUTH_KEY];
+    if (!pending || !pending.email || Date.now() - Number(pending.ts || 0) > 120_000) {
+      return false;
+    }
+    const cleanEmail = String(pending.email).trim().toLowerCase();
+
+    // 1. On accounts.google.com chooser / email step: pick matching linked Google email
+    if (host === "accounts.google.com") {
+      const accountTile = Array.from(
+        document.querySelectorAll('[data-identifier], [data-email], li[role="link"], div[role="link"]'),
+      ).find((el) => {
+        if (el.closest(`#${HUD_ID}`) || !isVisible(el)) return false;
+        const idAttr = String(el.getAttribute("data-identifier") || el.getAttribute("data-email") || "").trim().toLowerCase();
+        if (idAttr === cleanEmail) return true;
+        const txt = String(el.innerText || "").toLowerCase();
+        return txt.includes(cleanEmail);
+      });
+      if (accountTile) {
+        pendingGoogleOAuthConsumed = true;
+        void chrome.storage?.local?.remove?.([PENDING_GOOGLE_OAUTH_KEY]);
+        setStatus(`Selecting linked Gmail (${cleanEmail})...`, "ok");
+        accountTile.click();
+        return true;
+      }
+      const idInp = findIdentifierInput();
+      if (idInp) {
+        pendingGoogleOAuthConsumed = true;
+        void chrome.storage?.local?.remove?.([PENDING_GOOGLE_OAUTH_KEY]);
+        setNativeInputValue(idInp, cleanEmail);
+        setTimeout(() => clickContinueEmailButton(), 240);
+        setStatus(`Filled linked Gmail (${cleanEmail}) & continuing...`, "ok");
+        return true;
+      }
+      return false;
+    }
+
+    // 2. Back on service login screen after redirect: click ToS + Google button automatically
+    if (pending.autoClickOnLogin) {
+      if (platform.service === "Kalodata") {
+        prepareKalodataLoginForm(cleanEmail, true);
+      }
+      const triggerBtn = findGoogleOAuthTriggerButton();
+      if (triggerBtn) {
+        pendingGoogleOAuthConsumed = true;
+        void chrome.storage?.local?.set?.({
+          [PENDING_GOOGLE_OAUTH_KEY]: { ...pending, autoClickOnLogin: false, ts: Date.now() },
+        });
+        setStatus(`Launching Google OAuth (${cleanEmail})...`, "ok");
+        triggerBtn.click();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async function handleOneClickGoogleOAuth() {
+    if (authRequiredState) {
+      setStatus("Sign in to E0002 first.", "warn");
+      return;
+    }
+    const googleEmail = resolveLinkedGoogleEmail(activeAccount);
+    if (!googleEmail) {
+      setStatus("No linked Gmail / mail_google configured for this slot.", "warn");
+      return;
+    }
+    await navigator.clipboard.writeText(googleEmail).catch(() => {});
+
+    // On Kalodata, ToS checkbox must be ticked before clicking Google OAuth button
+    if (platform.service === "Kalodata") {
+      prepareKalodataLoginForm(googleEmail, true);
+    }
+
+    const payload = {
+      email: googleEmail,
+      service: platform.service,
+      loginUrl: platform.loginUrl || window.location.href,
+      ts: Date.now(),
+      autoClickOnLogin: false,
+    };
+
+    const triggerBtn = findGoogleOAuthTriggerButton();
+    if (triggerBtn) {
+      try {
+        await chrome.storage?.local?.set?.({ [PENDING_GOOGLE_OAUTH_KEY]: payload });
+      } catch {
+        /* ignore */
+      }
+      setStatus(`Launching Google OAuth (${googleEmail})...`, "ok");
+      triggerBtn.click();
+      return;
+    }
+
+    if (host === "accounts.google.com") {
+      try {
+        await chrome.storage?.local?.set?.({ [PENDING_GOOGLE_OAUTH_KEY]: payload });
+      } catch {
+        /* ignore */
+      }
+      pendingGoogleOAuthConsumed = false;
+      const handled = await processPendingGoogleOAuthHandoff();
+      if (!handled) {
+        setStatus(`Copied ${googleEmail} — choose it on Google sign-in.`, "warn");
+      }
+      return;
+    }
+
+    if (!platform.isAuthRoute && platform.loginUrl) {
+      try {
+        await chrome.storage?.local?.set?.({
+          [PENDING_GOOGLE_OAUTH_KEY]: { ...payload, autoClickOnLogin: true },
+        });
+      } catch {
+        /* ignore */
+      }
+      setStatus(`Opening ${platform.service} login for Google OAuth (${googleEmail})...`, "ok");
+      window.location.href = platform.loginUrl;
+      return;
+    }
+
+    setStatus(`Google OAuth button not found on screen — copied ${googleEmail}.`, "warn");
   }
 
   function preferredLoginIdentifier(acct) {
@@ -994,6 +1368,19 @@
     if (!idValue) {
       setStatus("Selected P0020 row has no account/email identifier.", "warn");
       return false;
+    }
+    const kaloPrep = prepareKalodataLoginForm(idValue, Boolean(activeAccount.password));
+    if (kaloPrep.switched) {
+      setStatus(
+        kaloPrep.reason === "code_mode"
+          ? "Switched Kalodata to Email OTP login mode..."
+          : "Switched Kalodata from Phone to Email login tab...",
+        "muted",
+      );
+      setTimeout(() => {
+        void applyFillIdentifier(autoContinue);
+      }, 260);
+      return true;
     }
     const idInp = findIdentifierInput();
     if (!idInp) {
@@ -1859,6 +2246,13 @@
   }
 
   function loadHudWebSheetDirectory(forceRefresh = false) {
+    if (webSheetRetryTimer) {
+      clearTimeout(webSheetRetryTimer);
+      webSheetRetryTimer = null;
+    }
+    if (forceRefresh) {
+      webSheetRetryCount = 0;
+    }
     if (authRequiredState) {
       setStatus("Sign in to E0002 first to load P0020 Web Sheet.", "warn");
       return;
@@ -1866,15 +2260,45 @@
     if (els.webList && !webSheetLoaded) {
       els.webList.innerHTML = `<div style="padding:10px 8px;text-align:center;color:#8a93b2;font-size:11px;">Syncing P0020 Web Sheet...</div>`;
     }
-    chrome.runtime.sendMessage({ type: "E0002_WEB_SHEET_GET", forceRefresh }, (resp) => {
-      void chrome.runtime.lastError;
-      webSheetLoaded = true;
-      if (!resp?.ok) {
+    const handleWebSheetResponse = (resp, runtimeErr = "") => {
+      if (!resp) {
+        webSheetLoaded = false;
+        if (isContextInvalidatedError(runtimeErr) || extensionContextInvalidated) {
+          markExtensionContextInvalidated();
+          return;
+        }
+        const retryDelays = [400, 1000, 2000];
+        if (webSheetRetryCount < retryDelays.length) {
+          const waitMs = retryDelays[webSheetRetryCount++];
+          if (els.webList) {
+            els.webList.innerHTML = `<div style="padding:10px 8px;text-align:center;color:#8a93b2;font-size:11px;">Connecting to E0002 &amp; syncing Web Sheet...</div>`;
+          }
+          webSheetRetryTimer = setTimeout(() => {
+            webSheetRetryTimer = null;
+            loadHudWebSheetDirectory(forceRefresh);
+          }, waitMs);
+          return;
+        }
         if (els.webList) {
-          els.webList.innerHTML = `<div style="padding:10px 8px;text-align:center;color:#f87171;font-size:11px;">${escapeHudHtml(resp?.error || "Could not load Web Sheet")}</div>`;
+          els.webList.innerHTML = `<div style="padding:10px 8px;text-align:center;color:#f87171;font-size:11px;">Could not load Web Sheet (service worker offline — click ↻)</div>`;
         }
         return;
       }
+      if (resp.authRequired) {
+        webSheetLoaded = false;
+        authRequiredState = true;
+        renderHeaderAndGate();
+        return;
+      }
+      if (!resp.ok) {
+        webSheetLoaded = false;
+        if (els.webList) {
+          els.webList.innerHTML = `<div style="padding:10px 8px;text-align:center;color:#f87171;font-size:11px;">${escapeHudHtml(resp.error || "Could not load Web Sheet")}</div>`;
+        }
+        return;
+      }
+      webSheetLoaded = true;
+      webSheetRetryCount = 0;
       webSheetRows = Array.isArray(resp.rows) ? resp.rows : [];
       if (resp.prefs) {
         applyHudWebPrefs(resp.prefs);
@@ -1891,7 +2315,15 @@
           : `Web Sheet Quick-Navigator (${webHotkey})`;
       }
       renderHudWebSheetList();
-    });
+    };
+    try {
+      chrome.runtime.sendMessage({ type: "E0002_WEB_SHEET_GET", forceRefresh }, (resp) => {
+        const runtimeErr = String(chrome.runtime?.lastError?.message || "").trim();
+        handleWebSheetResponse(resp, runtimeErr);
+      });
+    } catch (err) {
+      handleWebSheetResponse(null, err instanceof Error ? err.message : String(err));
+    }
   }
 
   async function probeMediaAiDashboardQuota(svc) {
@@ -2064,6 +2496,21 @@
         "muted",
       );
       return;
+    }
+
+    if (host === "accounts.google.com" || platform.isAuthRoute) {
+      void processPendingGoogleOAuthHandoff();
+    }
+
+    if (platform.service === "Kalodata") {
+      const kaloAuto = prepareKalodataLoginForm(
+        preferredLoginIdentifier(activeAccount),
+        Boolean(activeAccount.password),
+      );
+      if (kaloAuto.switched) {
+        setTimeout(() => autoAssistCurrentScreen(), 280);
+        return;
+      }
     }
 
     const idInp = findIdentifierInput();
@@ -2560,7 +3007,8 @@
           });
         }
         const retryMountIfMissing = () => {
-    if (!hudMounted && !refreshInFlight) {
+    if ((!hudMounted || !detectedProfileCode) && !refreshInFlight) {
+      assistRetryCount = Math.min(assistRetryCount, 1);
       void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
     }
   };
@@ -2728,9 +3176,15 @@
       setHudCollapsed(!hudCollapsed);
     });
 
+    els.reloadTabBtn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      reloadHostTab();
+    });
+
     els.railVaultBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (authRequiredState) return;
+      railTabUserToggled = true;
       setActiveRailTab("vault", { expand: true });
     });
 
@@ -2933,11 +3387,15 @@
     els.openMailBtn?.addEventListener("click", () => {
       void handleOpenMailRecoverTab();
     });
+    els.googleOAuthBtn?.addEventListener("click", () => {
+      void handleOneClickGoogleOAuth();
+    });
     els.reloginBtn?.addEventListener("click", () => {
       window.location.href = platform.loginUrl || window.location.href;
     });
     els.captureOpenBtn?.addEventListener("click", () => {
       if (authRequiredState) return;
+      railTabUserToggled = true;
       if (!hudCollapsed && activeRailTab === "capture") {
         hideCaptureBar(false);
         return;
@@ -2993,6 +3451,7 @@
     els.checkoutBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (authRequiredState) return;
+      railTabUserToggled = true;
       checkoutDrawerUserToggled = true;
       const wantPay = hudCollapsed || activeRailTab !== "pay";
       setCheckoutDrawerOpen(wantPay, { expandBody: true });
@@ -3083,6 +3542,10 @@
 
     window.addEventListener("e0002:checkout-state", (ev) => {
       const detail = ev?.detail && typeof ev.detail === "object" ? ev.detail : {};
+      if (detail.contextInvalidated) {
+        markExtensionContextInvalidated();
+        return;
+      }
       if (detail.cardResponse) {
         syncUnifiedCheckoutCardsUi(detail.cardResponse);
       }
@@ -3095,6 +3558,7 @@
     els.webBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (authRequiredState) return;
+      railTabUserToggled = true;
       const wantWeb = hudCollapsed || activeRailTab !== "web";
       if (!wantWeb) {
         setActiveRailTab("vault", { expand: false });
@@ -3207,6 +3671,12 @@
     els.webList?.addEventListener("click", (ev) => {
       const target = ev.target instanceof Element ? ev.target : null;
       if (!target) return;
+      if (target.closest(".e0002-web-reload-btn")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        reloadHostTab();
+        return;
+      }
       const pinBtn = target.closest(".hub-directory-row__pin");
       if (pinBtn) {
         ev.preventDefault();
@@ -3269,11 +3739,19 @@
               forceRefresh: Boolean(forceRefresh),
             },
             (resp) => {
-              const err = chrome.runtime?.lastError;
-              resolve(err ? null : resp || null);
+              const errMsg = chrome.runtime?.lastError?.message || "";
+              if (errMsg && isContextInvalidatedError(errMsg)) {
+                resolve({ __contextInvalidated: true });
+                return;
+              }
+              resolve(errMsg ? null : resp || null);
             },
           );
-        } catch {
+        } catch (err) {
+          if (isContextInvalidatedError(err?.message || err)) {
+            resolve({ __contextInvalidated: true });
+            return;
+          }
           resolve(null);
         }
       });
@@ -3326,18 +3804,26 @@
         document.title = prevT;
       }
 
+      if (resp?.__contextInvalidated || extensionContextInvalidated) {
+        markExtensionContextInvalidated();
+        return;
+      }
+
       if (!resp) {
-        if (wantMountNow) {
-          ensureHudDom();
-          setStatus("Connecting to E0002 service worker...", "warn");
-          const delays = [900, 2200, 4500];
-          if (assistRetryCount < delays.length) {
-            const waitMs = delays[assistRetryCount++];
-            assistRetryTimer = setTimeout(() => {
-              assistRetryTimer = null;
-              void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-            }, waitMs);
-          }
+        // Always ensure HUD mounts across P0003 profiles (collapsed pill on non-auth/idle pages so it never blocks)
+        ensureHudDom();
+        if (!wantMountNow && !forceMountedByTrigger) {
+          applyFlexibleRailTabForEnvironment({ onCheckout: isCheckoutSurface(), isIdleSurface: true, keepCollapsed: true });
+          setHudCollapsed(true);
+        }
+        setStatus("Connecting to E0002 service worker...", "warn");
+        const delays = [900, 2200, 4500, 8000];
+        if (assistRetryCount < delays.length) {
+          const waitMs = delays[assistRetryCount++];
+          assistRetryTimer = setTimeout(() => {
+            assistRetryTimer = null;
+            void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
+          }, waitMs);
         }
         return;
       }
@@ -3353,11 +3839,6 @@
         !resp.hasProfileBoundService &&
         (!Array.isArray(resp.accounts) || resp.accounts.length === 0),
       );
-      // When signed out on a generic/idle site with no auth or checkout DOM, keep HUD unmounted.
-      // When signed in with an active Profile (e.g. #0100 on google.com), mount compact corner pill for 1-click Web/Pay access.
-      if (isIdleProfileSurface && resp.authRequired) {
-        return;
-      }
 
       ensureHudDom();
 
@@ -3373,6 +3854,9 @@
         chkCardsLoaded = false;
         syncUnifiedCheckoutCardsUi({ authRequired: true, cards: [] });
         renderHeaderAndGate();
+        if (isIdleProfileSurface && !forceMountedByTrigger) {
+          setHudCollapsed(true);
+        }
         const probeSeq = ++p0003AutoLoginProbeSeq;
         chrome.runtime.sendMessage({ type: "E0002_AUTH_P0003_STATUS" }, (p0003) => {
           void chrome.runtime?.lastError;
@@ -3412,6 +3896,18 @@
       inspectPageForUnsavedCredentials();
       autoAssistCurrentScreen();
       setTimeout(autoAssistCurrentScreen, 900);
+
+      // Flexibly route active rail tab to Web Quick Navigator on low-data / idle / authenticated browsing surfaces
+      applyFlexibleRailTabForEnvironment({
+        onCheckout,
+        isIdleSurface: isIdleProfileSurface,
+        respData: resp,
+        keepCollapsed: Boolean(isIdleProfileSurface || (!wantMountNow && !forceMountedByTrigger)),
+      });
+      if (isIdleProfileSurface && !checkoutDrawerOpen && !forceMountedByTrigger) {
+        setHudCollapsed(true);
+      }
+
       if (!webSheetLoaded) {
         setTimeout(() => {
           if (hudMounted && !authRequiredState && !webSheetLoaded) {
@@ -3477,6 +3973,7 @@
     const now = Date.now();
     if (now - lastHudShortcutAt < 120) return;
     lastHudShortcutAt = now;
+    railTabUserToggled = true;
     if (!hudMounted || !root || !document.getElementById(HUD_ID)) {
       forceMountedByTrigger = true;
       ensureHudDom();
@@ -3597,16 +4094,27 @@
     if (window.location.href !== lastObservedHref) {
       lastObservedHref = window.location.href;
       checkoutDrawerUserToggled = false;
+      railTabUserToggled = false;
       void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
       return;
     }
     if (!hudMounted) {
-      if (shouldMountNow()) {
-        void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-      }
+      void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
     } else if (!authRequiredState) {
       if (isCheckoutSurface() && !checkoutDrawerUserToggled && !checkoutDrawerOpen) {
         setCheckoutDrawerOpen(true, { expandBody: true, autoTriggered: true });
+      } else {
+        applyFlexibleRailTabForEnvironment({
+          onCheckout: isCheckoutSurface(),
+          isIdleSurface: Boolean(
+            platform.isDynamic &&
+              !forceMountedByTrigger &&
+              !isCheckoutSurface() &&
+              !hasAuthDomForm() &&
+              (!Array.isArray(accounts) || accounts.length === 0),
+          ),
+          keepCollapsed: hudCollapsed,
+        });
       }
       if (activeAccount) {
         autoAssistCurrentScreen();
@@ -3663,7 +4171,8 @@
   );
 
   const retryMountIfMissing = () => {
-    if (!hudMounted && !refreshInFlight) {
+    if ((!hudMounted || !detectedProfileCode) && !refreshInFlight) {
+      assistRetryCount = Math.min(assistRetryCount, 1);
       void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
     }
   };

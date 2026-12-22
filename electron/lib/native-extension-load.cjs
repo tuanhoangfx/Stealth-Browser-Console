@@ -11,6 +11,7 @@ const {
   pinStoreExtension,
   pinToolbarExtension,
   ensureToolbarPinsInPreferences,
+  healSecurePreferencesExtensionState,
   unpackedExtensionId,
   unpinExtensionFromProfile,
   hasSignedSecurePreferences,

@@ -34,10 +34,10 @@
   },
   "health": {
     "status": "Active",
-    "note": "CWS in_review v0.1.61 (live v0.1.60) — bpccbocjndlkbdfddfclmpgabcomlech"
+    "note": "CWS published v0.1.64 — bpccbocjndlkbdfddfclmpgabcomlech"
   },
   "release": {
-    "version": "0.1.62",
+    "version": "0.1.64",
     "readiness": [
       "manifest-v3",
       "operator-cdp-contract",
@@ -45,14 +45,14 @@
       "stealth-stage-sync"
     ],
     "latestPublished": {
-      "tag": "v0.1.44",
-      "url": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/tag/v0.1.44",
-      "publishedAt": "2026-12-17T05:37:07.220Z",
+      "tag": "v0.1.64",
+      "url": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/tag/v0.1.64",
+      "publishedAt": "2026-12-22T12:03:42.262Z",
       "asset": {
-        "name": "E0002-browser-operator-v0.1.62.zip",
-        "downloadUrl": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/download/v0.1.62/E0002-browser-operator-v0.1.62.zip",
-        "size": 433354,
-        "sha256": "ed4545969424513d56186a74e47fcd5a7539ee015b162e39621aa1a45dd03284"
+        "name": "E0002-browser-operator-v0.1.64.zip",
+        "downloadUrl": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/download/v0.1.64/E0002-browser-operator-v0.1.64.zip",
+        "size": 436714,
+        "sha256": "172bdfac1dcd5cb91890d6323f12be798603ed3e33dddc272bc9869fa78da66d"
       }
     }
   },
@@ -65,10 +65,10 @@
     "chromeWebStorePublisherId": "2a7913fe-ce44-44df-817f-c62be3f9cef2",
     "privacyPolicy": "https://databox.infi28.com/e0002-privacy.html"
   },
-  "manifestUpdatedAt": "2026-12-21T08:10:01.378Z",
+  "manifestUpdatedAt": "2026-12-22T12:03:42.263Z",
   "versions": {
-    "current": "0.1.62",
-    "latestPublished": "0.1.44"
+    "current": "0.1.64",
+    "latestPublished": "0.1.64"
   },
   "ship": {
     "schemaVersion": 1,
@@ -86,12 +86,12 @@
     "syncedAt": "2026-10-28T14:11:22.665Z"
   },
   "chromeWebStore": {
-    "listingStatus": "in_review",
+    "listingStatus": "published",
     "visibility": "public",
     "submittedAt": "2026-12-21",
-    "lastStatusAt": "2026-12-21T08:06:04.379Z",
-    "submittedVersion": "0.1.61",
+    "lastStatusAt": "2026-12-22T12:00:02.092Z",
+    "submittedVersion": "0.1.64",
     "submittedState": "PENDING_REVIEW",
-    "publishedVersion": "0.1.60"
+    "publishedVersion": "0.1.64"
   }
 }

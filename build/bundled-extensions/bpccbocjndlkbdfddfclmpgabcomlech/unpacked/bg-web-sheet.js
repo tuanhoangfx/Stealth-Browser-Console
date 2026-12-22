@@ -159,13 +159,29 @@ export async function loadUserWebSheetDirectory(
   }
 
   const cacheKey = `${userId}:${String(sheetId || "default").trim().toLowerCase()}`;
-  if (!forceRefresh) {
-    const { hit, fresh } = await swrCacheGet(STORAGE_WEB_SHEET_CACHE, cacheKey, WEB_SHEET_CACHE_TTL_MS);
-    if (hit && fresh && Array.isArray(hit.rows) && hit.rows.length > 0) {
-      const prefs = await loadMergedWebSheetPrefs(dataAuth, userId);
-      return { ...hit, prefs, ok: true, cached: true };
-    }
+  const { hit: swrHit, fresh: swrFresh } = await swrCacheGet(
+    STORAGE_WEB_SHEET_CACHE,
+    cacheKey,
+    WEB_SHEET_CACHE_TTL_MS,
+  );
+  if (!forceRefresh && swrHit && swrFresh && Array.isArray(swrHit.rows) && swrHit.rows.length > 0) {
+    const prefs = await loadMergedWebSheetPrefs(dataAuth, userId);
+    return { ...swrHit, prefs, ok: true, cached: true };
   }
+
+  const fallbackStaleCache = (prefs, reason) => {
+    if (swrHit && Array.isArray(swrHit.rows) && swrHit.rows.length > 0) {
+      return {
+        ...swrHit,
+        prefs: prefs || swrHit.prefs,
+        ok: true,
+        cached: true,
+        stale: true,
+        warning: reason,
+      };
+    }
+    return null;
+  };
 
   try {
     const [srcRes, prefs] = await Promise.all([
@@ -177,7 +193,8 @@ export async function loadUserWebSheetDirectory(
       loadMergedWebSheetPrefs(dataAuth, userId),
     ]);
     if (!srcRes.ok) {
-      return { ok: false, error: `Could not query P0020 sheet_sources (${srcRes.error}).` };
+      const errMsg = `Could not query P0020 sheet_sources (${srcRes.error}).`;
+      return fallbackStaleCache(prefs, errMsg) || { ok: false, error: errMsg };
     }
     const rawSources = Array.isArray(srcRes.data) ? srcRes.data : [];
     const { activeSheet, sheets } = selectPreferredWebSheetSource(rawSources, sheetId);
@@ -201,13 +218,16 @@ export async function loadUserWebSheetDirectory(
       signal: AbortSignal.timeout(9500),
     });
     if (!csvRes.ok) {
-      return {
-        ok: false,
-        activeSheet,
-        sheets,
-        prefs,
-        error: `Google Sheet CSV fetch failed (HTTP ${csvRes.status}).`,
-      };
+      const errMsg = `Google Sheet CSV fetch failed (HTTP ${csvRes.status}).`;
+      return (
+        fallbackStaleCache(prefs, errMsg) || {
+          ok: false,
+          activeSheet,
+          sheets,
+          prefs,
+          error: errMsg,
+        }
+      );
     }
     const csvText = await csvRes.text();
     const parsed = parseWebSheetCsvToDirectory(csvText, {
@@ -242,6 +262,8 @@ export async function loadUserWebSheetDirectory(
 
     return payload;
   } catch (err) {
-    return { ok: false, error: err?.message || String(err) };
+    const errMsg = err?.message || String(err);
+    const localPrefs = await readLocalWebSheetPrefs(userId).catch(() => null);
+    return fallbackStaleCache(localPrefs, errMsg) || { ok: false, error: errMsg };
   }
 }

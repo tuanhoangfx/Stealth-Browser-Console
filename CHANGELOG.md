@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-22 - Expose binaryVersionLag on staged-asar API and HubStagedAsarChip
+
+- Version: `9.2.710`
+- Timestamp: 2026-12-22 15:09 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Read PE ProductVersion natively in staged-asar-status.cjs (cached), emit binaryVersionLag/installedExeVersion/binaryTargetVersion, render non-blocking Exe lag pill in HubStagedAsarChip, and return binaryUpgrade details in P0003 keepalive output/state
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/staged-asar-status.test.cjs; node --test Tool/scripts/ensure-stealth-p0003-keepalive.test.mjs; vitest HubStagedAsarChip & StealthStagedAsarChip
+
+---
 ## 2026-12-22 - Enable suppressWhenHotPatchCurrent on StealthStagedAsarChip
 
 - Version: `9.2.709`

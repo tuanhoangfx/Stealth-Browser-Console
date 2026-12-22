@@ -10,6 +10,7 @@ const path = require("node:path");
 
 const {
   readDesktopAsarPackageVersion,
+  readDesktopExeProductVersion,
   getDesktopStagedAsarStatus,
   scheduleDesktopStagedAsarSwapAndRelaunch,
 } = require("./desktop-host-kit.cjs");
@@ -56,6 +57,8 @@ function partitionRunningSessions(sessionManager, extraSessions = []) {
 
 function getStagedAsarPromotionStatus({
   resourcesDir,
+  exePath,
+  installedExeVersionOverride,
   sessionManager,
   extraSessions = [],
   nowMs = Date.now(),
@@ -72,6 +75,8 @@ function getStagedAsarPromotionStatus({
 
   const base = getDesktopStagedAsarStatus({
     resourcesDir: resourcesDir || (typeof process.resourcesPath === "string" ? undefined : resolveP0003FallbackResourcesDir()),
+    exePath,
+    installedExeVersionOverride,
     fallbackInstalledDirName: "stealth-browser-console",
     nowMs,
     earlyPendingMs,
@@ -111,6 +116,7 @@ module.exports = {
   DEFAULT_MAX_PENDING_MS,
   MIN_VALID_STAGED_ASAR_BYTES,
   readAsarPackageVersionFast: readDesktopAsarPackageVersion,
+  readExeProductVersionFast: readDesktopExeProductVersion,
   getStagedAsarPromotionStatus,
   scheduleStagedAsarSwapAndRelaunch,
 };

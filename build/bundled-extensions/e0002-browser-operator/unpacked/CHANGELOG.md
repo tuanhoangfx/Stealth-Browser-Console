@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-22 - Add Reload Page recovery to Checkout & Airwallex HUDs
+
+- Version: `0.1.64`
+- Timestamp: 2026-12-22 17:17 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Handle Extension context invalidated in content-checkout.js and content-airwallex.js with 1-click Reload Page recovery and Playwright tests
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs
+
+---
+## 2026-12-22 - Web Sheet resilience, universal HUD mount, flexible Quick Navigator, and Reload Page recovery
+
+- Version: `0.1.63`
+- Timestamp: 2026-12-22 16:43 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Fix Web Sheet SW recovery + stale cache fallback, expand E0002 HUD auto-mount to HTTP/authed Google pages, flexibly switch to Web Quick Navigator on low-data surfaces, and add inline Reload Page recovery button
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs
+
+---
 ## 2026-12-21 - 1-Click Google OAuth HUD button via linked mail_google
 
 - Version: `0.1.62`

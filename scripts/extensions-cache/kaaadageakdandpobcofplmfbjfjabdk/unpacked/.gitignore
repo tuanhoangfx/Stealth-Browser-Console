@@ -16,3 +16,6 @@ release/
 
 # Local Chrome publisher profile (cookies/session) - never commit
 .chrome-store-profile/
+
+# SSOT binary & build artifact guards
+dist-deploy-*.tgz

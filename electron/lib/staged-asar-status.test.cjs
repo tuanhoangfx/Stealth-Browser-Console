@@ -119,6 +119,24 @@ test("getStagedAsarPromotionStatus flags early/expired states and blocks safe re
     });
     assert.equal(sameVerOn.restartPendingForStagedAsar, true);
     assert.equal(sameVerOn.canSafeRestart, true);
+
+    const lagged = getStagedAsarPromotionStatus({
+      resourcesDir: resDir,
+      minStagedBytes: 32,
+      nowMs,
+      installedExeVersionOverride: "9.2.610.0",
+    });
+    assert.equal(lagged.installedExeVersion, "9.2.610.0");
+    assert.equal(lagged.binaryTargetVersion, "9.2.639");
+    assert.equal(lagged.binaryVersionLag, true);
+
+    const synced = getStagedAsarPromotionStatus({
+      resourcesDir: resDir,
+      minStagedBytes: 32,
+      nowMs,
+      installedExeVersionOverride: "9.2.639.0",
+    });
+    assert.equal(synced.binaryVersionLag, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

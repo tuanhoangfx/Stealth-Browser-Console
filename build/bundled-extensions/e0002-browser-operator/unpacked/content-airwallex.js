@@ -202,8 +202,11 @@
         </div>
       </details>
 
-      <div id="e0002-awx-status" style="margin-top:auto;font-size:11px;line-height:1.35;color:#8a93b2;background:#0b1020;border:1px solid rgba(42,49,88,0.7);border-radius:8px;padding:6px 9px;">
-        Loading P0003 profile &amp; P0020 Airwallex vault...
+      <div style="margin-top:auto;display:flex;align-items:center;gap:6px;">
+        <div id="e0002-awx-status" style="flex:1;min-width:0;font-size:11px;line-height:1.35;color:#8a93b2;background:#0b1020;border:1px solid rgba(42,49,88,0.7);border-radius:8px;padding:6px 9px;">
+          Loading P0003 profile &amp; P0020 Airwallex vault...
+        </div>
+        <button type="button" id="e0002-awx-reload-tab-btn" class="e0002-btn e0002-btn--xs e0002-btn--amber" style="height:26px;padding:0 9px;flex-shrink:0;white-space:nowrap;" hidden title="Reload this tab to reconnect updated E0002 Extension">Reload Page</button>
       </div>
     </div>
   `;
@@ -264,12 +267,66 @@
   const keyEl = qAwx("#e0002-awx-key");
   const syncBtn = qAwx("#e0002-awx-sync-btn");
   const statusEl = qAwx("#e0002-awx-status");
+  const reloadTabBtn = qAwx("#e0002-awx-reload-tab-btn");
 
   function setStatus(text, tone = "muted") {
     if (!statusEl) return;
     statusEl.textContent = text;
     statusEl.style.color =
       tone === "ok" ? "#34d399" : tone === "warn" ? "#fbbf24" : tone === "err" ? "#f87171" : "#8a93b2";
+  }
+
+  function isAwxContextInvalidatedError(errOrMsg) {
+    return /context\s*invalidated/i.test(String(errOrMsg || ""));
+  }
+
+  function reloadAwxHostTab() {
+    if (typeof window.__e0002OnReloadPage === "function") {
+      window.__e0002OnReloadPage();
+      return;
+    }
+    try {
+      window.location.reload();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function markAwxContextInvalidated() {
+    if (reloadTabBtn) reloadTabBtn.hidden = false;
+    setStatus("E0002 updated — click Reload Page to reconnect.", "warn");
+  }
+
+  reloadTabBtn?.addEventListener("click", () => reloadAwxHostTab());
+
+  function sendAwxRuntimeMessage(payload, cb) {
+    try {
+      const maybePromise = chrome.runtime.sendMessage(payload, (resp) => {
+        const errMsg = chrome.runtime?.lastError?.message || "";
+        if (errMsg && isAwxContextInvalidatedError(errMsg)) {
+          markAwxContextInvalidated();
+          return;
+        }
+        cb(errMsg ? { ok: false, error: errMsg } : resp);
+      });
+      if (maybePromise && typeof maybePromise.catch === "function") {
+        maybePromise.catch((err) => {
+          const msg = String(err?.message || err || "");
+          if (isAwxContextInvalidatedError(msg)) {
+            markAwxContextInvalidated();
+            return;
+          }
+          cb({ ok: false, error: msg });
+        });
+      }
+    } catch (err) {
+      const msg = String(err?.message || err || "");
+      if (isAwxContextInvalidatedError(msg)) {
+        markAwxContextInvalidated();
+        return;
+      }
+      cb({ ok: false, error: msg });
+    }
   }
 
   function renderAwxDropdownList() {
@@ -447,7 +504,7 @@
 
   function loadAndAutoFill(onlyIfEmpty = true) {
     const email = (emailEl?.value || "").trim();
-    chrome.runtime.sendMessage({ type: "E0002_AIRWALLEX_GET_SIGNUP_ASSIST", email }, (resp) => {
+    sendAwxRuntimeMessage({ type: "E0002_AIRWALLEX_GET_SIGNUP_ASSIST", email }, (resp) => {
       if (resp?.authRequired) {
         if (slotEl && resp.detectedProfile?.code) slotEl.textContent = `#${resp.detectedProfile.code}`;
         setStatus("Sign in to E0002 Browser Operator popup first to sync with P0020.", "warn");
@@ -474,7 +531,7 @@
   const pollAirwallexMailbox = (navigateMagicLink = false) => {
     const email = (emailEl?.value || DEFAULT_EMAIL).trim() || DEFAULT_EMAIL;
     setStatus(`Polling Infi Mail OTP / Magic Link for ${email}...`, "muted");
-    chrome.runtime.sendMessage({ type: "E0002_AIRWALLEX_FETCH_OTP", email }, async (resp) => {
+    sendAwxRuntimeMessage({ type: "E0002_AIRWALLEX_FETCH_OTP", email }, async (resp) => {
       if (resp?.authRequired) {
         setStatus("Sign in to E0002 Browser Operator first.", "warn");
         return;
@@ -528,7 +585,7 @@
     }
     const envMode = detectEnvModeFromUrl();
     setStatus(`Saving ${envMode.toUpperCase()} keys to ElixCard & P0020...`, "muted");
-    chrome.runtime.sendMessage(
+    sendAwxRuntimeMessage(
       {
         type: "E0002_AIRWALLEX_SAVE_API_KEYS",
         envMode,

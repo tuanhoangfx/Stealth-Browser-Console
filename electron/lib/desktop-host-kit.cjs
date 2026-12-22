@@ -1586,8 +1586,127 @@ function resolveDesktopStagedResourcesDir(opts = {}) {
  * Tracks both version deltas (`stagedVersion !== baseAsarVersion`) and same-version SHA-256 deltas
  * (`stagedSameVersionHashDiff`) via `baseAsarSha256` recorded in `app.asar.staged.sha256.json`.
  */
+const _peProductVersionCache = new Map();
+
+function readDesktopExeProductVersion(exePath) {
+  if (process.platform !== "win32" || !exePath) return "";
+  let st;
+  try {
+    st = rawFs.statSync(exePath);
+    if (!st.isFile()) return "";
+  } catch {
+    return "";
+  }
+  const cacheKey = `${exePath}|${st.size}|${st.mtimeMs}`;
+  if (_peProductVersionCache.has(cacheKey)) return _peProductVersionCache.get(cacheKey);
+  let ver = "";
+  try {
+    const fd = rawFs.openSync(exePath, "r");
+    try {
+      const hdr = Buffer.allocUnsafe(4096);
+      const bytesRead = rawFs.readSync(fd, hdr, 0, 4096, 0);
+      if (bytesRead >= 128 && hdr.readUInt16LE(0) === 0x5a4d) {
+        const peOffset = hdr.readUInt32LE(0x3c);
+        if (peOffset + 24 <= bytesRead && hdr.readUInt32LE(peOffset) === 0x00004550) {
+          const numSections = hdr.readUInt16LE(peOffset + 6);
+          const optHeaderSize = hdr.readUInt16LE(peOffset + 20);
+          const secTableOffset = peOffset + 24 + optHeaderSize;
+          for (let i = 0; i < numSections; i += 1) {
+            const sec = secTableOffset + i * 40;
+            if (sec + 40 > bytesRead) break;
+            const name = hdr.subarray(sec, sec + 8).toString("ascii").replace(/\0+$/, "");
+            if (name === ".rsrc") {
+              const rawSize = Math.min(hdr.readUInt32LE(sec + 16), 4 * 1024 * 1024);
+              const rawPtr = hdr.readUInt32LE(sec + 20);
+              if (rawSize > 0 && rawPtr > 0) {
+                const rsrcBuf = Buffer.allocUnsafe(rawSize);
+                const rsrcRead = rawFs.readSync(fd, rsrcBuf, 0, rawSize, rawPtr);
+                const slice = rsrcRead < rawSize ? rsrcBuf.subarray(0, rsrcRead) : rsrcBuf;
+                for (const keyName of ["ProductVersion\0", "FileVersion\0"]) {
+                  const needle = Buffer.from(keyName, "utf16le");
+                  const idx = slice.indexOf(needle);
+                  if (idx !== -1) {
+                    let pos = idx + needle.length;
+                    while (pos + 1 < slice.length && slice.readUInt16LE(pos) === 0) pos += 2;
+                    let end = pos;
+                    while (end + 1 < slice.length && slice.readUInt16LE(end) !== 0) end += 2;
+                    const parsed = slice.subarray(pos, end).toString("utf16le").trim();
+                    if (/^\d+\.\d+/.test(parsed)) {
+                      ver = parsed;
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+            if (ver) break;
+          }
+        }
+      }
+    } finally {
+      rawFs.closeSync(fd);
+    }
+  } catch {
+    ver = "";
+  }
+  _peProductVersionCache.set(cacheKey, ver);
+  return ver;
+}
+
+function resolveSiblingDesktopExePath(resourcesDir, exePath) {
+  if (exePath) return String(exePath);
+  if (!resourcesDir) return "";
+  const installDir = path.dirname(resourcesDir);
+  if (typeof process.execPath === "string" && process.execPath.toLowerCase().endsWith(".exe")) {
+    const execDir = path.dirname(process.execPath).toLowerCase();
+    if (execDir === installDir.toLowerCase()) return process.execPath;
+  }
+  try {
+    if (rawFs.existsSync(installDir)) {
+      const exe = rawFs
+        .readdirSync(installDir)
+        .find((n) => /\.exe$/i.test(n) && !/^uninstall/i.test(n) && !/^elevate\.exe$/i.test(n));
+      if (exe) return path.join(installDir, exe);
+    }
+  } catch {
+    /* ignore */
+  }
+  return "";
+}
+
+function resolveDesktopBinaryVersionLag({
+  resourcesDir = "",
+  exePath = "",
+  installedExeVersionOverride,
+  baseAsarVersion = null,
+  hotPatchVersion = null,
+  stagedVersion = null,
+} = {}) {
+  const resolvedExePath = resolveSiblingDesktopExePath(resourcesDir, exePath);
+  const installedExeVersion =
+    installedExeVersionOverride !== undefined
+      ? String(installedExeVersionOverride || "").trim()
+      : readDesktopExeProductVersion(resolvedExePath);
+  const binaryTargetVersion =
+    [hotPatchVersion, stagedVersion, baseAsarVersion]
+      .filter((v) => v && /^\d+\.\d+\.\d+/.test(String(v)))
+      .sort((a, b) => compareSemver(b, a))[0] || null;
+  const binaryVersionLag = Boolean(
+    installedExeVersion &&
+      binaryTargetVersion &&
+      compareSemver(binaryTargetVersion, installedExeVersion) > 0,
+  );
+  return {
+    installedExeVersion: installedExeVersion || null,
+    binaryTargetVersion,
+    binaryVersionLag,
+  };
+}
+
 function getDesktopStagedAsarStatus({
   resourcesDir,
+  exePath = "",
+  installedExeVersionOverride,
   fallbackInstalledDirName = "",
   nowMs = Date.now(),
   earlyPendingMs = DEFAULT_STAGED_EARLY_PENDING_MS,
@@ -1704,6 +1823,15 @@ function getDesktopStagedAsarStatus({
     restartPendingForStagedAsar && Number.isFinite(stagedPendingAgeMs) && stagedPendingAgeMs > maxPendingMs,
   );
 
+  const binaryLag = resolveDesktopBinaryVersionLag({
+    resourcesDir: resDir,
+    exePath,
+    installedExeVersionOverride,
+    baseAsarVersion,
+    hotPatchVersion,
+    stagedVersion,
+  });
+
   return {
     resourcesDir: resDir,
     baseAsarVersion,
@@ -1724,6 +1852,7 @@ function getDesktopStagedAsarStatus({
     stagedPendingExpired,
     activeWorkCount: busyCount,
     canSafeRestart: Boolean(restartPendingForStagedAsar && isIdle && !isWorker),
+    ...binaryLag,
   };
 }
 
@@ -2752,6 +2881,8 @@ module.exports = {
   bindStagedAsarSwapOnWillQuit,
   fetchLocalJsonSafe,
   readDesktopAsarPackageVersion,
+  readDesktopExeProductVersion,
+  resolveDesktopBinaryVersionLag,
   computeDesktopFileSha256,
   verifyDesktopStagedAsarIntegrity,
   getDesktopStagedAsarStatus,

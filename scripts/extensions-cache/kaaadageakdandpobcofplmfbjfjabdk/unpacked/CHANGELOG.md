@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-22 - Update Privacy Policy & CWS Data Usage Disclosure
+
+- Version: `1.2.91`
+- Timestamp: 2026-12-22 19:00 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Rectify Purple Nickel CWS privacy disclosure, align Data Usage checkboxes and permission justifications, and resubmit v1.2.91
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
 ## 2026-12-21 - Header/Options Dark-Light toggle, Light table AA, Kalodata domain parity
 
 - Version: `1.2.90`

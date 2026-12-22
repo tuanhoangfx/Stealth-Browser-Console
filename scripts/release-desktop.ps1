@@ -214,6 +214,10 @@ try {
     node @packArgs
   }
 
+  . (Join-Path $ToolScripts "lib\desktop-authenticode.ps1")
+  $signingEnabled = ($env:DESKTOP_RELEASE_SIGN -eq "1") -or (-not $Fast)
+  Invoke-DesktopAuthenticodeVerify -Code P0003 -RepoRoot $RepoRoot -ExeName "Stealth Browser Console.exe" -Version $pkgVersion -SigningEnabled $signingEnabled -DisabledReason "signing disabled for Fast/Agent lane (set DESKTOP_RELEASE_SIGN=1)"
+
   if ($Smoke) {
     $scenarios = if ($SmokeScenarios.Trim()) { $SmokeScenarios.Trim() } else { "profiles-real" }
     Invoke-Step "Desktop UI smoke ($scenarios)" {

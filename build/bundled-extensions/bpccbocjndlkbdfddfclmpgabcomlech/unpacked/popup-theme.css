@@ -3218,38 +3218,213 @@ html.theme-hub[data-hub-theme="light"] {
   --panel: #ffffff;
   --panel-2: #f1f5f9;
   --text: #0f172a;
-  --muted: #64748b;
+  --muted: #475569;
   --border: #cbd5e1;
+  --accent: #4f46e5;
+  --accent-2: #4338ca;
   --hub-surface: #ffffff;
   --hub-surface-2: #f1f5f9;
   --hub-border: #cbd5e1;
   --hub-text-primary: #0f172a;
-  --hub-text-muted: #64748b;
+  --hub-text-muted: #475569;
+  --hub-text-secondary: #475569;
+}
+
+.route-status-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: var(--hub-table-body-size, 12px);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.route-status-chip--ready {
+  color: #38bdf8;
+}
+
+.route-status-chip--ok {
+  color: #34d399;
+}
+
+.route-status-chip--empty {
+  color: #a78bfa;
+}
+
+.route-status-chip--error {
+  color: #f87171;
+}
+
+.route-status-chip--warn {
+  color: #fcd34d;
+}
+
+.route-status-chip--neutral {
+  color: var(--muted);
+}
+
+html.theme-hub[data-hub-theme="light"] body {
+  background: #f8fafc;
+  color: #0f172a;
 }
 
 html.theme-hub[data-hub-theme="light"] .hub-sidebar-shell,
 html.theme-hub[data-hub-theme="light"] .app-tab-header {
+  background: #ffffff;
   border-color: #cbd5e1;
+  color: #0f172a;
 }
 
+html.theme-hub[data-hub-theme="light"] .hub-header-panel-btn {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+html.theme-hub[data-hub-theme="light"] .hub-header-panel-btn:hover:not(:disabled) {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+html.theme-hub[data-hub-theme="light"] .hub-header-ops-panel,
+html.theme-hub[data-hub-theme="light"] .filter-dd-menu,
+html.theme-hub[data-hub-theme="light"] .hub-ext-select-menu,
 html.theme-hub[data-hub-theme="light"] .modal-shell,
 html.theme-hub[data-hub-theme="light"] .cookie-share-panel {
   background: #ffffff;
   color: #0f172a;
   border-color: #cbd5e1;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+}
+
+html.theme-hub[data-hub-theme="light"] .hub-main__body .table-wrap,
+html.theme-hub[data-hub-theme="light"] .hub-main__body .hub-directory-table-body-scroll,
+html.theme-hub[data-hub-theme="light"] .table-wrap {
+  --hub-split-scroll-track: #f1f5f9;
+  --hub-split-scroll-thumb: #94a3b8;
+  --hub-split-scroll-thumb-hover: #64748b;
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+
+html.theme-hub[data-hub-theme="light"] .table-wrap thead {
+  background: #f1f5f9;
+}
+
+html.theme-hub[data-hub-theme="light"] .table-wrap th {
+  color: #334155;
+  border-bottom: 1px solid #cbd5e1;
+}
+
+html.theme-hub[data-hub-theme="light"] .table-wrap tbody tr {
+  border-bottom: 1px solid #e2e8f0;
+}
+
+html.theme-hub[data-hub-theme="light"] .table-wrap tbody tr:hover {
+  background: #f1f5f9;
+}
+
+html.theme-hub[data-hub-theme="light"] .table-wrap tbody tr.is-selected,
+html.theme-hub[data-hub-theme="light"] .table-wrap tbody tr[data-selected="1"] {
+  background: #eef2ff;
+}
+
+html.theme-hub[data-hub-theme="light"] td.mono,
+html.theme-hub[data-hub-theme="light"] .route-cookie-label {
+  color: #3730a3;
+}
+
+/* WCAG AA status badges & chips in Light mode */
+html.theme-hub[data-hub-theme="light"] .hub-route-status-label--ready,
+html.theme-hub[data-hub-theme="light"] .route-status-chip--ready {
+  color: #0369a1;
+}
+
+html.theme-hub[data-hub-theme="light"] .hub-route-status-label--ok,
+html.theme-hub[data-hub-theme="light"] .route-status-chip--ok {
+  color: #047857;
+}
+
+html.theme-hub[data-hub-theme="light"] .hub-route-status-label--empty,
+html.theme-hub[data-hub-theme="light"] .route-status-chip--empty {
+  color: #6d28d9;
+}
+
+html.theme-hub[data-hub-theme="light"] .hub-route-status-label--error,
+html.theme-hub[data-hub-theme="light"] .route-status-chip--error {
+  color: #b91c1c;
+}
+
+html.theme-hub[data-hub-theme="light"] .hub-route-status-label--warn,
+html.theme-hub[data-hub-theme="light"] .route-status-chip--warn {
+  color: #b45309;
+}
+
+html.theme-hub[data-hub-theme="light"] .badge--ok {
+  background: #dcfce7;
+  color: #166534;
+}
+
+html.theme-hub[data-hub-theme="light"] .badge--pending {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+html.theme-hub[data-hub-theme="light"] .badge--err {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+html.theme-hub[data-hub-theme="light"] .route-action {
+  background: #eef2ff;
+  border-color: #a5b4fc;
+  color: #3730a3;
+}
+
+html.theme-hub[data-hub-theme="light"] .route-action.route-load {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+html.theme-hub[data-hub-theme="light"] .route-action.route-share {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+html.theme-hub[data-hub-theme="light"] .route-action.route-clear {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+html.theme-hub[data-hub-theme="light"] .route-action.route-sync--tab-logged-out:disabled {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #64748b;
 }
 
 html.theme-hub[data-hub-theme="light"] .solver-stat-card,
 html.theme-hub[data-hub-theme="light"] .solver-form-card,
 html.theme-hub[data-hub-theme="light"] .vault-detail-box,
-html.theme-hub[data-hub-theme="light"] .solver-input {
+html.theme-hub[data-hub-theme="light"] .solver-input,
+html.theme-hub[data-hub-theme="light"] .hub-search-field,
+html.theme-hub[data-hub-theme="light"] .filter-dd-trigger,
+html.theme-hub[data-hub-theme="light"] .hub-ext-select-trigger {
   background: #ffffff;
   border-color: #cbd5e1;
   color: #0f172a;
 }
 
 html.theme-hub[data-hub-theme="light"] .cookie-bulk-btn,
-html.theme-hub[data-hub-theme="light"] .settings-zoom-step-btn {
+html.theme-hub[data-hub-theme="light"] .settings-zoom-step-btn,
+html.theme-hub[data-hub-theme="light"] .hub-table-page-btn,
+html.theme-hub[data-hub-theme="light"] .route-page-btn {
   background: #f1f5f9;
   border-color: #cbd5e1;
   color: #0f172a;
@@ -3258,6 +3433,6 @@ html.theme-hub[data-hub-theme="light"] .settings-zoom-step-btn {
 html.theme-hub[data-hub-theme="light"] .cookie-bulk-btn--active,
 html.theme-hub[data-hub-theme="light"] .settings-zoom-step-btn.is-active {
   background: #e0e7ff;
-  border-color: #6366f1;
+  border-color: #4f46e5;
   color: #312e81;
 }

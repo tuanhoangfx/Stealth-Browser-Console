@@ -412,12 +412,16 @@
   const HUD_TOGGLE_SHORTCUT = formatHudShortcut("Ctrl+Shift+X");
   let p0003AutoLoginProbeSeq = 0;
   let activeRailTab = "vault";
+  let railTabUserToggled = false;
   let hudCollapsed = false;
   let mountedHud = null;
   let webDrawerOpen = false;
   let webSheetRows = [];
   let webSheetQuery = "";
   let webSheetLoaded = false;
+  let webSheetRetryCount = 0;
+  let webSheetRetryTimer = null;
+  let extensionContextInvalidated = false;
   let webSheetFilterMode = "all";
   let webSheetSelectedIdx = 0;
   let webSheetPinnedUrls = [];
@@ -523,6 +527,60 @@
     return false;
   }
 
+  function hasUsableVaultCredentials() {
+    return Boolean(
+      activeAccount &&
+        (activeAccount.password ||
+          activeAccount.hasTotp ||
+          activeAccount.mailRecover ||
+          activeAccount.serviceUid),
+    );
+  }
+
+  function resolveFlexibleRailTabForEnvironment({
+    onCheckout = false,
+    isIdleSurface = false,
+    respData = null,
+  } = {}) {
+    if (onCheckout) return "pay";
+    if (captureBarVisible) return "capture";
+    const pathname = String(window.location.pathname || "/");
+    const hasAuthForm = hasAuthDomForm();
+    if (hasAuthForm || platform.isDedicatedAuthHost || platform.isAuthRoute) {
+      return "vault";
+    }
+    const isAuthSurface = Boolean(platform.alwaysMount?.(host, pathname));
+    const isAuthedBrowsingSurface = Boolean(platform.isAuthedSurface?.(host, pathname));
+    const hasBoundService = Boolean(respData?.hasProfileBoundService);
+    if (
+      isIdleSurface ||
+      isAuthedBrowsingSurface ||
+      (!hasBoundService && !isAuthSurface && !hasUsableVaultCredentials())
+    ) {
+      return "web";
+    }
+    return "vault";
+  }
+
+  function applyFlexibleRailTabForEnvironment(options = {}) {
+    if (railTabUserToggled || checkoutDrawerUserToggled || captureBarVisible) return null;
+    const nextTab = resolveFlexibleRailTabForEnvironment(options);
+    if (nextTab === "pay") {
+      setCheckoutDrawerOpen(true, { expandBody: true, autoTriggered: true });
+      return "pay";
+    }
+    if (nextTab === "capture") {
+      setActiveRailTab("capture", { expand: true });
+      return "capture";
+    }
+    const keepCollapsed = Boolean(options.keepCollapsed || hudCollapsed);
+    setActiveRailTab(nextTab, { expand: !keepCollapsed });
+    if (nextTab === "web" && !webSheetLoaded && !authRequiredState) {
+      loadHudWebSheetDirectory(false);
+    }
+    return nextTab;
+  }
+
   function syncHudCollapseAndGate() {
     if (!hudMounted) return;
     if (mountedHud) {
@@ -550,6 +608,8 @@
     if (hudCollapsed) {
       setCustomDropdownOpen(false);
       setUnifiedCheckoutDdOpen(false);
+    } else if (activeRailTab === "web" && !webSheetLoaded && !authRequiredState) {
+      loadHudWebSheetDirectory(false);
     }
     syncHudCollapseAndGate();
   }
@@ -807,8 +867,11 @@
             </div>
           </div>
 
-          <div id="e0002-cur-status" class="e0002-v2-status">
-            Resolving active P0003 profile &amp; P0020 credentials...
+          <div id="e0002-cur-status-bar" style="margin-top:auto;display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <div id="e0002-cur-status" class="e0002-v2-status" style="margin-top:0;flex:1;min-width:0;">
+              Resolving active P0003 profile &amp; P0020 credentials...
+            </div>
+            <button type="button" id="e0002-cur-reload-tab-btn" class="e0002-btn e0002-btn--xs e0002-btn--amber" style="height:27px;padding:0 8px;flex-shrink:0;white-space:nowrap;" hidden title="Reload this tab to reconnect updated E0002 Extension">Reload Page</button>
           </div>
         </div>
       </div>
@@ -938,6 +1001,7 @@
       captureSaveBtn: qHud("#e0002-cur-capture-save"),
       captureDismissBtn: qHud("#e0002-cur-capture-dismiss"),
       status: qHud("#e0002-cur-status"),
+      reloadTabBtn: qHud("#e0002-cur-reload-tab-btn"),
     };
 
     wireHudEvents();
@@ -949,6 +1013,42 @@
     els.status.textContent = text;
     els.status.style.color =
       tone === "ok" ? "#34d399" : tone === "warn" ? "#fbbf24" : tone === "err" ? "#f87171" : "#a1a1aa";
+  }
+
+  function isContextInvalidatedError(errOrMsg = "") {
+    return /context\s*invalidated/i.test(String(errOrMsg || ""));
+  }
+
+  function reloadHostTab() {
+    if (typeof window.__e0002OnReloadPage === "function") {
+      window.__e0002OnReloadPage();
+      return;
+    }
+    try {
+      window.location.reload();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function markExtensionContextInvalidated() {
+    extensionContextInvalidated = true;
+    if (assistRetryTimer) {
+      clearTimeout(assistRetryTimer);
+      assistRetryTimer = null;
+    }
+    if (webSheetRetryTimer) {
+      clearTimeout(webSheetRetryTimer);
+      webSheetRetryTimer = null;
+    }
+    ensureHudDom();
+    if (els.reloadTabBtn) {
+      els.reloadTabBtn.hidden = false;
+    }
+    setStatus("E0002 updated — click Reload Page to reconnect.", "warn");
+    if (els.webList && !webSheetLoaded) {
+      els.webList.innerHTML = `<div style="padding:12px 10px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;color:#fbbf24;font-size:11px;"><span>E0002 Extension reloaded — reload this page to restore Web Sheet.</span><button type="button" class="e0002-btn e0002-btn--sm e0002-btn--amber e0002-web-reload-btn" style="height:26px;padding:0 12px;">Reload Page</button></div>`;
+    }
   }
 
   function renderHeaderAndGate() {
@@ -2146,6 +2246,13 @@
   }
 
   function loadHudWebSheetDirectory(forceRefresh = false) {
+    if (webSheetRetryTimer) {
+      clearTimeout(webSheetRetryTimer);
+      webSheetRetryTimer = null;
+    }
+    if (forceRefresh) {
+      webSheetRetryCount = 0;
+    }
     if (authRequiredState) {
       setStatus("Sign in to E0002 first to load P0020 Web Sheet.", "warn");
       return;
@@ -2153,15 +2260,45 @@
     if (els.webList && !webSheetLoaded) {
       els.webList.innerHTML = `<div style="padding:10px 8px;text-align:center;color:#8a93b2;font-size:11px;">Syncing P0020 Web Sheet...</div>`;
     }
-    chrome.runtime.sendMessage({ type: "E0002_WEB_SHEET_GET", forceRefresh }, (resp) => {
-      void chrome.runtime.lastError;
-      webSheetLoaded = true;
-      if (!resp?.ok) {
+    const handleWebSheetResponse = (resp, runtimeErr = "") => {
+      if (!resp) {
+        webSheetLoaded = false;
+        if (isContextInvalidatedError(runtimeErr) || extensionContextInvalidated) {
+          markExtensionContextInvalidated();
+          return;
+        }
+        const retryDelays = [400, 1000, 2000];
+        if (webSheetRetryCount < retryDelays.length) {
+          const waitMs = retryDelays[webSheetRetryCount++];
+          if (els.webList) {
+            els.webList.innerHTML = `<div style="padding:10px 8px;text-align:center;color:#8a93b2;font-size:11px;">Connecting to E0002 &amp; syncing Web Sheet...</div>`;
+          }
+          webSheetRetryTimer = setTimeout(() => {
+            webSheetRetryTimer = null;
+            loadHudWebSheetDirectory(forceRefresh);
+          }, waitMs);
+          return;
+        }
         if (els.webList) {
-          els.webList.innerHTML = `<div style="padding:10px 8px;text-align:center;color:#f87171;font-size:11px;">${escapeHudHtml(resp?.error || "Could not load Web Sheet")}</div>`;
+          els.webList.innerHTML = `<div style="padding:10px 8px;text-align:center;color:#f87171;font-size:11px;">Could not load Web Sheet (service worker offline — click ↻)</div>`;
         }
         return;
       }
+      if (resp.authRequired) {
+        webSheetLoaded = false;
+        authRequiredState = true;
+        renderHeaderAndGate();
+        return;
+      }
+      if (!resp.ok) {
+        webSheetLoaded = false;
+        if (els.webList) {
+          els.webList.innerHTML = `<div style="padding:10px 8px;text-align:center;color:#f87171;font-size:11px;">${escapeHudHtml(resp.error || "Could not load Web Sheet")}</div>`;
+        }
+        return;
+      }
+      webSheetLoaded = true;
+      webSheetRetryCount = 0;
       webSheetRows = Array.isArray(resp.rows) ? resp.rows : [];
       if (resp.prefs) {
         applyHudWebPrefs(resp.prefs);
@@ -2178,7 +2315,15 @@
           : `Web Sheet Quick-Navigator (${webHotkey})`;
       }
       renderHudWebSheetList();
-    });
+    };
+    try {
+      chrome.runtime.sendMessage({ type: "E0002_WEB_SHEET_GET", forceRefresh }, (resp) => {
+        const runtimeErr = String(chrome.runtime?.lastError?.message || "").trim();
+        handleWebSheetResponse(resp, runtimeErr);
+      });
+    } catch (err) {
+      handleWebSheetResponse(null, err instanceof Error ? err.message : String(err));
+    }
   }
 
   async function probeMediaAiDashboardQuota(svc) {
@@ -2862,7 +3007,8 @@
           });
         }
         const retryMountIfMissing = () => {
-    if (!hudMounted && !refreshInFlight) {
+    if ((!hudMounted || !detectedProfileCode) && !refreshInFlight) {
+      assistRetryCount = Math.min(assistRetryCount, 1);
       void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
     }
   };
@@ -3030,9 +3176,15 @@
       setHudCollapsed(!hudCollapsed);
     });
 
+    els.reloadTabBtn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      reloadHostTab();
+    });
+
     els.railVaultBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (authRequiredState) return;
+      railTabUserToggled = true;
       setActiveRailTab("vault", { expand: true });
     });
 
@@ -3243,6 +3395,7 @@
     });
     els.captureOpenBtn?.addEventListener("click", () => {
       if (authRequiredState) return;
+      railTabUserToggled = true;
       if (!hudCollapsed && activeRailTab === "capture") {
         hideCaptureBar(false);
         return;
@@ -3298,6 +3451,7 @@
     els.checkoutBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (authRequiredState) return;
+      railTabUserToggled = true;
       checkoutDrawerUserToggled = true;
       const wantPay = hudCollapsed || activeRailTab !== "pay";
       setCheckoutDrawerOpen(wantPay, { expandBody: true });
@@ -3388,6 +3542,10 @@
 
     window.addEventListener("e0002:checkout-state", (ev) => {
       const detail = ev?.detail && typeof ev.detail === "object" ? ev.detail : {};
+      if (detail.contextInvalidated) {
+        markExtensionContextInvalidated();
+        return;
+      }
       if (detail.cardResponse) {
         syncUnifiedCheckoutCardsUi(detail.cardResponse);
       }
@@ -3400,6 +3558,7 @@
     els.webBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (authRequiredState) return;
+      railTabUserToggled = true;
       const wantWeb = hudCollapsed || activeRailTab !== "web";
       if (!wantWeb) {
         setActiveRailTab("vault", { expand: false });
@@ -3512,6 +3671,12 @@
     els.webList?.addEventListener("click", (ev) => {
       const target = ev.target instanceof Element ? ev.target : null;
       if (!target) return;
+      if (target.closest(".e0002-web-reload-btn")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        reloadHostTab();
+        return;
+      }
       const pinBtn = target.closest(".hub-directory-row__pin");
       if (pinBtn) {
         ev.preventDefault();
@@ -3574,11 +3739,19 @@
               forceRefresh: Boolean(forceRefresh),
             },
             (resp) => {
-              const err = chrome.runtime?.lastError;
-              resolve(err ? null : resp || null);
+              const errMsg = chrome.runtime?.lastError?.message || "";
+              if (errMsg && isContextInvalidatedError(errMsg)) {
+                resolve({ __contextInvalidated: true });
+                return;
+              }
+              resolve(errMsg ? null : resp || null);
             },
           );
-        } catch {
+        } catch (err) {
+          if (isContextInvalidatedError(err?.message || err)) {
+            resolve({ __contextInvalidated: true });
+            return;
+          }
           resolve(null);
         }
       });
@@ -3631,18 +3804,26 @@
         document.title = prevT;
       }
 
+      if (resp?.__contextInvalidated || extensionContextInvalidated) {
+        markExtensionContextInvalidated();
+        return;
+      }
+
       if (!resp) {
-        if (wantMountNow) {
-          ensureHudDom();
-          setStatus("Connecting to E0002 service worker...", "warn");
-          const delays = [900, 2200, 4500];
-          if (assistRetryCount < delays.length) {
-            const waitMs = delays[assistRetryCount++];
-            assistRetryTimer = setTimeout(() => {
-              assistRetryTimer = null;
-              void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-            }, waitMs);
-          }
+        // Always ensure HUD mounts across P0003 profiles (collapsed pill on non-auth/idle pages so it never blocks)
+        ensureHudDom();
+        if (!wantMountNow && !forceMountedByTrigger) {
+          applyFlexibleRailTabForEnvironment({ onCheckout: isCheckoutSurface(), isIdleSurface: true, keepCollapsed: true });
+          setHudCollapsed(true);
+        }
+        setStatus("Connecting to E0002 service worker...", "warn");
+        const delays = [900, 2200, 4500, 8000];
+        if (assistRetryCount < delays.length) {
+          const waitMs = delays[assistRetryCount++];
+          assistRetryTimer = setTimeout(() => {
+            assistRetryTimer = null;
+            void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
+          }, waitMs);
         }
         return;
       }
@@ -3658,11 +3839,6 @@
         !resp.hasProfileBoundService &&
         (!Array.isArray(resp.accounts) || resp.accounts.length === 0),
       );
-      // When signed out on a generic/idle site with no auth or checkout DOM, keep HUD unmounted.
-      // When signed in with an active Profile (e.g. #0100 on google.com), mount compact corner pill for 1-click Web/Pay access.
-      if (isIdleProfileSurface && resp.authRequired) {
-        return;
-      }
 
       ensureHudDom();
 
@@ -3678,6 +3854,9 @@
         chkCardsLoaded = false;
         syncUnifiedCheckoutCardsUi({ authRequired: true, cards: [] });
         renderHeaderAndGate();
+        if (isIdleProfileSurface && !forceMountedByTrigger) {
+          setHudCollapsed(true);
+        }
         const probeSeq = ++p0003AutoLoginProbeSeq;
         chrome.runtime.sendMessage({ type: "E0002_AUTH_P0003_STATUS" }, (p0003) => {
           void chrome.runtime?.lastError;
@@ -3717,6 +3896,18 @@
       inspectPageForUnsavedCredentials();
       autoAssistCurrentScreen();
       setTimeout(autoAssistCurrentScreen, 900);
+
+      // Flexibly route active rail tab to Web Quick Navigator on low-data / idle / authenticated browsing surfaces
+      applyFlexibleRailTabForEnvironment({
+        onCheckout,
+        isIdleSurface: isIdleProfileSurface,
+        respData: resp,
+        keepCollapsed: Boolean(isIdleProfileSurface || (!wantMountNow && !forceMountedByTrigger)),
+      });
+      if (isIdleProfileSurface && !checkoutDrawerOpen && !forceMountedByTrigger) {
+        setHudCollapsed(true);
+      }
+
       if (!webSheetLoaded) {
         setTimeout(() => {
           if (hudMounted && !authRequiredState && !webSheetLoaded) {
@@ -3782,6 +3973,7 @@
     const now = Date.now();
     if (now - lastHudShortcutAt < 120) return;
     lastHudShortcutAt = now;
+    railTabUserToggled = true;
     if (!hudMounted || !root || !document.getElementById(HUD_ID)) {
       forceMountedByTrigger = true;
       ensureHudDom();
@@ -3902,16 +4094,27 @@
     if (window.location.href !== lastObservedHref) {
       lastObservedHref = window.location.href;
       checkoutDrawerUserToggled = false;
+      railTabUserToggled = false;
       void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
       return;
     }
     if (!hudMounted) {
-      if (shouldMountNow()) {
-        void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-      }
+      void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
     } else if (!authRequiredState) {
       if (isCheckoutSurface() && !checkoutDrawerUserToggled && !checkoutDrawerOpen) {
         setCheckoutDrawerOpen(true, { expandBody: true, autoTriggered: true });
+      } else {
+        applyFlexibleRailTabForEnvironment({
+          onCheckout: isCheckoutSurface(),
+          isIdleSurface: Boolean(
+            platform.isDynamic &&
+              !forceMountedByTrigger &&
+              !isCheckoutSurface() &&
+              !hasAuthDomForm() &&
+              (!Array.isArray(accounts) || accounts.length === 0),
+          ),
+          keepCollapsed: hudCollapsed,
+        });
       }
       if (activeAccount) {
         autoAssistCurrentScreen();
@@ -3968,7 +4171,8 @@
   );
 
   const retryMountIfMissing = () => {
-    if (!hudMounted && !refreshInFlight) {
+    if ((!hudMounted || !detectedProfileCode) && !refreshInFlight) {
+      assistRetryCount = Math.min(assistRetryCount, 1);
       void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
     }
   };
