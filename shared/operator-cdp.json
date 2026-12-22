@@ -61,7 +61,7 @@
         "run_at": "document_idle"
       },
       {
-        "matches": ["https://*/*"],
+        "matches": ["http://*/*", "https://*/*"],
         "js": [
           "hub-vanilla/dist/hub-hud-shared.iife.js",
           "hub-vanilla/dist/e0002-service-catalog.iife.js",

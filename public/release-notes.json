@@ -1,6 +1,21 @@
 {
-  "generatedAt": "2026-12-21T07:10:18.884Z",
+  "generatedAt": "2026-12-22T07:44:28.587Z",
   "entries": [
+    {
+      "version": "9.2.709",
+      "date": "2026-12-22",
+      "at": "2026-12-22T14:44:00+07:00",
+      "title": "Enable suppressWhenHotPatchCurrent on StealthStagedAsarChip",
+      "bullets": [
+        "Suppress redundant Restart pill on Stealth Browser Console header when hotPatchVersion already matches stagedVersion."
+      ],
+      "kind": "improve",
+      "userTitle": "Enable suppress When Hot Patch Current on Stealth Staged Asar Chip",
+      "userSummary": "",
+      "userHighlights": [
+        "Suppress redundant Restart pill on Stealth Browser Console header when hot Patch Version already…"
+      ]
+    },
     {
       "version": "9.2.708",
       "date": "2026-12-21",
@@ -164,21 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Removed retired Samsung Galaxy S9+ device card, s9plus slot-label hooks, s9 viettel 4g fallback l…"
-      ]
-    },
-    {
-      "version": "9.2.697",
-      "date": "2026-12-17",
-      "at": "2026-12-17T13:19:00+07:00",
-      "title": "Bound ADB bridge timeout in handleGoogleQrChallengeViaCdp",
-      "bullets": [
-        "Enforce 25s withQrBridgeTimeout inside handleGoogleQrChallengeViaCdp so hung ADB devices fail fast instead of stalling browser login workers."
-      ],
-      "kind": "improve",
-      "userTitle": "Bound ADB bridge timeout in handle Google Qr Challenge Via Cdp",
-      "userSummary": "",
-      "userHighlights": [
-        "Enforce 25s with Qr Bridge Timeout inside handle Google Qr Challenge Via Cdp so hung ADB devices…"
       ]
     }
   ]

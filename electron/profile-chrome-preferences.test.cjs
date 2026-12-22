@@ -97,6 +97,36 @@ describe("profile-chrome-preferences", () => {
     assert.equal(healedSec.extensions.settings[extId].service_worker_registration_info, undefined);
     assert.equal(healedSec.protection.macs.extensions.settings[extId], undefined);
 
+    // Also heals valid-looking Secure Preferences when Service Worker/ScriptCache was orphaned from Database
+    const orphanDir = path.join(root, "profiles", "p-orphan-sw");
+    const orphanSec = path.join(orphanDir, "Default", "Secure Preferences");
+    fs.mkdirSync(path.join(orphanDir, "Default", "Service Worker", "Database"), { recursive: true });
+    fs.writeFileSync(
+      orphanSec,
+      JSON.stringify({
+        extensions: {
+          pinned_extensions: [extId],
+          toolbar: { pinned_extension_ids: [extId] },
+          settings: {
+            [extId]: {
+              location: 8,
+              path: extDir,
+              state: 1,
+              serviceworkerevents: ["runtime.onInstalled"],
+              service_worker_registration_info: { version: "1.2.5" },
+            },
+          },
+        },
+        protection: { macs: { extensions: { settings: { [extId]: "OLDMAC" } } } },
+      }),
+      "utf8",
+    );
+    pinToolbarExtension(orphanDir, extDir);
+    const healedOrphan = JSON.parse(fs.readFileSync(orphanSec, "utf8"));
+    assert.equal(healedOrphan.extensions.settings[extId].serviceworkerevents, undefined);
+    assert.equal(healedOrphan.extensions.settings[extId].service_worker_registration_info, undefined);
+    assert.equal(healedOrphan.protection.macs.extensions.settings[extId], undefined);
+
     fs.rmSync(root, { recursive: true, force: true });
   });
 

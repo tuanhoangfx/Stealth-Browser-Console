@@ -265,7 +265,7 @@ describe("profile-chrome-cleanup", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it("trims HTTP Cache, Service Worker CacheStorage/ScriptCache, and Shared Dictionary on closed profiles while preserving session state and skipping live profiles", () => {
+  it("trims HTTP Cache, Service Worker CacheStorage, and Shared Dictionary on closed profiles while preserving ScriptCache/Database and skipping live profiles", () => {
     const {
       trimClosedProfileDisposableCache,
       trimAllClosedProfilesDisposableCache,
@@ -297,14 +297,14 @@ describe("profile-chrome-cleanup", () => {
     assert.equal(sweep.profiles, 2);
     assert.equal(sweep.cleanedProfiles, 1);
     assert.equal(sweep.skippedLive, 1);
-    assert.ok(sweep.removedCount >= 4);
+    assert.ok(sweep.removedCount >= 3);
 
     assert.equal(fs.existsSync(path.join(closedDir, "Default", "Cache")), false);
     assert.equal(fs.existsSync(path.join(closedDir, "Default", "Service Worker", "CacheStorage")), false);
-    assert.equal(fs.existsSync(path.join(closedDir, "Default", "Service Worker", "ScriptCache")), false);
     assert.equal(fs.existsSync(path.join(closedDir, "Default", "Shared Dictionary")), false);
 
-    // Crucial auth/session state preserved
+    // Crucial auth/session & MV3 Service Worker state preserved
+    assert.equal(fs.existsSync(path.join(closedDir, "Default", "Service Worker", "ScriptCache")), true);
     assert.equal(fs.existsSync(path.join(closedDir, "Default", "Service Worker", "Database")), true);
     assert.equal(fs.existsSync(path.join(closedDir, "Default", "Network", "Cookies")), true);
     assert.equal(fs.existsSync(path.join(closedDir, "Default", "Local Storage", "leveldb")), true);

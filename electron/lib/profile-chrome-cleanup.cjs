@@ -798,7 +798,8 @@ const DISPOSABLE_PROFILE_CACHE_REL_PATHS = [
   path.join("Crashpad", "attachments"),
   path.join("Default", "Cache"),
   path.join("Default", "Service Worker", "CacheStorage"),
-  path.join("Default", "Service Worker", "ScriptCache"),
+  // Never delete Service Worker/ScriptCache while keeping Service Worker/Database:
+  // Chromium stores MV3 extension background.js scripts in ScriptCache and drops E0001/E0002 SWs on relaunch if missing.
   path.join("Default", "Shared Dictionary"),
   path.join("Default", "DawnGraphiteCache"),
   path.join("Default", "DawnWebGPUCache"),

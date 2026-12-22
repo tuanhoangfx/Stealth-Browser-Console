@@ -607,7 +607,12 @@ function prepareProfileExtensions(userDataDir, userDataRoot, cloakCacheDir, opti
         }
         pinToolbarExtension(userDataDir, operatorPinDir);
       } else {
-        ensureToolbarPinsInPreferences(userDataDir, [unpackedExtensionId(operatorPinDir)]);
+        const opId = unpackedExtensionId(operatorPinDir);
+        ensureToolbarPinsInPreferences(userDataDir, [opId]);
+        const { hasMissingOrStaleSwInPrefs } = require("./extension-sw-healer.cjs");
+        if (hasMissingOrStaleSwInPrefs(userDataDir)) {
+          healSecurePreferencesExtensionState(userDataDir, opId, operatorPinDir);
+        }
       }
       cliStoreLoads.push({ storeId, dir: operatorPinDir });
       prefStoreIds.push(storeId);
@@ -631,6 +636,10 @@ function prepareProfileExtensions(userDataDir, userDataRoot, cloakCacheDir, opti
             ? unpackedExtensionId(pinPath)
             : entry.storeId;
         ensureToolbarPinsInPreferences(userDataDir, [pinId]);
+        const { hasMissingOrStaleSwInPrefs } = require("./extension-sw-healer.cjs");
+        if (hasMissingOrStaleSwInPrefs(userDataDir)) {
+          healSecurePreferencesExtensionState(userDataDir, pinId, pinPath);
+        }
       }
       // IMPORTANT: CloakBrowser resolves `--disable-extensions-except=<id>` relative to
       // `chromium-<version>/<storeId>`, so `prefStoreIds` and `cliStoreLoads[].storeId`

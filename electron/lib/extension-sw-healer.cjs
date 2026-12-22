@@ -82,6 +82,9 @@ function hasMissingOrStaleSwInPrefs(userDataDir, expectedVersions = {}) {
   const secPrefs = readJsonSafe(path.join(userDataDir, "Default", "Secure Preferences"));
   const settings = secPrefs?.extensions?.settings;
   if (!settings || typeof settings !== "object") return false;
+  const orphanedSwDb =
+    fs.existsSync(path.join(userDataDir, "Default", "Service Worker", "Database")) &&
+    !fs.existsSync(path.join(userDataDir, "Default", "Service Worker", "ScriptCache"));
   for (const [rawId, meta] of Object.entries(settings)) {
     if (!meta || typeof meta !== "object") continue;
     const extId = String(rawId || "").toLowerCase();
@@ -90,6 +93,7 @@ function hasMissingOrStaleSwInPrefs(userDataDir, expectedVersions = {}) {
     const swInfo = meta.service_worker_registration_info || null;
     const swEvents = Array.isArray(meta.serviceworkerevents) ? meta.serviceworkerevents : null;
     const hasPoisonedSw =
+      orphanedSwDb ||
       Number(meta.state ?? 1) !== 1 ||
       (Array.isArray(meta.disable_reasons) && meta.disable_reasons.length > 0) ||
       (Array.isArray(swEvents) && swEvents.length === 0) ||

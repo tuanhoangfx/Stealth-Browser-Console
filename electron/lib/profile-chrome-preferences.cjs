@@ -135,6 +135,10 @@ function healSecurePreferencesExtensionState(userDataDir, extId, absPath) {
     }
   }
 
+  const orphanedSwDb =
+    fs.existsSync(path.join(userDataDir, "Default", "Service Worker", "Database")) &&
+    !fs.existsSync(path.join(userDataDir, "Default", "Service Worker", "ScriptCache"));
+
   const sEntry = securePrefs.extensions.settings?.[extId];
   if (sEntry && typeof sEntry === "object") {
     const emptySwEvents =
@@ -155,10 +159,15 @@ function healSecurePreferencesExtensionState(userDataDir, extId, absPath) {
       sEntry.path = absPath;
       entryChanged = true;
     }
-    if (emptySwEvents || missingMv3SwReg) {
-      delete sEntry.serviceworkerevents;
-      delete sEntry.service_worker_registration_info;
-      entryChanged = true;
+    if (emptySwEvents || missingMv3SwReg || orphanedSwDb) {
+      if (
+        sEntry.serviceworkerevents !== undefined ||
+        sEntry.service_worker_registration_info !== undefined
+      ) {
+        delete sEntry.serviceworkerevents;
+        delete sEntry.service_worker_registration_info;
+        entryChanged = true;
+      }
     }
   }
 

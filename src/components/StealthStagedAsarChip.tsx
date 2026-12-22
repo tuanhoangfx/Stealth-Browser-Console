@@ -88,6 +88,7 @@ export const StealthStagedAsarChip = memo(function StealthStagedAsarChip({
     <HubStagedAsarChip
       productName="Stealth Browser Console"
       busyUnitLabel="open profile(s)"
+      suppressWhenHotPatchCurrent
       initialStatus={initialStatus}
       fetchStatus={fetchStagedAsarStatus}
       requestRestart={requestStagedAsarRestart}

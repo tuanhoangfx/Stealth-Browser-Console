@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-22 - Enable suppressWhenHotPatchCurrent on StealthStagedAsarChip
+
+- Version: `9.2.709`
+- Timestamp: 2026-12-22 14:44 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Suppress redundant Restart pill on Stealth Browser Console header when hotPatchVersion already matches stagedVersion.
+
+### Verification
+
+- tsc --noEmit, vite build + CSP verify, gate --stage post --intent light
+
+---
 ## 2026-12-21 - Multi-batch Repair Closed SW loop
 
 - Version: `9.2.708`

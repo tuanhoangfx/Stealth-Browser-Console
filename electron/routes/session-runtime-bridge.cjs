@@ -871,12 +871,24 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
                   st?.operatorExtension?.manifestVersion ||
                   "",
               };
-              if (!hasMissingOrStaleSwInPrefs(effectiveUserDir, expectedVersions)) return;
+              if (!hasMissingOrStaleSwInPrefs(effectiveUserDir, expectedVersions)) {
+                // Fast check for missing live SW on CDP targets even when prefs looked healthy
+                const targetsResp = await fetch(
+                  `http://127.0.0.1:${Number(res.debugPort || 0)}/json/list`,
+                  { signal: AbortSignal.timeout(450) },
+                ).catch(() => null);
+                const targets = targetsResp?.ok ? await targetsResp.json().catch(() => []) : [];
+                const liveSwCount = Array.isArray(targets)
+                  ? targets.filter((t) => String(t?.type || "").toLowerCase() === "service_worker").length
+                  : 2;
+                if (liveSwCount >= 2) return;
+              }
               await healRunningProfilesDeadServiceWorkers({
                 userDataRoot: resolvedRoot,
                 sessionManager,
                 expectedVersions,
                 targetProfileCodes: [launchCode],
+                force: true,
               });
             } catch {
               /* non-blocking post-launch SW auto-heal */
