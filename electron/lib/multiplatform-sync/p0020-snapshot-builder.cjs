@@ -1103,7 +1103,14 @@ function buildP0020RowSnapshotAndPatch({
         ).trim();
         if (inferredTtUser) patchBody.tt_username = inferredTtUser;
       }
-      if (!String(row?.mail_create_date || "").trim() && row?.created_at) {
+      // Never overwrite Gmail / Google One (or aged/partner-sourced mail) creation date with DB import `created_at`
+      const isGoogleOrPartnerMail =
+        svcLower === "gmail" ||
+        svcLower === "google one" ||
+        /gmail|c[oổ]|201x|20[0-2]\d|partner|bot tele/i.test(
+          `${row?.mail_product_name || ""} ${row?.product_package || ""} ${row?.product_partner || ""}`,
+        );
+      if (!isGoogleOrPartnerMail && !String(row?.mail_create_date || "").trim() && row?.created_at) {
         const ts = Date.parse(String(row.created_at));
         if (Number.isFinite(ts)) {
           const vn = new Date(ts + 7 * 3600_000);

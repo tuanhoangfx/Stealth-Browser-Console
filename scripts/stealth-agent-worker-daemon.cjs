@@ -151,6 +151,62 @@ function acquireWorkerSingletonLock(userDataRoot, port) {
   }
 }
 
+function verifySqliteQuickCheck(dbFile) {
+  try {
+    const Database = require("better-sqlite3");
+    const probe = new Database(dbFile, { timeout: 5000 });
+    try {
+      const rows = probe.pragma("quick_check");
+      return Array.isArray(rows) && rows.length > 0 && rows.every((r) => String(r?.quick_check || "").toLowerCase() === "ok");
+    } finally {
+      probe.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ensures the isolated worker catalog DB is present and passes `PRAGMA quick_check` before startup,
+ * rotating a malformed file and re-seeding cleanly from Prod's known-good backup when needed.
+ */
+function ensureHealthyWorkerCatalogDb(userDataRoot, { verifyFn = verifySqliteQuickCheck } = {}) {
+  try {
+    const prodRoot = path.join(path.dirname(userDataRoot), "stealth-browser-console");
+    const prodKnownGood = path.join(prodRoot, "data", "stealth-console.db.known-good.bak");
+    const prodDb = path.join(prodRoot, "data", "stealth-console.db");
+    const srcDb = fs.existsSync(prodKnownGood) ? prodKnownGood : prodDb;
+    const workerDataDir = path.join(userDataRoot, "data");
+    const workerDb = path.join(workerDataDir, "stealth-console.db");
+    fs.mkdirSync(workerDataDir, { recursive: true });
+    if (!fs.existsSync(srcDb)) return { reseeded: false, reason: "source-missing" };
+    const srcSize = fs.statSync(srcDb).size;
+    const exists = fs.existsSync(workerDb);
+    const dstSize = exists ? fs.statSync(workerDb).size : 0;
+    const tooSmall = dstSize < srcSize * 0.5;
+    const corrupt = exists && !tooSmall ? !verifyFn(workerDb) : false;
+    if (!exists || tooSmall || corrupt) {
+      if (corrupt && exists) {
+        try {
+          fs.copyFileSync(workerDb, `${workerDb}.corrupt.${Date.now()}.bak`);
+        } catch {
+          /* non-fatal */
+        }
+      }
+      for (const suf of ["-wal", "-shm"]) {
+        try {
+          if (fs.existsSync(`${workerDb}${suf}`)) fs.unlinkSync(`${workerDb}${suf}`);
+        } catch {}
+      }
+      fs.copyFileSync(srcDb, workerDb);
+      return { reseeded: true, reason: corrupt ? "corrupt" : tooSmall ? "undersized" : "missing" };
+    }
+    return { reseeded: false, reason: "ok" };
+  } catch (err) {
+    return { reseeded: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 async function main() {
   if (process.platform === "win32") {
     try {
@@ -215,32 +271,7 @@ async function main() {
     }
   }
 
-  // Seed isolated worker catalog (`stealth-browser-console-dev/data/stealth-console.db`)
-  // from Prod's `stealth-console.db.known-good.bak` so :6004 has the full 7,116-profile catalog
-  // while NEVER opening or locking Prod's active SQLite WAL (`stealth-browser-console/data/stealth-console.db`).
-  try {
-    const prodRoot = path.join(path.dirname(userDataRoot), "stealth-browser-console");
-    const prodKnownGood = path.join(prodRoot, "data", "stealth-console.db.known-good.bak");
-    const prodDb = path.join(prodRoot, "data", "stealth-console.db");
-    const srcDb = fs.existsSync(prodKnownGood) ? prodKnownGood : prodDb;
-    const workerDataDir = path.join(userDataRoot, "data");
-    const workerDb = path.join(workerDataDir, "stealth-console.db");
-    fs.mkdirSync(workerDataDir, { recursive: true });
-    if (fs.existsSync(srcDb)) {
-      const srcSize = fs.statSync(srcDb).size;
-      const dstSize = fs.existsSync(workerDb) ? fs.statSync(workerDb).size : 0;
-      if (dstSize < srcSize * 0.5) {
-        for (const suf of ["-wal", "-shm"]) {
-          try {
-            if (fs.existsSync(`${workerDb}${suf}`)) fs.unlinkSync(`${workerDb}${suf}`);
-          } catch {}
-        }
-        fs.copyFileSync(srcDb, workerDb);
-      }
-    }
-  } catch {
-    /* non-fatal */
-  }
+  ensureHealthyWorkerCatalogDb(userDataRoot);
 
   await openDatabase(userDataRoot);
   const prodRoot = path.join(path.dirname(userDataRoot), "stealth-browser-console");
@@ -394,7 +425,14 @@ async function main() {
   process.on("SIGTERM", shutdown);
 }
 
-main().catch((err) => {
-  console.error("[StealthAgentWorker] Fatal startup error:", err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error("[StealthAgentWorker] Fatal startup error:", err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  ensureHealthyWorkerCatalogDb,
+  verifySqliteQuickCheck,
+};

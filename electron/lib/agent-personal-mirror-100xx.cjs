@@ -185,7 +185,7 @@ function isProfileDirLockedForMirrorWrite(userDataDir) {
  * `srcUserDataDir` (`0001`–`0020`) to `dstUserDataDir` (`10001`–`10020`) when destination
  * cookies are missing, small/empty (`< 28 KB`), older (`> 5s`), smaller than source, or `force: true`.
  */
-function cloneCookiesAndStorageToMirror100xx(srcUserDataDir, dstUserDataDir, { force = false } = {}) {
+function cloneCookiesAndStorageToMirror100xx(srcUserDataDir, dstUserDataDir, { force = false, preserveGoogleAuth = false } = {}) {
   if (!srcUserDataDir || !dstUserDataDir || !fs.existsSync(srcUserDataDir)) {
     return { synced: false, reason: "source_missing" };
   }
@@ -193,15 +193,23 @@ function cloneCookiesAndStorageToMirror100xx(srcUserDataDir, dstUserDataDir, { f
     return { synced: false, reason: "destination_locked" };
   }
 
+  const srcLocked = isProfileDirLockedForMirrorWrite(srcUserDataDir);
+  if (preserveGoogleAuth && srcLocked) {
+    return { synced: false, reason: "source_running_cannot_preserve_google_auth" };
+  }
   const srcCookies = path.join(srcUserDataDir, "Default", "Network", "Cookies");
   const srcBak = path.join(srcUserDataDir, "Default", "Network", "Cookies.last-good.bak");
-  const effectiveSrcCookies = fs.existsSync(srcCookies)
-    ? srcCookies
-    : fs.existsSync(srcBak)
+  const effectiveSrcCookies = srcLocked
+    ? fs.existsSync(srcBak)
       ? srcBak
-      : "";
+      : ""
+    : fs.existsSync(srcCookies)
+      ? srcCookies
+      : fs.existsSync(srcBak)
+        ? srcBak
+        : "";
   if (!effectiveSrcCookies) {
-    return { synced: false, reason: "source_cookies_missing" };
+    return { synced: false, reason: srcLocked ? "source_locked_no_backup" : "source_cookies_missing" };
   }
 
   let srcStat;
@@ -239,19 +247,52 @@ function cloneCookiesAndStorageToMirror100xx(srcUserDataDir, dstUserDataDir, { f
     ? srcStat.size > Number(mirrorMeta.srcBytes) || srcStat.mtimeMs > Number(mirrorMeta.srcMtimeMs) + 5000
     : !dstStat || srcStat.size > dstStat.size || srcStat.mtimeMs > dstStat.mtimeMs + 5000;
 
-  const needCookieSync = Boolean(force || !dstStat || dstStat.size < 28672 || sourceChangedSinceMirror);
-  if (!needCookieSync) {
-    const postStrip = stripGoogleAuthCookiesFromMirrorSqlite(dstCookies);
-    if (postStrip.strippedCount > 0) {
-      safeCopyFileSync(dstCookies, path.join(dstUserDataDir, "Default", "Network", "Cookies.last-good.bak"));
+  const dstHasOwnGoogleAuth = (() => {
+    try {
+      if (!preserveGoogleAuth || !dstStat || !isSqliteFileHeader(dstCookies)) return false;
+      const db = openGuardSqlite(dstCookies, { readOnly: true, busyTimeoutMs: 1000 });
+      try {
+        const c =
+          db
+            .prepare(
+              "SELECT COUNT(*) AS c FROM cookies WHERE host_key LIKE '%google.%' AND name IN ('SID','__Secure-1PSID','__Secure-3PSID')",
+            )
+            .get()?.c || 0;
+        return Number(c) > 0;
+      } finally {
+        db.close();
+      }
+    } catch {
+      return false;
     }
+  })();
+
+  const needCookieSync = Boolean(
+    force ||
+      !dstStat ||
+      dstStat.size < 28672 ||
+      sourceChangedSinceMirror ||
+      (preserveGoogleAuth && !srcLocked && !dstHasOwnGoogleAuth),
+  );
+  if (!needCookieSync) {
+    // Preserve mirror's own signed-in Google session once cloned/initialized when no fresh clone is needed.
     return {
       synced: false,
       reason: "destination_up_to_date",
       srcBytes: srcStat.size,
       dstBytes: dstStat.size,
-      googleStripped: postStrip.strippedCount,
+      googleStripped: 0,
     };
+  }
+
+  // Ensure healthy backup of unlocked personal profile before mirroring
+  if (!srcLocked) {
+    try {
+      const { snapshotProfileCookiesIfHealthy } = require("./profile-cookie-guard.cjs");
+      snapshotProfileCookiesIfHealthy(srcUserDataDir);
+    } catch {
+      /* non-fatal pre-mirror snapshot */
+    }
   }
 
   fs.mkdirSync(path.join(dstUserDataDir, "Default", "Network"), { recursive: true });
@@ -260,6 +301,10 @@ function cloneCookiesAndStorageToMirror100xx(srcUserDataDir, dstUserDataDir, { f
     "Local State.last-good.bak",
     path.join("Default", "Preferences"),
     path.join("Default", "Secure Preferences"),
+    path.join("Default", "DIPS"),
+    path.join("Default", "Network", "Network Persistent State"),
+    path.join("Default", "Network", "TransportSecurity"),
+    path.join("Default", "Network", "Trust Tokens"),
   ]) {
     safeCopyFileSync(path.join(srcUserDataDir, rel), path.join(dstUserDataDir, rel));
   }
@@ -275,12 +320,16 @@ function cloneCookiesAndStorageToMirror100xx(srcUserDataDir, dstUserDataDir, { f
   }
 
   if (!usedBackup) {
-    safeCopyFileSync(
-      path.join(srcUserDataDir, "Default", "Network", "Cookies-journal"),
-      path.join(dstUserDataDir, "Default", "Network", "Cookies-journal"),
-    );
+    for (const sideSuffix of ["-wal", "-shm", "-journal"]) {
+      safeCopyFileSync(
+        path.join(srcUserDataDir, "Default", "Network", `Cookies${sideSuffix}`),
+        path.join(dstUserDataDir, "Default", "Network", `Cookies${sideSuffix}`),
+      );
+    }
   }
-  const googleStripRes = stripGoogleAuthCookiesFromMirrorSqlite(dstCookies);
+  const googleStripRes = preserveGoogleAuth
+    ? { strippedCount: 0, preservedGoogleAuth: true }
+    : stripGoogleAuthCookiesFromMirrorSqlite(dstCookies);
   for (const staleRel of [
     path.join("Default", "Network", "Cookies.guard-meta.json"),
     path.join("Default", "Network", "Cookies.vault-hydrated.json"),
@@ -360,8 +409,25 @@ function findOrCreateMirrorProfile(profileService, srcProfile, mirrorCode) {
       platform: srcProfile?.platform || "windows",
       timezone: srcProfile?.timezone || "",
       locale: srcProfile?.locale || "",
+      ...(Number.isFinite(Number(srcProfile?.fingerprintSeed))
+        ? { fingerprintSeed: Math.floor(Number(srcProfile.fingerprintSeed)) }
+        : {}),
       note: `Agent Headless Mirror of #${srcNum} (Auto Cookie Sync)`,
     });
+  } else if (
+    mirror?.id &&
+    typeof profileService.updateProfile === "function" &&
+    Number.isFinite(Number(srcProfile?.fingerprintSeed)) &&
+    Number(mirror.fingerprintSeed) !== Math.floor(Number(srcProfile.fingerprintSeed))
+  ) {
+    try {
+      mirror =
+        profileService.updateProfile(mirror.id, {
+          fingerprintSeed: Math.floor(Number(srcProfile.fingerprintSeed)),
+        }) || mirror;
+    } catch {
+      /* ignore fingerprint sync error */
+    }
   }
   return mirror || null;
 }
@@ -378,6 +444,7 @@ function resolveAgentPersonalMirrorProfile({
   name = "",
   isAgentOrHeadless = false,
   forceCookieSync = false,
+  preserveGoogleAuth = false,
 } = {}) {
   const srcProfile =
     profile ||
@@ -410,7 +477,10 @@ function resolveAgentPersonalMirrorProfile({
     try {
       const srcDir = resolveProfileUserDataDir(resolvedRoot, srcProfile.id);
       const dstDir = resolveProfileUserDataDir(resolvedRoot, mirrorProfile.id);
-      cookieSync = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, { force: forceCookieSync });
+      cookieSync = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, {
+        force: forceCookieSync,
+        preserveGoogleAuth: Boolean(preserveGoogleAuth),
+      });
     } catch {
       /* ignore cookie clone errors */
     }
@@ -439,9 +509,16 @@ function resolveAgentPersonalMirrorProfile({
 }
 
 /**
- * Ensures all `10001`–`10020` mirror profiles exist and clones up-to-date cookies from `0001`–`0020`.
+ * Ensures all (or selected `codes`) `10001`–`10020` mirror profiles exist and clones up-to-date
+ * cookies from `0001`–`0020`.
  */
-function syncAllPersonalMirrors10001To10020({ profileService, userDataRoot = "", force = false } = {}) {
+function syncAllPersonalMirrors10001To10020({
+  profileService,
+  userDataRoot = "",
+  force = false,
+  preserveGoogleAuth = false,
+  codes = null,
+} = {}) {
   const results = [];
   if (!profileService) return { ok: false, syncedCount: 0, results };
   const resolvedRoot =
@@ -449,8 +526,14 @@ function syncAllPersonalMirrors10001To10020({ profileService, userDataRoot = "",
       ? userDataRoot()
       : String(userDataRoot || process.env.STEALTH_USER_DATA || "D:\\StealthBrowser");
 
+  const codeFilter =
+    Array.isArray(codes) && codes.length > 0
+      ? new Set(codes.map((c) => parsePersonalProfileNumber(c)).filter((n) => n >= 1 && n <= 20))
+      : null;
+
   let syncedCount = 0;
   for (let i = 1; i <= 20; i += 1) {
+    if (codeFilter && !codeFilter.has(i)) continue;
     const srcCode = String(i).padStart(4, "0");
     const dstCode = String(PERSONAL_MIRROR_OFFSET + i);
     const srcProfile =
@@ -471,9 +554,13 @@ function syncAllPersonalMirrors10001To10020({ profileService, userDataRoot = "",
     }
     const srcDir = resolveProfileUserDataDir(resolvedRoot, srcProfile.id);
     const dstDir = resolveProfileUserDataDir(resolvedRoot, mirrorProfile.id);
-    const syncRes = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, { force });
+    const effectivePreserve = Boolean(preserveGoogleAuth) && !isProfileDirLockedForMirrorWrite(srcDir);
+    const syncRes = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, {
+      force,
+      preserveGoogleAuth: effectivePreserve,
+    });
     if (syncRes.synced) syncedCount += 1;
-    results.push({ srcCode, dstCode, ok: true, srcId: srcProfile.id, dstId: mirrorProfile.id, ...syncRes });
+    results.push({ srcCode, dstCode, ok: true, srcId: srcProfile.id, dstId: mirrorProfile.id, preserveGoogleAuth: effectivePreserve, ...syncRes });
   }
   return { ok: true, syncedCount, results };
 }

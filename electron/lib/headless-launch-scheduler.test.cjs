@@ -159,6 +159,21 @@ test("HeadlessLaunchScheduler holds Tier 2 background at concurrency cap while l
   assert.deepEqual(events, ["crit:critical", "bg:background"]);
 });
 
+test("classifyHeadlessLaunchPriority assigns CRITICAL tier to 10001-10020 mirrors and revoke-expired-action-orders", () => {
+  assert.equal(
+    classifyHeadlessLaunchPriority({ profile: { name: "10007" }, callerId: "agent:server" }).tier,
+    PRIORITY_TIERS.CRITICAL,
+  );
+  assert.equal(
+    classifyHeadlessLaunchPriority({ profile: { name: "10016" }, callerId: "agent:revoke-expired-action-orders" }).tier,
+    PRIORITY_TIERS.CRITICAL,
+  );
+  assert.equal(
+    classifyHeadlessLaunchPriority({ profile: { name: "0117" }, callerId: "agent:revoke-expired-action-orders" }).tier,
+    PRIORITY_TIERS.CRITICAL,
+  );
+});
+
 test("HeadlessLaunchScheduler honors dynamic getMaxConcurrency (default 40 SSOT / 34 bg)", async () => {
   let active = 25;
   let dynamicCap = 40;

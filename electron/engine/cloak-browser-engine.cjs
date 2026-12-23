@@ -697,9 +697,11 @@ function buildLaunchOptions(profile, userDataDir, userDataRoot = "") {
   if (profile.timezone && hasProxyOrStaticPin) options.timezone = String(profile.timezone);
   if (profile.locale && hasProxyOrStaticPin) options.locale = String(profile.locale);
   if (profile.userAgent) options.userAgent = String(profile.userAgent);
-  if (profile.skipGeoip === true || profile.geoip === false) {
+  if (profile.skipGeoip === true || profile.geoip === false || !hasProxyOrStaticPin) {
     options.geoip = false;
-    options.skipGeoip = true;
+    if (profile.skipGeoip === true || profile.geoip === false) {
+      options.skipGeoip = true;
+    }
   }
 
   const windowMode = resolveWindowMode(profile);
@@ -1149,7 +1151,7 @@ async function buildCloakLaunchOptionsSafe(cbBuildLaunchOptions, params) {
     if (params?.geoip && proxyKey) {
       _geoipTelemetry.totalLookupMs += Math.max(0, Date.now() - lookupStartMs);
     }
-    if (params?.geoip && /geoip|egress ip|timed out/i.test(msg)) {
+    if (params?.geoip) {
       if (/timed out/i.test(msg)) {
         _geoipTelemetry.timeouts += 1;
         _geoipTelemetry.lastTimeoutAt = Date.now();

@@ -447,6 +447,10 @@ function extractSessionProfileCode(s) {
   return m ? m[1].padStart(4, "0") : "";
 }
 
+function isPersonalMirror100xxCode(code) {
+  return /^100(?:0[1-9]|1\d|20)$/.test(String(code || "").trim());
+}
+
 function isPidAliveWin(pid) {
   const n = Number(pid);
   if (!Number.isInteger(n) || n <= 0) return false;
@@ -747,44 +751,19 @@ async function runWorkerGuardSweep({
     !skipDiskState
   ) {
     try {
-      const trackedDirsSet = new Set();
-      const trackedIdsSet = new Set();
-      const trackedPortsSet = new Set();
-      const managers = [
-        ...(globalThis.__STEALTH_SESSION_MANAGERS__ instanceof Set ? globalThis.__STEALTH_SESSION_MANAGERS__ : []),
+      const { trackedDirs, trackedIds, trackedPorts } = collectTrackedHeadlessSweepTargets({
         sessionManager,
-        sessionManager?._unifiedSmV14,
-        sessionManager?._unifiedSmV13,
-        sessionManager?._unifiedSmV12,
-      ].filter(Boolean);
-      for (const mgr of new Set(managers)) {
-        if (typeof mgr.getTrackedHeadlessSweepTargets === "function") {
-          const t = mgr.getTrackedHeadlessSweepTargets();
-          for (const d of t?.trackedDirs || []) trackedDirsSet.add(d);
-          for (const id of t?.trackedIds || []) trackedIdsSet.add(id);
-          for (const p of t?.trackedPorts || []) trackedPortsSet.add(p);
-        }
-        if (typeof mgr.listRunning === "function") {
-          for (const r of mgr.listRunning() || []) {
-            if (!r) continue;
-            if (r.id) trackedIdsSet.add(String(r.id));
-            if (r.profileId) trackedIdsSet.add(String(r.profileId));
-            if (r.userDataDir) trackedDirsSet.add(String(r.userDataDir));
-            if (Number(r.debugPort) > 0) trackedPortsSet.add(Number(r.debugPort));
-          }
-        }
-      }
+        protectedCodes: readProtectedCrossProcessAgentCodes(Date.now()),
+        now: Date.now(),
+      });
       const { reapUntrackedHeadlessBrowsersNative } = require("./profile-browser-orphan.cjs");
       if (typeof reapUntrackedHeadlessBrowsersNative === "function") {
         untrackedZombiesReaped = reapUntrackedHeadlessBrowsersNative({
-          trackedDirs: [...trackedDirsSet],
-          trackedIds: [...trackedIdsSet],
-          trackedPorts: [...trackedPortsSet],
+          trackedDirs,
+          trackedIds,
+          trackedPorts,
           minAgeMs: Math.max(15_000, Number(minZombieAgeMs) || 180_000),
         });
-        guardState.lastUntrackedZombiesReaped = Number(untrackedZombiesReaped?.killed || 0);
-        guardState.totalUntrackedZombiesReaped =
-          (Number(guardState.totalUntrackedZombiesReaped) || 0) + Number(untrackedZombiesReaped?.rootTrees || 0);
       }
     } catch {
       /* non-fatal zombie reap */
@@ -893,10 +872,14 @@ async function runWorkerGuardSweep({
     });
     const inlinePidMatch = normCallerId.match(/^agent:inline-(\d+)$/);
     const inlineCallerDead = Boolean(inlinePidMatch && !isPidAliveWin(Number(inlinePidMatch[1])));
+    const isMirror100xx = isPersonalMirror100xxCode(code);
     const isLocked = inlineCallerDead
       ? false
       : Boolean(
-          activeOpenUrlProfiles.has(id) || protectedCodes.has(id) || (code && protectedCodes.has(code)),
+          activeOpenUrlProfiles.has(id) ||
+            protectedCodes.has(id) ||
+            (code && protectedCodes.has(code)) ||
+            (isMirror100xx && prioInfo.tier === PRIORITY_TIERS.CRITICAL),
         );
     const lastActive = isLocked
       ? now
@@ -957,6 +940,7 @@ async function runWorkerGuardSweep({
         supportChatProtected,
         lastActive,
         idleMs,
+        isMirror100xx,
         isLocked: Boolean(isLocked || supportChatProtected),
       });
     }
@@ -981,6 +965,7 @@ async function runWorkerGuardSweep({
       (x) =>
         !x.supportChatProtected &&
         !x.isLocked &&
+        !x.isMirror100xx &&
         !isProtectedUserOrHeadedSession(sessionManager, x, x.profileId, x.code),
     );
     if (evictable.length === 0) continue;
@@ -1080,6 +1065,7 @@ async function runWorkerGuardSweep({
       (s) =>
         !s.isLocked &&
         !s.supportChatProtected &&
+        !s.isMirror100xx &&
         !isProtectedUserOrHeadedSession(sessionManager, s, s.profileId, s.code),
     );
     if (unlockedIdx === -1) break;
@@ -1109,44 +1095,19 @@ async function runWorkerGuardSweep({
     !skipDiskState
   ) {
     try {
-      const trackedDirsSet = new Set();
-      const trackedIdsSet = new Set();
-      const trackedPortsSet = new Set();
-      const managers = [
-        ...(globalThis.__STEALTH_SESSION_MANAGERS__ instanceof Set ? globalThis.__STEALTH_SESSION_MANAGERS__ : []),
+      const { trackedDirs, trackedIds, trackedPorts } = collectTrackedHeadlessSweepTargets({
         sessionManager,
-        sessionManager?._unifiedSmV14,
-        sessionManager?._unifiedSmV13,
-        sessionManager?._unifiedSmV12,
-      ].filter(Boolean);
-      for (const mgr of new Set(managers)) {
-        if (typeof mgr.getTrackedHeadlessSweepTargets === "function") {
-          const t = mgr.getTrackedHeadlessSweepTargets();
-          for (const d of t?.trackedDirs || []) trackedDirsSet.add(d);
-          for (const id of t?.trackedIds || []) trackedIdsSet.add(id);
-          for (const p of t?.trackedPorts || []) trackedPortsSet.add(p);
-        }
-        if (typeof mgr.listRunning === "function") {
-          for (const r of mgr.listRunning() || []) {
-            if (!r) continue;
-            if (r.id) trackedIdsSet.add(String(r.id));
-            if (r.profileId) trackedIdsSet.add(String(r.profileId));
-            if (r.userDataDir) trackedDirsSet.add(String(r.userDataDir));
-            if (Number(r.debugPort) > 0) trackedPortsSet.add(Number(r.debugPort));
-          }
-        }
-      }
+        protectedCodes: readProtectedCrossProcessAgentCodes(Date.now()),
+        now: Date.now(),
+      });
       const { reapUntrackedHeadlessBrowsersNative } = require("./profile-browser-orphan.cjs");
       if (typeof reapUntrackedHeadlessBrowsersNative === "function") {
         untrackedZombiesReaped = reapUntrackedHeadlessBrowsersNative({
-          trackedDirs: [...trackedDirsSet],
-          trackedIds: [...trackedIdsSet],
-          trackedPorts: [...trackedPortsSet],
+          trackedDirs,
+          trackedIds,
+          trackedPorts,
           minAgeMs: Math.max(15_000, Number(minZombieAgeMs) || 180_000),
         });
-        guardState.lastUntrackedZombiesReaped = Number(untrackedZombiesReaped?.killed || 0);
-        guardState.totalUntrackedZombiesReaped =
-          (Number(guardState.totalUntrackedZombiesReaped) || 0) + Number(untrackedZombiesReaped?.rootTrees || 0);
       }
     } catch {
       /* non-fatal zombie reap */
@@ -1337,13 +1298,91 @@ function scheduleStagedAsarSwapOnQuit() {
   }
 }
 
+/** Aggregates tracked headless profile IDs, dirs, ports, agent locks, and live stealth-ephemeral-host targets. */
+function collectTrackedHeadlessSweepTargets({
+  sessionManager,
+  protectedCodes = null,
+  now = Date.now(),
+  devRoot = path.resolve(__dirname, "..", "..", ".."),
+} = {}) {
+  const trackedDirsSet = new Set();
+  const trackedIdsSet = new Set();
+  const trackedPortsSet = new Set();
+  const managers = [
+    ...(globalThis.__STEALTH_SESSION_MANAGERS__ instanceof Set ? globalThis.__STEALTH_SESSION_MANAGERS__ : []),
+    sessionManager,
+    sessionManager?._unifiedSmV14,
+    sessionManager?._unifiedSmV13,
+    sessionManager?._unifiedSmV12,
+  ].filter(Boolean);
+  if (protectedCodes) {
+    for (const lockKey of protectedCodes) {
+      if (lockKey) trackedIdsSet.add(String(lockKey));
+    }
+  }
+  for (const mgr of new Set(managers)) {
+    if (typeof mgr.getTrackedHeadlessSweepTargets === "function") {
+      const t = mgr.getTrackedHeadlessSweepTargets();
+      for (const d of t?.trackedDirs || []) trackedDirsSet.add(d);
+      for (const id of t?.trackedIds || []) trackedIdsSet.add(id);
+      for (const p of t?.trackedPorts || []) trackedPortsSet.add(p);
+    }
+    if (typeof mgr.listRunning === "function") {
+      for (const r of mgr.listRunning() || []) {
+        if (!r) continue;
+        if (r.id) trackedIdsSet.add(String(r.id));
+        if (r.profileId) trackedIdsSet.add(String(r.profileId));
+        if (r.userDataDir) trackedDirsSet.add(String(r.userDataDir));
+        if (Number(r.debugPort) > 0) trackedPortsSet.add(Number(r.debugPort));
+      }
+    }
+  }
+  try {
+    const nodeFs = require("node:fs");
+    const ephStatePath =
+      process.env.STEALTH_EPHEMERAL_STATE_FILE ||
+      path.join(devRoot, ".cursor", "state", "stealth-ephemeral-host.json");
+    const ephLeasePath =
+      process.env.STEALTH_EPHEMERAL_LEASE_FILE ||
+      path.join(devRoot, ".cursor", "state", "stealth-ephemeral-host.lease");
+    const leaseFresh =
+      nodeFs.existsSync(ephLeasePath) && now - nodeFs.statSync(ephLeasePath).mtimeMs < 30 * 60 * 1000;
+    if (nodeFs.existsSync(ephStatePath)) {
+      const eph = JSON.parse(nodeFs.readFileSync(ephStatePath, "utf8") || "{}");
+      let ephPidAlive = false;
+      if (Number(eph?.pid) > 0) {
+        try {
+          process.kill(Number(eph.pid), 0);
+          ephPidAlive = true;
+        } catch (err) {
+          ephPidAlive = err?.code === "EPERM";
+        }
+      }
+      if (ephPidAlive || leaseFresh) {
+        if (eph?.userDataDir) trackedDirsSet.add(String(eph.userDataDir));
+        if (Number(eph?.port) > 0) trackedPortsSet.add(Number(eph.port));
+        if (Number(eph?.debugPort) > 0) trackedPortsSet.add(Number(eph.debugPort));
+      }
+    }
+  } catch {
+    /* non-fatal ephemeral host protect */
+  }
+  return {
+    trackedDirs: [...trackedDirsSet],
+    trackedIds: [...trackedIdsSet],
+    trackedPorts: [...trackedPortsSet],
+  };
+}
+
 module.exports = {
   isCustomer8xxxProfileCode,
+  isPersonalMirror100xxCode,
   hasLiveHeadedUserWindow,
   isProtectedUserOrHeadedSession,
   touchWorkerSessionActivity,
   setOpenUrlProfileActive,
   measureHeadlessChromeRamMb,
+  collectTrackedHeadlessSweepTargets,
   runWorkerGuardSweep,
   startAgentWorkerMemoryGuard,
   getWorkerGuardState,

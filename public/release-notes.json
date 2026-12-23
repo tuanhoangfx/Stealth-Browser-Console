@@ -1,6 +1,96 @@
 {
-  "generatedAt": "2026-12-22T07:44:28.587Z",
+  "generatedAt": "2026-12-23T10:56:56.561Z",
   "entries": [
+    {
+      "version": "9.2.715",
+      "date": "2026-12-23",
+      "at": "2026-12-23T17:56:00+07:00",
+      "title": "Harden worker DB boot recovery, in-flight sweep shield, and exitCode=21 retry",
+      "bullets": [
+        "Verify/re-seed corrupt worker catalog DB before open, shield active in-flight launches and stealth-ephemeral-host from orphan reaper, and auto-retry transient exitCode=21 browser spawn crashes."
+      ],
+      "kind": "improve",
+      "userTitle": "Harden worker DB boot recovery, in-flight sweep shield, and exit Code…",
+      "userSummary": "",
+      "userHighlights": [
+        "Verify re-seed corrupt worker catalog DB before open, shield active in-flight launches and stealt…"
+      ]
+    },
+    {
+      "version": "9.2.714",
+      "date": "2026-12-23",
+      "at": "2026-12-23T17:39:00+07:00",
+      "title": "Fix headless launch instability and opening-stale races",
+      "bullets": [
+        "Guard /api/health route pattern matching against undefined, raise split-worker openingStaleMs grace to 60s, and protect active CDP sessions under soft-watermark trim."
+      ],
+      "kind": "fix",
+      "userTitle": "Fix headless launch instability and opening-stale races",
+      "userSummary": "",
+      "userHighlights": [
+        "Guard api health route pattern matching against undefined, raise split-worker opening Stale Ms gr…"
+      ]
+    },
+    {
+      "version": "9.2.713",
+      "date": "2026-12-23",
+      "at": "2026-12-23T17:36:00+07:00",
+      "title": "Worker-thread cookie backup sweep and mirror fingerprint sync",
+      "bullets": [
+        "Moved periodic cookie backup sweep to worker_threads (zero main-thread lag), added P0001 stealth-slots offsite sync, and synced 10001-10020 mirror fingerprintSeed + Chromium trust files."
+      ],
+      "kind": "improve",
+      "userTitle": "Worker-thread cookie backup sweep and mirror fingerprint sync",
+      "userSummary": "",
+      "userHighlights": [
+        "Moved periodic cookie backup sweep to worker threads , added P0001 stealth-slots offsite sync, an…"
+      ]
+    },
+    {
+      "version": "9.2.712",
+      "date": "2026-12-23",
+      "at": "2026-12-23T17:04:00+07:00",
+      "title": "Standardize zero-loss cookie backup, 100xx mirror protection, and preserveGoogleAuth",
+      "bullets": [
+        "Added atomic WAL-checkpointed backup with .prev-good.bak generation and 15m background sweep across all closed profiles, protected 10001-10020 mirrors as CRITICAL in launch scheduler/memory guard, and fixed route pattern matching for sync-100xx and cookies/backup-sweep."
+      ],
+      "kind": "improve",
+      "userTitle": "Standardize zero-loss cookie backup, 100xx mirror protection, and pre…",
+      "userSummary": "",
+      "userHighlights": [
+        "Added atomic WAL-checkpointed backup with .prev-good.bak generation and 15m background sweep acro…"
+      ]
+    },
+    {
+      "version": "9.2.711",
+      "date": "2026-12-23",
+      "at": "2026-12-23T16:48:00+07:00",
+      "title": "Periodic 100xx mirror backup and locked-source fallback",
+      "bullets": [
+        "Added 10-minute periodic mirror sync timer, POST /api/profiles/mirrors/sync-100xx API, source-lock Cookies.last-good.bak fallback, and preserved mirror Google sessions when destination is up-to-date."
+      ],
+      "kind": "improve",
+      "userTitle": "Periodic 100xx mirror backup and locked-source fallback",
+      "userSummary": "",
+      "userHighlights": [
+        "Added 10-minute periodic mirror sync timer, POST api profiles mirrors sync-100xx API, source-lock…"
+      ]
+    },
+    {
+      "version": "9.2.710",
+      "date": "2026-12-22",
+      "at": "2026-12-22T15:09:00+07:00",
+      "title": "Expose binaryVersionLag on staged-asar API and HubStagedAsarChip",
+      "bullets": [
+        "Read PE ProductVersion natively in staged-asar-status.cjs (cached), emit binaryVersionLag/installedExeVersion/binaryTargetVersion, render non-blocking Exe lag pill in HubStagedAsarChip, and return binaryUpgrade details in P0003 keepalive output/state"
+      ],
+      "kind": "improve",
+      "userTitle": "Expose binary Version Lag on staged-asar API and Hub Staged Asar Chip",
+      "userSummary": "",
+      "userHighlights": [
+        "Read PE Product Version natively in , emit binary Version Lag installed Exe Version binary Target…"
+      ]
+    },
     {
       "version": "9.2.709",
       "date": "2026-12-22",
@@ -89,96 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Wire Heal SW action next to Reload Open Profiles inside System Extensions directory More menu"
-      ]
-    },
-    {
-      "version": "9.2.703",
-      "date": "2026-12-19",
-      "at": "2026-12-19T15:02:00+07:00",
-      "title": "Heal SW UI controls and post-launch headed SW auto-heal",
-      "bullets": [
-        "Add Heal SW button and healed badge in Settings Extensions and E0001/E0002 detail panels plus 3s post-launch auto-heal hook for poisoned or stale headed profiles"
-      ],
-      "kind": "improve",
-      "userTitle": "Heal SW UI controls and post-launch headed SW auto-heal",
-      "userSummary": "",
-      "userHighlights": [
-        "Add Heal SW button and healed badge in Settings Extensions and E0001 E0002 detail panels plus 3s…"
-      ]
-    },
-    {
-      "version": "9.2.702",
-      "date": "2026-12-18",
-      "at": "2026-12-18T18:45:00+07:00",
-      "title": "MV3 dead SW CDP detector/healer and SSO sync live SSE",
-      "bullets": [
-        "Add extension-sw-healer.cjs with /api/extensions/heal-sw and accept accountEmail in syncP0003RendererAuth"
-      ],
-      "kind": "improve",
-      "userTitle": "MV3 dead SW CDP detector healer and SSO sync live SSE",
-      "userSummary": "",
-      "userHighlights": [
-        "Add with api extensions heal-sw and accept account Email in sync P0003 Renderer Auth"
-      ]
-    },
-    {
-      "version": "9.2.701",
-      "date": "2026-12-18",
-      "at": "2026-12-18T17:38:00+07:00",
-      "title": "Emit p0003-auth SSE event on extension SSO sync",
-      "bullets": [
-        "Emits topic=p0003-auth over /api/events SSE when P0003 signs in, switches account, or signs out so E0001 and E0002 update live without page reload."
-      ],
-      "kind": "improve",
-      "userTitle": "Emit p0003-auth SSE event on extension SSO sync",
-      "userSummary": "",
-      "userHighlights": [
-        "Emits topic=p0003-auth over api events SSE when P0003 signs in, switches account, or signs out so…"
-      ]
-    },
-    {
-      "version": "9.2.700",
-      "date": "2026-12-18",
-      "at": "2026-12-18T16:04:00+07:00",
-      "title": "P0003-to-E0002 extension auto-login SSO broker",
-      "bullets": [
-        "Added p0003-extension-sso-broker endpoints (/api/extensions/p0003-sso-status, p0003-sso-sync, p0003-auto-login) with loopback/extension origin guard, Buyer 8xxx profile isolation, and automatic dual-plane session sync from P0003 Hub auth."
-      ],
-      "kind": "improve",
-      "userTitle": "P0003-to-E0002 extension auto-login SSO broker",
-      "userSummary": "",
-      "userHighlights": [
-        "Added p0003-extension-sso-broker endpoints with loopback extension origin guard, Buyer 8xxx profi…"
-      ]
-    },
-    {
-      "version": "9.2.699",
-      "date": "2026-12-17",
-      "at": "2026-12-17T14:50:00+07:00",
-      "title": "Bundle verified CWS CRX for E0002 inside bundled-extensions.asar",
-      "bullets": [
-        "Add OPERATOR_STORE_ID (bpccbocjndlkbdfddfclmpgabcomlech) to stealth-extension-store-ids SSOT, fetch verified E0002 CWS CRX with _metadata/verified_contents.json in sync-bundled-e0002.mjs, and invoke it automatically from sync-bundled-e0001.mjs --upgrade-cws."
-      ],
-      "kind": "improve",
-      "userTitle": "Bundle verified CWS CRX for E0002 inside bundled-extensions.asar",
-      "userSummary": "",
-      "userHighlights": [
-        "Add OPERATOR STORE ID to stealth-extension-store-ids shared UI, fetch verified E0002 CWS CRX with…"
-      ]
-    },
-    {
-      "version": "9.2.698",
-      "date": "2026-12-17",
-      "at": "2026-12-17T13:26:00+07:00",
-      "title": "Retire Galaxy S9+ from Mobile Farm UI and fleet",
-      "bullets": [
-        "Removed retired Samsung Galaxy S9+ device card, s9plus slot-label hooks, s9_viettel_4g fallback lane, and galaxys9-slot0 / s9plus-sim0 from active P0003 Mobile Farm UI and shared farm fleet."
-      ],
-      "kind": "improve",
-      "userTitle": "Retire Galaxy S9+ from Mobile Farm UI and fleet",
-      "userSummary": "",
-      "userHighlights": [
-        "Removed retired Samsung Galaxy S9+ device card, s9plus slot-label hooks, s9 viettel 4g fallback l…"
       ]
     }
   ]

@@ -346,4 +346,22 @@ describe("profile launch markers", () => {
     assert.equal(wireproxyOpts.windowsHide, true);
     assert.equal(wireproxyOpts.detached, true, "wireproxy.exe leaf binary may keep detached=true");
   });
+
+  it("falls back to geoip=false on non-geoip TypeError during geoip launch resolution", async () => {
+    resetCloakGeoipTelemetry();
+    const seen = [];
+    const res = await buildCloakLaunchOptionsSafe(
+      async (params) => {
+        seen.push(Boolean(params.geoip));
+        if (params.geoip) {
+          throw new TypeError("Cannot read properties of undefined (reading 'test')");
+        }
+        return { args: ["--ok"] };
+      },
+      { proxy: "http://127.0.0.1:19999", geoip: true, args: [] },
+    );
+    assert.deepEqual(seen, [true, false]);
+    assert.deepEqual(res.args, ["--ok"]);
+    assert.equal(getCloakGeoipTelemetry().errors, 1);
+  });
 });

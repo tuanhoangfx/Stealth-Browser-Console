@@ -17,7 +17,7 @@ import {
   listAllCookieSitesForDirectory,
 } from "./site-cookie-cleaner.js";
 import { bindingRoleInfo as resolveBindingRoleInfo } from "./route-access.js";
-import { bindingRouteKey } from "./vault-api.js";
+import { bindingRouteKey, requestRoutesReprobe } from "./vault-api.js";
 import {
   bindHubWorkspaceUserModal,
   closeHubWorkspaceUserModal,
@@ -277,6 +277,8 @@ const ICONS = {
   shield: '<svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6l-7-3Z"/></svg>',
   status: '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
   sync: '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15.5-6.2L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.2L21 16"/><path d="M21 21v-5h-5"/></svg>',
+  radio:
+    '<svg viewBox="0 0 24 24"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1"/></svg>',
   user: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>',
   userPlus:
     '<svg viewBox="0 0 24 24"><circle cx="10" cy="8" r="4"/><path d="M2 21a8 8 0 0 1 13-6"/><path d="M19 8v6"/><path d="M16 11h6"/></svg>',
@@ -2170,6 +2172,38 @@ function runSyncNowForBinding(binding) {
   });
 }
 
+let reprobeInFlight = false;
+
+async function runReprobeForBinding(binding) {
+  if (reprobeInFlight || !binding?.noteId) {
+    if (!binding?.noteId) showToast("Route note ID missing.", "warn");
+    return;
+  }
+  const ready = await ensureSessionOrLogin();
+  if (!ready) return;
+  reprobeInFlight = true;
+  try {
+    const { auth } = await readDirectPopupAuth();
+    const res = await requestRoutesReprobe(auth, [
+      { noteId: binding.noteId, domain: binding.domain },
+    ]);
+    const label = binding.noteTitle || binding.domain || "route";
+    if (res.queued > 0) {
+      showToast(`Queued live re-probe for ${label}.`, "success", 4500);
+      pushTabActivity(`Re-probe ${label}`);
+    } else {
+      showToast(`Re-probe already pending for ${label}.`, "info", 4000);
+    }
+    refresh();
+  } catch (err) {
+    const msg = formatSyncError(err);
+    showToast(msg || "Failed to queue live re-probe.", "error", 7000);
+    pushTabActivity(`Re-probe failed: ${msg || "unknown"}`);
+  } finally {
+    reprobeInFlight = false;
+  }
+}
+
 function sendRuntimeMessageAsync(payload) {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage(payload, (res) => {
@@ -3474,6 +3508,15 @@ function renderBindingsTable(bindings, bindingStatus, vaultOnServer) {
         iconName: "download",
         label: "Load",
         onClick: () => runApplyVaultForBinding(b),
+      },
+      {
+        key: "reprobe",
+        className: "route-action route-reprobe",
+        iconName: "radio",
+        label: "",
+        disabled: !b.noteId,
+        title: b.noteId ? "Re-probe live session & quota" : "Missing note ID",
+        onClick: () => void runReprobeForBinding(b),
       },
     ];
     if (roleInfo.ownsRoute && b.noteId) {

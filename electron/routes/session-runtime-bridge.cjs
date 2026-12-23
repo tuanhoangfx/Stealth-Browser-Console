@@ -161,17 +161,59 @@ function installUnifiedSessionManagerRuntime({ sessionManager, profileService, u
     /* ignore */
   }
 
-  // Ensure 10001-10020 headless mirror profiles for 0001-0020 exist & have cloned cookies on init
+  // Ensure 10001-10020 headless mirror profiles for 0001-0020 exist & have cloned cookies on init and periodically (every 10m)
   if (!sessionManager._personalMirrors100xxSyncedV1 && !process.env.NODE_TEST_CONTEXT) {
     sessionManager._personalMirrors100xxSyncedV1 = true;
-    setImmediate(() => {
+    const runMirrorSync = () => {
       try {
         const { syncAllPersonalMirrors10001To10020 } = require("../lib/agent-personal-mirror-100xx.cjs");
         syncAllPersonalMirrors10001To10020({ profileService, userDataRoot: resolvedRoot });
       } catch {
-        /* ignore startup mirror sync error */
+        /* ignore mirror sync error */
       }
-    });
+    };
+    setImmediate(runMirrorSync);
+    if (globalThis.__STEALTH_MIRROR_100XX_SYNC_TIMER__) {
+      try {
+        clearInterval(globalThis.__STEALTH_MIRROR_100XX_SYNC_TIMER__);
+      } catch {
+        /* ignore */
+      }
+    }
+    const mirrorSyncTimer = setInterval(runMirrorSync, 10 * 60_000);
+    mirrorSyncTimer.unref?.();
+    globalThis.__STEALTH_MIRROR_100XX_SYNC_TIMER__ = mirrorSyncTimer;
+  }
+
+  // Periodic Worker-Thread Cookie Backup & Auto-Heal Sweeper (runs 20s after boot & every 15m off main thread)
+  if (!sessionManager._cookieBackupSweepStartedV1 && !process.env.NODE_TEST_CONTEXT) {
+    sessionManager._cookieBackupSweepStartedV1 = true;
+    const runCookieBackupSweep = () => {
+      try {
+        const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
+        const { runCookieBackupSweepInWorker } = require("../lib/profile-cookie-guard.cjs");
+        void runCookieBackupSweepInWorker({
+          profilesRoot: resolveProfilesRoot(resolvedRoot),
+          profileService,
+          includeNativeSlot: true,
+          maxHealOrSnap: 250,
+        }).catch(() => undefined);
+      } catch {
+        /* non-fatal periodic cookie backup sweep */
+      }
+    };
+    const bootSweepTimer = setTimeout(runCookieBackupSweep, 20_000);
+    bootSweepTimer.unref?.();
+    if (globalThis.__STEALTH_COOKIE_BACKUP_SWEEP_TIMER__) {
+      try {
+        clearInterval(globalThis.__STEALTH_COOKIE_BACKUP_SWEEP_TIMER__);
+      } catch {
+        /* ignore */
+      }
+    }
+    const cookieSweepTimer = setInterval(runCookieBackupSweep, 15 * 60_000);
+    cookieSweepTimer.unref?.();
+    globalThis.__STEALTH_COOKIE_BACKUP_SWEEP_TIMER__ = cookieSweepTimer;
   }
 
   // Immediately drain & close any legacy `%TEMP%\p0003-agent-shadow` (`shadowLane: true`) sessions

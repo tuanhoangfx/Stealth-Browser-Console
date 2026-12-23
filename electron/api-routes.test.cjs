@@ -4,7 +4,7 @@ const assert = require("node:assert");
 
 const { checkAuth } = require("./lib/api-auth.cjs");
 const { JobQueue } = require("./lib/job-queue.cjs");
-const { buildRoutes } = require("./api-routes.cjs");
+const { buildRoutes, normalizeRouteDescriptor } = require("./api-routes.cjs");
 const { buildHealthPayload } = require("./api-server.cjs");
 const { REQUIRED_UNPACKED, verifyPackagedRuntime } = require("./lib/packaged-runtime-check.cjs");
 
@@ -325,7 +325,7 @@ function test(name, fn) {
     assert.strictEqual(typeof extStatus.vaultHealth?.ok, "boolean");
     assert.strictEqual(typeof extStatus.vaultHealth?.mirrorTotalBytes, "number");
 
-    const { buildRoutes } = require("./api-routes.cjs");
+    const { buildRoutes, normalizeRouteDescriptor } = require("./api-routes.cjs");
     const built = buildRoutes({
       sessionManager: { listRunning: () => [], getLaunchSchedulerStats: () => ({ queued: 0 }) },
       profileService: {},
@@ -1107,6 +1107,19 @@ function test(name, fn) {
       else process.env.STEALTH_DISABLE_WORKER_SESSIONS_BRIDGE = prevBridgeDisable;
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  await test("normalizeRouteDescriptor converts string path/pattern to RegExp and drops invalid descriptors", () => {
+    const converted = normalizeRouteDescriptor({ method: "POST", path: "/api/foo/bar", handler: () => {} });
+    assert.strictEqual(typeof converted?.pattern?.test, "function");
+    assert.strictEqual(converted.pattern.test("/api/foo/bar"), true);
+    assert.strictEqual(converted.pattern.test("/api/foo/bar/baz"), false);
+    const fromStrPattern = normalizeRouteDescriptor({ method: "GET", pattern: "/api/ping", handler: () => {} });
+    assert.strictEqual(fromStrPattern.pattern.test("/api/ping"), true);
+    assert.strictEqual(normalizeRouteDescriptor({ method: "POST", id: "broken" }), null);
+    assert.strictEqual(normalizeRouteDescriptor(null), null);
+    const built = buildRoutes({ sessionManager: {}, profileService: {}, jobQueue: {}, userDataRoot: () => "" });
+    assert.ok((built.routes || []).every((r) => typeof r?.pattern?.test === "function"));
   });
 
   if (failures) {

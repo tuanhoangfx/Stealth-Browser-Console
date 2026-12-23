@@ -150,3 +150,174 @@ test("cloneCookiesAndStorageToMirror100xx strips Google rolling auth cookies fro
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("cloneCookiesAndStorageToMirror100xx respects source lock (falls back to Cookies.last-good.bak) and syncAllPersonalMirrors10001To10020 filters codes", () => {
+  const { syncAllPersonalMirrors10001To10020 } = require("./agent-personal-mirror-100xx.cjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-periodic-"));
+  try {
+    const src07 = path.join(tmpRoot, "profiles", "id-0007");
+    const dst07 = path.join(tmpRoot, "profiles", "id-10007");
+    const src16 = path.join(tmpRoot, "profiles", "id-0016");
+    const dst16 = path.join(tmpRoot, "profiles", "id-10016");
+    fs.mkdirSync(path.join(src07, "Default", "Network"), { recursive: true });
+    fs.mkdirSync(path.join(src16, "Default", "Network"), { recursive: true });
+
+    // Source 0007 locked with no backup -> source_locked_no_backup
+    fs.writeFileSync(path.join(src07, "SingletonLock"), "locked");
+    fs.writeFileSync(path.join(src07, "Default", "Network", "Cookies"), Buffer.alloc(32 * 1024, 0x41));
+    const noBak = cloneCookiesAndStorageToMirror100xx(src07, dst07);
+    assert.equal(noBak.synced, false);
+    assert.equal(noBak.reason, "source_locked_no_backup");
+
+    // Source 0007 locked WITH Cookies.last-good.bak -> clones cleanly from backup
+    fs.writeFileSync(path.join(src07, "Default", "Network", "Cookies.last-good.bak"), Buffer.alloc(32 * 1024, 0x42));
+    const withBak = cloneCookiesAndStorageToMirror100xx(src07, dst07);
+    assert.equal(withBak.synced, true);
+    assert.equal(withBak.usedBackup, true);
+
+    // syncAllPersonalMirrors10001To10020 with codes=["0016"] syncs ONLY 0016 -> 10016
+    fs.writeFileSync(path.join(src16, "Default", "Network", "Cookies"), Buffer.alloc(32 * 1024, 0x43));
+    const profiles = new Map([
+      ["0007", { id: "id-0007", name: "0007", groupId: "default", proxy: "" }],
+      ["10007", { id: "id-10007", name: "10007", groupId: "default", proxy: "" }],
+      ["0016", { id: "id-0016", name: "0016", groupId: "default", proxy: "" }],
+      ["10016", { id: "id-10016", name: "10016", groupId: "default", proxy: "" }],
+    ]);
+    const mockService = {
+      findProfileByName: (name) => profiles.get(name) || null,
+      resolveProfileForLaunch: ({ id, name }) => profiles.get(name || id) || null,
+    };
+    const batchRes = syncAllPersonalMirrors10001To10020({
+      profileService: mockService,
+      userDataRoot: tmpRoot,
+      codes: ["0016"],
+    });
+    assert.equal(batchRes.ok, true);
+    assert.equal(batchRes.results.length, 1);
+    assert.equal(batchRes.results[0].srcCode, "0016");
+    assert.equal(batchRes.results[0].dstCode, "10016");
+    assert.equal(batchRes.results[0].synced, true);
+    assert.equal(fs.existsSync(path.join(dst16, "Default", "Network", "Cookies")), true);
+
+    // When destination is >= 28 KB and up-to-date (!needCookieSync), periodic sync preserves destination's own Google cookies
+    const { openGuardSqlite } = require("./profile-cookie-guard.cjs");
+    const src09 = path.join(tmpRoot, "profiles", "id-0009");
+    const dst09 = path.join(tmpRoot, "profiles", "id-10009");
+    fs.mkdirSync(path.join(src09, "Default", "Network"), { recursive: true });
+    const src09Db = openGuardSqlite(path.join(src09, "Default", "Network", "Cookies"), { readOnly: false });
+    try {
+      src09Db.exec(`
+        CREATE TABLE cookies(host_key TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL);
+        INSERT INTO cookies VALUES ('.google.com', 'PREF', '${"x".repeat(32768)}');
+      `);
+    } finally {
+      src09Db.close();
+    }
+    assert.equal(cloneCookiesAndStorageToMirror100xx(src09, dst09).synced, true);
+    const dst09Db = openGuardSqlite(path.join(dst09, "Default", "Network", "Cookies"), { readOnly: false });
+    try {
+      dst09Db.prepare("INSERT INTO cookies (host_key, name, value) VALUES (?, ?, ?)").run(".google.com", "SID", "own-sid");
+    } finally {
+      dst09Db.close();
+    }
+    const keepOwnRes = cloneCookiesAndStorageToMirror100xx(src09, dst09);
+    assert.equal(keepOwnRes.synced, false);
+    assert.equal(keepOwnRes.reason, "destination_up_to_date");
+    assert.equal(keepOwnRes.googleStripped, 0);
+    const check09Db = openGuardSqlite(path.join(dst09, "Default", "Network", "Cookies"), { readOnly: true });
+    try {
+      const sidRow = check09Db.prepare("SELECT value FROM cookies WHERE host_key='.google.com' AND name='SID'").get();
+      assert.equal(sidRow?.value, "own-sid");
+    } finally {
+      check09Db.close();
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("cloneCookiesAndStorageToMirror100xx with preserveGoogleAuth=true clones unlocked Google session safely and blocks when source is locked", () => {
+  const { openGuardSqlite } = require("./profile-cookie-guard.cjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-preserve-g-"));
+  try {
+    const srcDir = path.join(tmpRoot, "profiles", "id-0007");
+    const dstDir = path.join(tmpRoot, "profiles", "id-10007");
+    fs.mkdirSync(path.join(srcDir, "Default", "Network"), { recursive: true });
+    const srcDb = openGuardSqlite(path.join(srcDir, "Default", "Network", "Cookies"), { readOnly: false });
+    try {
+      srcDb.exec(`
+        CREATE TABLE cookies(host_key TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL);
+        INSERT INTO cookies VALUES ('.google.com', 'SID', 'live-sid');
+        INSERT INTO cookies VALUES ('.google.com', '__Secure-1PSID', 'live-1psid');
+        INSERT INTO cookies VALUES ('.google.com', 'PREF', '${"p".repeat(32768)}');
+      `);
+    } finally {
+      srcDb.close();
+    }
+
+    // 1. Source locked -> preserveGoogleAuth refuses safely
+    fs.writeFileSync(path.join(srcDir, "SingletonLock"), "locked");
+    const lockedRes = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, { preserveGoogleAuth: true });
+    assert.equal(lockedRes.synced, false);
+    assert.equal(lockedRes.reason, "source_running_cannot_preserve_google_auth");
+
+    // 2. Source unlocked/free -> clones and preserves SID + __Secure-1PSID
+    fs.unlinkSync(path.join(srcDir, "SingletonLock"));
+    const okRes = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, { preserveGoogleAuth: true });
+    assert.equal(okRes.synced, true);
+    assert.equal(okRes.googleStripped, 0);
+    const dstDb = openGuardSqlite(path.join(dstDir, "Default", "Network", "Cookies"), { readOnly: true });
+    try {
+      const gRows = dstDb
+        .prepare("SELECT name, value FROM cookies WHERE name IN ('SID', '__Secure-1PSID') ORDER BY name")
+        .all();
+      assert.deepEqual(gRows, [
+        { name: "SID", value: "live-sid" },
+        { name: "__Secure-1PSID", value: "live-1psid" },
+      ]);
+    } finally {
+      dstDb.close();
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+
+test("syncAllPersonalMirrors10001To10020 propagates source fingerprintSeed and DIPS/Network trust files to mirror", () => {
+  const { syncAllPersonalMirrors10001To10020 } = require("./agent-personal-mirror-100xx.cjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-fp-"));
+  try {
+    const src07 = path.join(tmpRoot, "profiles", "id-0007");
+    const dst07 = path.join(tmpRoot, "profiles", "id-10007");
+    fs.mkdirSync(path.join(src07, "Default", "Network"), { recursive: true });
+    fs.writeFileSync(path.join(src07, "Default", "Network", "Cookies"), Buffer.alloc(32 * 1024, 0x41));
+    fs.writeFileSync(path.join(src07, "Default", "DIPS"), "dips-data");
+    fs.writeFileSync(path.join(src07, "Default", "Network", "Trust Tokens"), "trust-data");
+
+    const updatedSeeds = [];
+    const profiles = new Map([
+      ["0007", { id: "id-0007", name: "0007", fingerprintSeed: 1521040504, groupId: "default" }],
+      ["10007", { id: "id-10007", name: "10007", fingerprintSeed: 61898078, groupId: "default" }],
+    ]);
+    const mockService = {
+      findProfileByName: (name) => profiles.get(name) || null,
+      resolveProfileForLaunch: ({ id, name }) => profiles.get(name || id) || null,
+      updateProfile: (id, patch) => {
+        updatedSeeds.push({ id, ...patch });
+        return { ...profiles.get("10007"), ...patch };
+      },
+    };
+    const res = syncAllPersonalMirrors10001To10020({
+      profileService: mockService,
+      userDataRoot: tmpRoot,
+      codes: ["0007"],
+    });
+    assert.equal(res.ok, true);
+    assert.deepEqual(updatedSeeds, [{ id: "id-10007", fingerprintSeed: 1521040504 }]);
+    assert.equal(fs.readFileSync(path.join(dst07, "Default", "DIPS"), "utf8"), "dips-data");
+    assert.equal(fs.readFileSync(path.join(dst07, "Default", "Network", "Trust Tokens"), "utf8"), "trust-data");
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

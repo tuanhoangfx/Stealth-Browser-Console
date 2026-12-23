@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-23 - Add Re-probe button on E0001 route rows
+
+- Version: `1.2.92`
+- Timestamp: 2026-12-23 20:20 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added per-route Re-probe icon button in E0001 popup calling cookie_bridge_request_reprobe RPC and synced popup-theme.css mirror to E0002.
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs -> 8 suites + 9 syntax + SSOT parity pass
+
+---
 ## 2026-12-22 - Update Privacy Policy & CWS Data Usage Disclosure
 
 - Version: `1.2.91`

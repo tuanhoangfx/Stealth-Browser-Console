@@ -1492,4 +1492,110 @@ describe("profile-cookie-guard", () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it("rotates Cookies.prev-good.bak, checkpoints WAL on snapshot, heals via prev-good fallback, and sweeps all closed profiles", async () => {
+    const {
+      COOKIES_PREV_BAK_REL_PATH,
+      sweepAllClosedProfilesCookieBackup,
+    } = require("./profile-cookie-guard.cjs");
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-sweep-backup-"));
+    try {
+      const profilesDir = path.join(tmpRoot, "profiles");
+      const p1 = path.join(profilesDir, "prof-0007");
+      const p2 = path.join(profilesDir, "prof-0016");
+      const p9 = path.join(profilesDir, "prof-9001");
+      fs.mkdirSync(path.join(p1, "Default", "Network"), { recursive: true });
+      fs.mkdirSync(path.join(p2, "Default", "Network"), { recursive: true });
+      fs.mkdirSync(path.join(p9, "Default", "Network"), { recursive: true });
+
+      // Write WAL-backed SQLite DB in p1 with auth cookie > 20KB (padded) so snapshot checkpoints WAL without touching source
+      const db1 = openGuardSqlite(path.join(p1, COOKIES_REL_PATH), { readOnly: false });
+      try {
+        db1.exec("PRAGMA journal_mode=WAL; CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT);");
+        db1.prepare("INSERT INTO cookies VALUES ('.google.com', 'SID', 'sid-v1')").run();
+        db1.prepare("INSERT INTO cookies VALUES ('.example.com', 'pad', ?)").run("a".repeat(25_000));
+      } finally {
+        db1.close();
+      }
+      // Re-open briefly in WAL mode leaving an active WAL commit via second write without manual truncate
+      const db1b = openGuardSqlite(path.join(p1, COOKIES_REL_PATH), { readOnly: false });
+      try {
+        db1b.prepare("INSERT INTO cookies VALUES ('.facebook.com', 'c_user', 'fb-v2')").run();
+      } finally {
+        db1b.close();
+      }
+
+      // First snapshot -> creates .last-good.bak; second snapshot (after update) -> rotates .prev-good.bak
+      const s1 = snapshotProfileCookiesIfHealthy(p1, { profileCode: "0007", force: true });
+      assert.equal(s1.snapshotted, true);
+      assert.equal(fs.existsSync(path.join(p1, COOKIES_BAK_REL_PATH)), true);
+      const s2 = snapshotProfileCookiesIfHealthy(p1, { profileCode: "0007", force: true });
+      assert.equal(s2.snapshotted, true);
+      assert.equal(fs.existsSync(path.join(p1, COOKIES_PREV_BAK_REL_PATH)), true);
+
+      // Wipe both live Cookies AND corrupt Cookies.last-good.bak -> autoHealWipedProfileCookies recovers from .prev-good.bak!
+      fs.unlinkSync(path.join(p1, COOKIES_REL_PATH));
+      fs.writeFileSync(path.join(p1, COOKIES_BAK_REL_PATH), "");
+      const healRes = autoHealWipedProfileCookies(p1, { forceCheck: true });
+      assert.equal(healRes.healed, true);
+      assert.equal(healRes.cookiesRestored, true);
+      const restoredSummary = inspectProfileSqliteCookiesSummary(p1);
+      assert.equal(restoredSummary.hasGoogleAuth, true);
+      assert.equal(restoredSummary.hasFacebookAuth, true);
+
+      // p2 has live Cookies with NO .last-good.bak -> sweepAllClosedProfilesCookieBackup creates backup & leaves 9001 ephemeral alone
+      const db2 = openGuardSqlite(path.join(p2, COOKIES_REL_PATH), { readOnly: false });
+      try {
+        db2.exec("CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT);");
+        db2.prepare("INSERT INTO cookies VALUES ('.google.com', 'SID', 'sid-p2')").run();
+        db2.prepare("INSERT INTO cookies VALUES ('.example.com', 'pad', ?)").run("b".repeat(25_000));
+      } finally {
+        db2.close();
+      }
+      const db9 = openGuardSqlite(path.join(p9, COOKIES_REL_PATH), { readOnly: false });
+      try {
+        db9.exec("CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT);");
+        db9.prepare("INSERT INTO cookies VALUES ('.example.com', 'x', 'y')").run();
+      } finally {
+        db9.close();
+      }
+
+      const sweepRes = sweepAllClosedProfilesCookieBackup({
+        profilesRoot: profilesDir,
+        profileService: {
+          getAllProfiles: () => [
+            { id: "prof-0007", name: "0007" },
+            { id: "prof-0016", name: "0016" },
+            { id: "prof-9001", name: "9001" },
+          ],
+        },
+        includeNativeSlot: false,
+      });
+      assert.equal(sweepRes.ok, true);
+      assert.equal(sweepRes.scanned, 3);
+      assert.equal(sweepRes.skippedEphemeral, 1);
+      assert.equal(fs.existsSync(path.join(p2, COOKIES_BAK_REL_PATH)), true);
+      assert.equal(fs.existsSync(path.join(p2, COOKIES_PREV_BAK_REL_PATH)), false);
+      assert.equal(fs.existsSync(path.join(p9, COOKIES_BAK_REL_PATH)), false);
+
+      // Run worker_threads wrapper without blocking main thread
+      const { runCookieBackupSweepInWorker } = require("./profile-cookie-guard.cjs");
+      const wRes = await runCookieBackupSweepInWorker({
+        profilesRoot: profilesDir,
+        profileService: {
+          getAllProfiles: () => [
+            { id: "prof-0007", name: "0007" },
+            { id: "prof-0016", name: "0016" },
+            { id: "prof-9001", name: "9001" },
+          ],
+        },
+        includeNativeSlot: false,
+      });
+      assert.equal(wRes.ok, true);
+      assert.equal(wRes.viaWorker, true);
+      assert.equal(wRes.scanned, 3);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

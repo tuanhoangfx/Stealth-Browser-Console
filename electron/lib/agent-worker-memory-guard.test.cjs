@@ -10,6 +10,7 @@ const {
   isProtectedUserOrHeadedSession,
   runWorkerGuardSweep,
   getWorkerGuardState,
+  collectTrackedHeadlessSweepTargets,
 } = require("./agent-worker-memory-guard.cjs");
 
 test("isCustomer8xxxProfileCode protects 8000-8999 only", () => {
@@ -301,5 +302,107 @@ test("runWorkerGuardSweep honors active cross-process locks via isolated crossPr
     if (prevSkip === undefined) delete process.env.STEALTH_PAUSE_BULK_WORKERS;
     else process.env.STEALTH_PAUSE_BULK_WORKERS = prevSkip;
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("runWorkerGuardSweep protects 10001-10020 personal mirrors from caller_cap and soft_watermark eviction", async () => {
+  const now = Date.now();
+  const bgIdleTs = now - 60_000;
+  const closedIds = [];
+  const sessions = [
+    {
+      id: "id-10007",
+      profileId: "id-10007",
+      name: "10007",
+      headless: true,
+      shadowLane: false,
+      callerId: "agent:revoke-expired-action-orders",
+      launchedAt: now - 30_000,
+      lastActivityAt: now - 30_000,
+      startedAt: new Date(now - 30_000).toISOString(),
+      ramMb: 200,
+    },
+    ...Array.from({ length: 18 }, (_, i) => ({
+      id: `id-bg-${i}`,
+      profileId: `id-bg-${i}`,
+      name: String(3000 + i),
+      headless: true,
+      shadowLane: false,
+      callerId: "agent:run-facebook-fleet-autologin",
+      launchedAt: bgIdleTs,
+      lastActivityAt: bgIdleTs,
+      startedAt: new Date(bgIdleTs).toISOString(),
+      ramMb: 120,
+    })),
+  ];
+  const fakeSessionManager = {
+    listRunning: () => sessions.filter((s) => !closedIds.includes(s.id)),
+    isUserInteractiveSession: () => false,
+    close: async (id) => {
+      closedIds.push(id);
+    },
+  };
+  const prevSkip = process.env.STEALTH_PAUSE_BULK_WORKERS;
+  process.env.STEALTH_PAUSE_BULK_WORKERS = "1";
+  try {
+    const res = await runWorkerGuardSweep({
+      sessionManager: fakeSessionManager,
+      maxIdleMs: 180_000,
+      maxRamMb: 32768,
+      useWorkerThread: false,
+      runUntrackedReap: false,
+      skipDiskState: true,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(closedIds.includes("id-10007"), false);
+    assert.ok(closedIds.length > 0);
+  } finally {
+    if (prevSkip === undefined) delete process.env.STEALTH_PAUSE_BULK_WORKERS;
+    else process.env.STEALTH_PAUSE_BULK_WORKERS = prevSkip;
+  }
+});
+
+test("collectTrackedHeadlessSweepTargets protects protectedCodes, manager targets, and live stealth-ephemeral-host", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-ephemeral-protect-"));
+  const statePath = path.join(tmp, "stealth-ephemeral-host.json");
+  const leasePath = path.join(tmp, "stealth-ephemeral-host.lease");
+  const prevState = process.env.STEALTH_EPHEMERAL_STATE_FILE;
+  const prevLease = process.env.STEALTH_EPHEMERAL_LEASE_FILE;
+  process.env.STEALTH_EPHEMERAL_STATE_FILE = statePath;
+  process.env.STEALTH_EPHEMERAL_LEASE_FILE = leasePath;
+  try {
+    fs.writeFileSync(
+      statePath,
+      JSON.stringify({
+        pid: process.pid,
+        port: 55939,
+        userDataDir: "E:\\Dev\\Tool\\.runtime\\stealth-ephemeral-host",
+      }),
+      "utf8",
+    );
+    fs.writeFileSync(leasePath, `${Date.now()}\n`, "utf8");
+    const fakeSm = {
+      getTrackedHeadlessSweepTargets: () => ({
+        trackedDirs: ["D:\\StealthBrowser\\profiles\\in-flight-id"],
+        trackedIds: ["in-flight-id"],
+        trackedPorts: [61234],
+      }),
+      listRunning: () => [],
+    };
+    const out = collectTrackedHeadlessSweepTargets({
+      sessionManager: fakeSm,
+      protectedCodes: new Set(["0219"]),
+    });
+    assert.ok(out.trackedIds.includes("0219"));
+    assert.ok(out.trackedIds.includes("in-flight-id"));
+    assert.ok(out.trackedPorts.includes(61234));
+    assert.ok(out.trackedPorts.includes(55939));
+    assert.ok(out.trackedDirs.includes("E:\\Dev\\Tool\\.runtime\\stealth-ephemeral-host"));
+  } finally {
+    if (prevState === undefined) delete process.env.STEALTH_EPHEMERAL_STATE_FILE;
+    else process.env.STEALTH_EPHEMERAL_STATE_FILE = prevState;
+    if (prevLease === undefined) delete process.env.STEALTH_EPHEMERAL_LEASE_FILE;
+    else process.env.STEALTH_EPHEMERAL_LEASE_FILE = prevLease;
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -272,6 +272,32 @@ function buildSystemAndRuntimeRoutes(deps) {
         if (typeof ctx.services?.rebuildRoutes === "function") {
           res.routesCount = ctx.services.rebuildRoutes();
         }
+        if (
+          Number(process.env.STEALTH_API_PORT || 6003) !== 6004 &&
+          ctx.body?.skipWorkerForward !== true
+        ) {
+          try {
+            const wRes = await fetch("http://127.0.0.1:6004/api/system/hot-reload", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                force: Boolean(ctx.body?.force),
+                skipWorkerForward: true,
+              }),
+              signal: AbortSignal.timeout(5000),
+            });
+            res.worker6004Reload = {
+              ok: Boolean(wRes.ok),
+              status: wRes.status,
+              body: wRes.ok ? await wRes.json().catch(() => null) : null,
+            };
+          } catch (err) {
+            res.worker6004Reload = {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }
         try {
           const httpServer = ctx.req?.socket?.server || ctx.res?.socket?.server;
           if (httpServer && typeof httpServer.listeners === "function") {
@@ -1547,6 +1573,83 @@ function buildSystemAndRuntimeRoutes(deps) {
           toVersion: status.stagedVersion,
           scheduled,
         });
+      },
+    },
+    {
+      id: "profiles.mirrorsSync100xx",
+      method: "POST",
+      pattern: /^\/api\/profiles\/mirrors\/sync-100xx$/,
+      async handler(ctx) {
+        try {
+          const body = ctx.body || {};
+          const codes = Array.isArray(body.codes) ? body.codes : null;
+          const force = Boolean(body.force);
+          const preserveGoogleAuth = Boolean(body.preserveGoogleAuth);
+          const { syncAllPersonalMirrors10001To10020 } = require("../lib/agent-personal-mirror-100xx.cjs");
+          const resolvedRoot = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
+          const res = syncAllPersonalMirrors10001To10020({
+            profileService,
+            userDataRoot: resolvedRoot,
+            force,
+            preserveGoogleAuth,
+            codes,
+          });
+          return send.json(ctx.res, 200, res);
+        } catch (err) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
+    },
+    {
+      id: "profiles.cookiesBackupSweep",
+      method: "POST",
+      pattern: /^\/api\/profiles\/cookies\/backup-sweep$/,
+      async handler(ctx) {
+        try {
+          const body = ctx.body || {};
+          const includeNativeSlot = body.includeNativeSlot !== false;
+          const maxHealOrSnap = Number(body.maxHealOrSnap || 0) || 0;
+          const background = Boolean(body.background);
+          const { resolveProfilesRoot } = require("../lib/profiles-location.cjs");
+          const {
+            sweepAllClosedProfilesCookieBackup,
+            runCookieBackupSweepInWorker,
+          } = require("../lib/profile-cookie-guard.cjs");
+          const resolvedRoot = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
+          const profilesRoot = resolveProfilesRoot(resolvedRoot);
+          if (background) {
+            void runCookieBackupSweepInWorker({
+              profilesRoot,
+              profileService,
+              includeNativeSlot,
+              maxHealOrSnap: maxHealOrSnap || 250,
+            }).catch(() => undefined);
+            return send.json(ctx.res, 200, { ok: true, scheduledInWorker: true, profilesRoot });
+          }
+          const res =
+            body.viaWorker === true
+              ? await runCookieBackupSweepInWorker({
+                  profilesRoot,
+                  profileService,
+                  includeNativeSlot,
+                  maxHealOrSnap,
+                })
+              : sweepAllClosedProfilesCookieBackup({
+                  profilesRoot,
+                  profileService,
+                  includeNativeSlot,
+                  maxHealOrSnap,
+                });
+          return send.json(ctx.res, 200, res);
+        } catch (err) {
+          return send.json(ctx.res, 500, {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       },
     },
   ];

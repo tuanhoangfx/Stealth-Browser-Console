@@ -546,6 +546,14 @@ function isLaunchLockError(error) {
   );
 }
 
+/** Returns true when Chromium exited transiently mid-spawn (e.g. exitCode=21 or closed context). */
+function isTransientProcessLaunchError(error) {
+  const msg = error instanceof Error ? error.message : String(error);
+  return /exitCode=21|Failed to launch the browser process|Target page, context or browser has been closed|Browser has been closed/i.test(
+    msg,
+  );
+}
+
 function isContextAlive(context) {
   try {
     const browser = context.browser();
@@ -599,6 +607,8 @@ class SessionManager {
   /** Profiles mid-launch — reconcile must not mark closed while spawn is in flight. */
   #launchingIds = new Set();
   #agentLaunchingIds = new Set();
+  /** Exact userDataDir and debugPort for launches currently inside openProfile/openPureHeadedProfile. */
+  #inFlightLaunchTargets = new Map();
   /** Coalesce double-click / parallel launch() for the same profile. */
   #launchPromises = new Map();
   #agentLaunchPromises = new Map();
@@ -768,10 +778,32 @@ class SessionManager {
     globalThis.__STEALTH_SESSION_MANAGERS__.add(this);
   }
 
+  #trackInFlightLaunchTarget(id, userDataDir, debugPort = 0) {
+    const key = String(id || "").trim();
+    if (!key) return;
+    this.#inFlightLaunchTargets.set(key, {
+      id: key,
+      userDataDir: userDataDir ? String(userDataDir) : "",
+      debugPort: Number(debugPort) || 0,
+      startedAt: Date.now(),
+    });
+  }
+
+  #clearInFlightLaunchTarget(id) {
+    const key = String(id || "").trim();
+    if (key) this.#inFlightLaunchTargets.delete(key);
+  }
+
   getTrackedHeadlessSweepTargets() {
     const trackedDirsSet = new Set();
     const trackedIdsSet = new Set();
     const trackedPortsSet = new Set();
+    for (const target of this.#inFlightLaunchTargets.values()) {
+      if (!target) continue;
+      if (target.id) trackedIdsSet.add(target.id);
+      if (target.userDataDir) trackedDirsSet.add(target.userDataDir);
+      if (Number(target.debugPort) > 0) trackedPortsSet.add(Number(target.debugPort));
+    }
     for (const id of this.#launchingIds) {
       if (!id) continue;
       trackedIdsSet.add(id);
@@ -1946,7 +1978,7 @@ class SessionManager {
         workerSnapshotFresh = false;
       }
     }
-    const openingStaleMs = 5_000;
+    const openingStaleMs = splitWorkerEnabled ? 60_000 : 25_000;
     if (process.env.STEALTH_AGENT_WORKER !== "1") {
       for (const row of activeRows) {
         const rowId = String(row.id || "");
@@ -2642,6 +2674,7 @@ class SessionManager {
               debugPort = 0;
             }
           }
+          this.#trackInFlightLaunchTarget(id, shadowUserDataDir, debugPort);
           const opened = await openProfile(
             { ...profile, headless: true },
             this.#userDataRoot,
@@ -2659,6 +2692,7 @@ class SessionManager {
       }
       throw lastError;
     } finally {
+      this.#clearInFlightLaunchTarget(id);
       this.#agentLaunchingIds.delete(id);
     }
   }
@@ -2974,6 +3008,7 @@ class SessionManager {
               debugPort = 0;
             }
           }
+          this.#trackInFlightLaunchTarget(id, userDataDir, debugPort);
           const openedFast = await openPureHeadedProfile(profile, this.#userDataRoot, {
             launchUrl,
             debugPort,
@@ -2989,6 +3024,7 @@ class SessionManager {
             debugPort = 0; // không cấp được port → vẫn launch, chỉ thiếu CDP passthrough
           }
         }
+        this.#trackInFlightLaunchTarget(id, userDataDir, debugPort);
         const opened = await openProfile(profile, this.#userDataRoot, { debugPort });
         return this.#registerPlaywrightSession(id, profile, opened, { skipStartupUrl });
       } catch (error) {
@@ -3011,6 +3047,12 @@ class SessionManager {
           await repairProfileUserDataDir(userDataDir);
           continue;
         }
+        if (attempt < 2 && isTransientProcessLaunchError(error)) {
+          await killOrphanProfileBrowser(userDataDir);
+          await repairProfileUserDataDir(userDataDir);
+          await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+          continue;
+        }
         const failed = profileService.setProfileStatus(id, "failed");
         this.#emitSessionChange(id, failed, "failed");
         throw error;
@@ -3021,6 +3063,7 @@ class SessionManager {
     this.#emitSessionChange(id, failed, "failed");
     throw lastError;
     } finally {
+      this.#clearInFlightLaunchTarget(id);
       this.#launchingIds.delete(id);
     }
   }
@@ -3598,12 +3641,17 @@ class SessionManager {
     lockedHeadlessSessions.sort(sortByPriorityEvict);
 
     const SOFT_HEADLESS_WATERMARK = Math.max(16, Math.round(MAX_CONCURRENT_HEADLESS * 0.85));
+    const SOFT_WATERMARK_IDLE_MS = 45_000;
+    const SOFT_WATERMARK_ACTIVE_GRACE_MS = 15_000;
     const totalRunningHeadless = headlessSessions.length + lockedHeadlessSessions.length;
     if (totalRunningHeadless >= SOFT_HEADLESS_WATERMARK) {
       const idleBgCandidates = headlessSessions.filter(
         (x) =>
           x.tier >= PRIORITY_TIERS.BACKGROUND &&
-          (now - x.lastActive >= 25_000 || (x.launchedAt > 0 && now - x.launchedAt >= 180_000)),
+          (now - x.lastActive >= SOFT_WATERMARK_IDLE_MS ||
+            (x.launchedAt > 0 &&
+              now - x.launchedAt >= 300_000 &&
+              now - x.lastActive >= SOFT_WATERMARK_ACTIVE_GRACE_MS)),
       );
       const trimCount = Math.min(idleBgCandidates.length, totalRunningHeadless - SOFT_HEADLESS_WATERMARK + 1);
       for (const item of idleBgCandidates.slice(0, trimCount)) {
@@ -3902,6 +3950,7 @@ module.exports = {
   SessionManager,
   removeStaleProfileLocks,
   isLaunchLockError,
+  isTransientProcessLaunchError,
   isContextAlive,
   isSidecarPidDefinitelyDead,
   prepareProfileForLaunch,

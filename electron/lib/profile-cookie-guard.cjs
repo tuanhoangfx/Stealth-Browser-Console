@@ -7,10 +7,12 @@ const path = require("node:path");
 
 const COOKIES_REL_PATH = path.join("Default", "Network", "Cookies");
 const COOKIES_BAK_REL_PATH = path.join("Default", "Network", "Cookies.last-good.bak");
+const COOKIES_PREV_BAK_REL_PATH = path.join("Default", "Network", "Cookies.prev-good.bak");
 const COOKIES_META_REL_PATH = path.join("Default", "Network", "Cookies.guard-meta.json");
 const COOKIES_VAULT_HYDRATED_REL_PATH = path.join("Default", "Network", "Cookies.vault-hydrated.json");
 const LOCAL_STATE_REL_PATH = "Local State";
 const LOCAL_STATE_BAK_REL_PATH = "Local State.last-good.bak";
+const LOCAL_STATE_PREV_BAK_REL_PATH = "Local State.prev-good.bak";
 const LOCAL_STORAGE_REL_PATH = path.join("Default", "Local Storage", "leveldb");
 const LOCAL_STORAGE_BAK_REL_PATH = path.join("Default", "Local Storage", "leveldb.last-good.bak");
 const WEBKIT_EPOCH_DIFF_MS = 11644473600000n;
@@ -541,6 +543,94 @@ function writeGuardMeta(userDataDir, summary) {
 }
 
 /**
+ * Atomically copies `srcPath` -> `dstPath` via a same-directory `.tmp` file + rename so crashes
+ * never leave a truncated/corrupt `.last-good.bak` or `Local State.last-good.bak`.
+ */
+function copyFileAtomicSync(srcPath, dstPath) {
+  if (!srcPath || !dstPath || !fs.existsSync(srcPath)) return false;
+  fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+  const tmpPath = `${dstPath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.copyFileSync(srcPath, tmpPath);
+    fs.renameSync(tmpPath, dstPath);
+    return true;
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  }
+}
+
+/**
+ * Copies `srcSqlitePath` to `dstFinalPath` atomically, folding any non-empty `-wal` / `-journal`
+ * sidecar into the temporary copy BEFORE renaming (`Zero-External-SQLite-Write` on source).
+ */
+function copySqliteWithWalFlushAtomicSync(srcSqlitePath, dstFinalPath) {
+  if (!srcSqlitePath || !dstFinalPath || !fs.existsSync(srcSqlitePath)) return false;
+  fs.mkdirSync(path.dirname(dstFinalPath), { recursive: true });
+  const tmpPath = `${dstFinalPath}.${process.pid}.${Date.now()}.tmp`;
+  const sidecarSuffixes = ["-wal", "-shm", "-journal"];
+  const cleanupTmpSidecars = () => {
+    for (const s of sidecarSuffixes) {
+      try {
+        if (fs.existsSync(`${tmpPath}${s}`)) fs.unlinkSync(`${tmpPath}${s}`);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+  try {
+    fs.copyFileSync(srcSqlitePath, tmpPath);
+    let hasSidecar = false;
+    for (const s of ["-wal", "-journal"]) {
+      const sideSrc = `${srcSqlitePath}${s}`;
+      try {
+        if (fs.existsSync(sideSrc) && fs.statSync(sideSrc).size > 0) {
+          fs.copyFileSync(sideSrc, `${tmpPath}${s}`);
+          hasSidecar = true;
+        }
+      } catch {
+        /* best-effort sidecar copy */
+      }
+    }
+    if (hasSidecar) {
+      let db = null;
+      try {
+        db = openGuardSqlite(tmpPath, { readOnly: false, busyTimeoutMs: 3000 });
+        db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get();
+        try {
+          db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+        } catch {
+          /* ignore rollback-journal DBs */
+        }
+        db.close();
+        db = null;
+      } catch {
+        try {
+          db?.close();
+        } catch {
+          /* ignore */
+        }
+      }
+      cleanupTmpSidecars();
+    }
+    fs.renameSync(tmpPath, dstFinalPath);
+    return true;
+  } catch (err) {
+    cleanupTmpSidecars();
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  }
+}
+
+/**
  * Snapshots `Default/Network/Cookies` -> `Cookies.last-good.bak` and `Local State` -> `Local State.last-good.bak`
  * ONLY when the current Cookies DB is non-empty and has not lost auth domains compared to the existing backup.
  */
@@ -548,13 +638,16 @@ function snapshotProfileCookiesIfHealthy(userDataDir, { profileCode = "", force 
   if (!userDataDir) return { snapshotted: false, reason: "no_dir" };
   const ckPath = path.join(userDataDir, COOKIES_REL_PATH);
   const bakPath = path.join(userDataDir, COOKIES_BAK_REL_PATH);
+  const prevBakPath = path.join(userDataDir, COOKIES_PREV_BAK_REL_PATH);
   const lsPath = path.join(userDataDir, LOCAL_STATE_REL_PATH);
   const lsBakPath = path.join(userDataDir, LOCAL_STATE_BAK_REL_PATH);
+  const lsPrevBakPath = path.join(userDataDir, LOCAL_STATE_PREV_BAK_REL_PATH);
 
   if (!force && fs.existsSync(bakPath) && fs.existsSync(ckPath)) {
     try {
       const ckStat = fs.statSync(ckPath);
       const bakStat = fs.statSync(bakPath);
+      const lsOk = !hasValidEncryptedKey(lsPath) || fs.existsSync(lsBakPath);
       const { resolveProfileBackupRoot } = require("./native-session-backup.cjs");
       const slotManifestPath = path.join(resolveProfileBackupRoot(userDataDir), "slot-latest", "manifest.json");
       let hasV2Slot = false;
@@ -566,9 +659,10 @@ function snapshotProfileCookiesIfHealthy(userDataDir, { profileCode = "", force 
           hasV2Slot = false;
         }
       }
-      // Only skip when Cookies has NOT been modified since the last backup, matches size, v2 slot-latest exists, AND native slot is fresh.
+      // Only skip when Cookies & Local State backups exist, match size/mtime, v2 slot-latest exists, AND native slot is fresh.
       if (
         hasV2Slot &&
+        lsOk &&
         bakStat.size > 20480 &&
         ckStat.size === bakStat.size &&
         ckStat.mtimeMs <= bakStat.mtimeMs + 500 &&
@@ -584,7 +678,7 @@ function snapshotProfileCookiesIfHealthy(userDataDir, { profileCode = "", force 
   if (hasValidEncryptedKey(lsPath)) {
     try {
       if (!fs.existsSync(lsBakPath) || force) {
-        fs.copyFileSync(lsPath, lsBakPath);
+        copyFileAtomicSync(lsPath, lsBakPath);
       }
     } catch {
       /* best-effort */
@@ -653,9 +747,20 @@ function snapshotProfileCookiesIfHealthy(userDataDir, { profileCode = "", force 
   }
 
   try {
-    fs.copyFileSync(ckPath, bakPath);
+    // Rotate existing healthy .last-good.bak -> .prev-good.bak (2 local backup generations) before atomic overwrite.
+    try {
+      if (fs.existsSync(bakPath) && fs.statSync(bakPath).size > 20480) {
+        copyFileAtomicSync(bakPath, prevBakPath);
+        if (fs.existsSync(lsBakPath) && hasValidEncryptedKey(lsBakPath)) {
+          copyFileAtomicSync(lsBakPath, lsPrevBakPath);
+        }
+      }
+    } catch {
+      /* best-effort prior-generation rotation */
+    }
+    copySqliteWithWalFlushAtomicSync(ckPath, bakPath);
     if (hasValidEncryptedKey(lsPath)) {
-      fs.copyFileSync(lsPath, lsBakPath);
+      copyFileAtomicSync(lsPath, lsBakPath);
     }
     writeGuardMeta(userDataDir, current);
     const lsSnap = snapshotLocalStorageIfHealthy(userDataDir, { force });
@@ -925,13 +1030,29 @@ function autoHealWipedProfileCookies(userDataDir, { forceCheck = false } = {}) {
   if (!userDataDir) return { healed: false, reason: "no_dir" };
   const ckPath = path.join(userDataDir, COOKIES_REL_PATH);
   const bakPath = path.join(userDataDir, COOKIES_BAK_REL_PATH);
+  const prevBakPath = path.join(userDataDir, COOKIES_PREV_BAK_REL_PATH);
   const lsPath = path.join(userDataDir, LOCAL_STATE_REL_PATH);
   const lsBakPath = path.join(userDataDir, LOCAL_STATE_BAK_REL_PATH);
+  const lsPrevBakPath = path.join(userDataDir, LOCAL_STATE_PREV_BAK_REL_PATH);
 
   const cleanedSidecars = cleanPreLaunchCookieSidecars(userDataDir, ckPath);
 
   const current = inspectProfileSqliteCookiesSummary(userDataDir);
-  const bakSummary = fs.existsSync(bakPath) ? inspectSqliteCookiesFile(bakPath, fs.statSync(bakPath).size) : null;
+  let bakSummary = fs.existsSync(bakPath) ? inspectSqliteCookiesFile(bakPath, fs.statSync(bakPath).size) : null;
+  if ((!bakSummary || !bakSummary.readable || Number(bakSummary.totalRows || 0) <= 0) && fs.existsSync(prevBakPath)) {
+    const prevSummary = inspectSqliteCookiesFile(prevBakPath, fs.statSync(prevBakPath).size);
+    if (prevSummary?.readable && Number(prevSummary.totalRows || 0) > 0) {
+      try {
+        copyFileAtomicSync(prevBakPath, bakPath);
+        if (fs.existsSync(lsPrevBakPath) && hasValidEncryptedKey(lsPrevBakPath)) {
+          copyFileAtomicSync(lsPrevBakPath, lsBakPath);
+        }
+        bakSummary = prevSummary;
+      } catch {
+        /* fallback continues */
+      }
+    }
+  }
   const prevMeta = readGuardMeta(userDataDir) || bakSummary;
 
   const lostCoreAuthInCurrent =
@@ -967,6 +1088,27 @@ function autoHealWipedProfileCookies(userDataDir, { forceCheck = false } = {}) {
   if (!fs.existsSync(bakPath) && !lostCoreAuthInCurrent) {
     const currentNoBak = current;
     if (!currentNoBak.exists || (currentNoBak.readable && currentNoBak.totalRows === 0)) {
+      try {
+        const { restoreProfileNativeSession } = require("./native-session-backup.cjs");
+        const nativeHealed = restoreProfileNativeSession(userDataDir, {
+          slot: "latest",
+          inspectSqliteCookiesFile,
+          unprotectDpapiKey,
+        });
+        if (nativeHealed?.ok) {
+          const snap = snapshotProfileCookiesIfHealthy(userDataDir, { force: true });
+          return {
+            healed: true,
+            localStateRestored: true,
+            localStorageRestored: true,
+            cookiesRestored: true,
+            restoredFromNativeSlot: true,
+            initialSnapshot: snap.snapshotted,
+          };
+        }
+      } catch {
+        /* fall back to vault */
+      }
       const code = String(path.basename(String(userDataDir || "")).match(/^(\d{4})\b/)?.[1] || "").trim().padStart(4, "0");
       if (/^\d{4}$/.test(code)) {
         const vault = collectVaultCookiesForProfileCode(code, { userDataDir });
@@ -1085,6 +1227,25 @@ function autoHealWipedProfileCookies(userDataDir, { forceCheck = false } = {}) {
       restoredAuthDomains: prevMeta?.authDomainsCount || 0,
     };
   } catch (err) {
+    try {
+      const { restoreProfileNativeSession } = require("./native-session-backup.cjs");
+      const nativeHealed = restoreProfileNativeSession(userDataDir, {
+        slot: "latest",
+        inspectSqliteCookiesFile,
+        unprotectDpapiKey,
+      });
+      if (nativeHealed?.ok) {
+        return {
+          healed: true,
+          localStateRestored: true,
+          localStorageRestored: true,
+          cookiesRestored: true,
+          restoredFromNativeSlot: true,
+        };
+      }
+    } catch {
+      /* ignore native fallback error */
+    }
     return {
       healed: localStateRestored || localStorageRestored,
       localStateRestored,
@@ -4720,13 +4881,264 @@ function extractDecryptedCookiesFromProfileSqlite(userDataDir) {
   return { ok: merged.length > 0, cookies: merged };
 }
 
+/**
+ * Periodically sweeps all unlocked/closed profile directories on disk so NO `#Profile` is ever left
+ * without a healthy `Cookies.last-good.bak` + `Cookies.prev-good.bak` + `Local State.last-good.bak`,
+ * heals any wiped 0-byte `Cookies` from backups automatically while closed, and refreshes cold `slot-latest`.
+ */
+function sweepAllClosedProfilesCookieBackup({
+  profilesRoot = "",
+  profileService = null,
+  includeNativeSlot = true,
+  maxHealOrSnap = 0,
+} = {}) {
+  let rootDir = String(profilesRoot || "").trim();
+  if (!rootDir) {
+    try {
+      const { resolveProfilesRoot } = require("./profiles-location.cjs");
+      rootDir = resolveProfilesRoot();
+    } catch {
+      rootDir = "D:\\StealthBrowser\\profiles";
+    }
+  }
+  if (!rootDir || !fs.existsSync(rootDir)) {
+    return { ok: false, reason: "profiles_root_missing", rootDir };
+  }
+
+  const { isProfileDirectoryLocked, snapshotProfileNativeSession, resolveProfileBackupRoot } = require("./native-session-backup.cjs");
+  const codeById = new Map();
+  try {
+    if (profileService && typeof profileService.getAllProfiles === "function") {
+      for (const p of profileService.getAllProfiles() || []) {
+        if (p?.id) {
+          codeById.set(String(p.id), String(p.name || "").replace(/^#/, "").trim());
+        }
+      }
+    }
+  } catch {
+    /* optional profile map */
+  }
+
+  const stats = {
+    ok: true,
+    rootDir,
+    scanned: 0,
+    skippedLocked: 0,
+    skippedEphemeral: 0,
+    healed: 0,
+    snapshotted: 0,
+    localStateBackfilled: 0,
+    nativeSlotRefreshed: 0,
+    alreadyHealthy: 0,
+    errors: 0,
+  };
+
+  let entries = [];
+  try {
+    entries = fs.readdirSync(rootDir, { withFileTypes: true });
+  } catch (err) {
+    return { ok: false, reason: err?.message || "readdir_failed", rootDir };
+  }
+
+  let acted = 0;
+  for (const ent of entries) {
+    if (!ent.isDirectory()) continue;
+    const pDir = path.join(rootDir, ent.name);
+    stats.scanned += 1;
+
+    const profileCode = codeById.get(ent.name) || "";
+    if (/^9\d{3}$/.test(profileCode)) {
+      stats.skippedEphemeral += 1;
+      continue;
+    }
+    if (isProfileDirectoryLocked(pDir)) {
+      stats.skippedLocked += 1;
+      continue;
+    }
+
+    const ckPath = path.join(pDir, COOKIES_REL_PATH);
+    const bakPath = path.join(pDir, COOKIES_BAK_REL_PATH);
+    const prevBakPath = path.join(pDir, COOKIES_PREV_BAK_REL_PATH);
+    const lsPath = path.join(pDir, LOCAL_STATE_REL_PATH);
+    const lsBakPath = path.join(pDir, LOCAL_STATE_BAK_REL_PATH);
+    const walPath = `${ckPath}-wal`;
+
+    let ckStat = null;
+    try {
+      if (fs.existsSync(ckPath)) ckStat = fs.statSync(ckPath);
+    } catch {
+      ckStat = null;
+    }
+    let bakStat = null;
+    try {
+      if (fs.existsSync(bakPath)) bakStat = fs.statSync(bakPath);
+    } catch {
+      bakStat = null;
+    }
+    const walHasData = (() => {
+      try {
+        return fs.existsSync(walPath) && fs.statSync(walPath).size > 0;
+      } catch {
+        return false;
+      }
+    })();
+
+    try {
+      // 1. Auto-heal wiped/missing Cookies when a healthy backup exists (fast stat check first)
+      const isZeroOrMissingCk = !ckStat || ckStat.size <= 4096;
+      const hasAnyRecoverable =
+        (bakStat && bakStat.size > 20480) ||
+        fs.existsSync(prevBakPath) ||
+        fs.existsSync(path.join(resolveProfileBackupRoot(pDir), "slot-latest", "manifest.json"));
+      if (isZeroOrMissingCk && hasAnyRecoverable) {
+        const healRes = autoHealWipedProfileCookies(pDir, { forceCheck: true });
+        if (healRes?.healed) {
+          stats.healed += 1;
+          acted += 1;
+          continue;
+        }
+      }
+
+      // 2. Backfill missing Local State.last-good.bak even on tiny profiles
+      if (hasValidEncryptedKey(lsPath) && !fs.existsSync(lsBakPath)) {
+        try {
+          copyFileAtomicSync(lsPath, lsBakPath);
+          stats.localStateBackfilled += 1;
+        } catch {
+          /* ignore */
+        }
+      }
+
+      // 3. Snapshot healthy Cookies when missing .last-good.bak, missing .prev-good.bak, WAL pending, or Cookies advanced (>60s)
+      const ckReady = ckStat && ckStat.size > 0;
+      const needsCookieSnap =
+        ckReady &&
+        (!bakStat ||
+          !fs.existsSync(prevBakPath) ||
+          walHasData ||
+          ckStat.mtimeMs > bakStat.mtimeMs + 60_000 ||
+          ckStat.size !== bakStat.size);
+      if (needsCookieSnap) {
+        const snapRes = snapshotProfileCookiesIfHealthy(pDir, { profileCode });
+        if (snapRes?.snapshotted) {
+          stats.snapshotted += 1;
+          acted += 1;
+          if (snapRes.nativeSlotSnapshotted) stats.nativeSlotRefreshed += 1;
+        } else {
+          stats.alreadyHealthy += 1;
+        }
+      } else {
+        if (includeNativeSlot && ckReady && shouldRefreshNativeBackupSlot(pDir, ckPath, profileCode)) {
+          const nat = snapshotProfileNativeSession(pDir, {
+            profileCode,
+            force: false,
+            inspectSqliteCookiesFile,
+            unprotectDpapiKey,
+          });
+          if (nat?.snapshotted) {
+            stats.nativeSlotRefreshed += 1;
+            acted += 1;
+          }
+        }
+        stats.alreadyHealthy += 1;
+      }
+    } catch {
+      stats.errors += 1;
+    }
+
+    if (maxHealOrSnap > 0 && acted >= maxHealOrSnap) {
+      break;
+    }
+  }
+
+  return stats;
+}
+
+let _cookieBackupWorkerPromise = null;
+
+/**
+ * Runs `sweepAllClosedProfilesCookieBackup` off the main Electron event loop via `worker_threads`
+ * so periodic 7,400+ profile scans never block `:6003` API latency. Deduplicates concurrent runs.
+ */
+function runCookieBackupSweepInWorker({
+  profilesRoot = "",
+  profileService = null,
+  includeNativeSlot = true,
+  maxHealOrSnap = 250,
+} = {}) {
+  if (_cookieBackupWorkerPromise) return _cookieBackupWorkerPromise;
+
+  const codeEntries = [];
+  try {
+    if (profileService && typeof profileService.getAllProfiles === "function") {
+      for (const p of profileService.getAllProfiles() || []) {
+        if (p?.id) {
+          codeEntries.push([String(p.id), String(p.name || "").replace(/^#/, "").trim()]);
+        }
+      }
+    }
+  } catch {
+    /* optional profile map */
+  }
+
+  let WorkerClass = null;
+  try {
+    ({ Worker: WorkerClass } = require("node:worker_threads"));
+  } catch {
+    WorkerClass = null;
+  }
+
+  const workerScript = path.join(__dirname, "cookie-backup-sweep-worker.cjs");
+  if (typeof WorkerClass !== "function" || !fs.existsSync(workerScript)) {
+    const syncRes = sweepAllClosedProfilesCookieBackup({
+      profilesRoot,
+      profileService,
+      includeNativeSlot,
+      maxHealOrSnap,
+    });
+    return Promise.resolve({ ...syncRes, viaWorker: false });
+  }
+
+  _cookieBackupWorkerPromise = new Promise((resolve) => {
+    let settled = false;
+    const finish = (payload) => {
+      if (settled) return;
+      settled = true;
+      _cookieBackupWorkerPromise = null;
+      resolve(payload);
+    };
+    try {
+      const worker = new WorkerClass(workerScript, {
+        workerData: { profilesRoot, codeEntries, includeNativeSlot, maxHealOrSnap },
+      });
+      worker.once("message", (msg) => finish({ ...(msg || {}), viaWorker: true }));
+      worker.once("error", (err) => {
+        finish({ ok: false, viaWorker: true, error: err?.message || String(err) });
+      });
+      worker.once("exit", (code) => {
+        if (!settled) {
+          finish({ ok: code === 0, viaWorker: true, exitCode: code });
+        }
+      });
+    } catch (err) {
+      finish({ ok: false, viaWorker: false, error: err?.message || String(err) });
+    }
+  });
+
+  return _cookieBackupWorkerPromise;
+}
+
 module.exports = {
   COOKIES_REL_PATH,
   COOKIES_BAK_REL_PATH,
+  COOKIES_PREV_BAK_REL_PATH,
   COOKIES_META_REL_PATH,
   COOKIES_VAULT_HYDRATED_REL_PATH,
   LOCAL_STATE_REL_PATH,
   LOCAL_STATE_BAK_REL_PATH,
+  LOCAL_STATE_PREV_BAK_REL_PATH,
+  sweepAllClosedProfilesCookieBackup,
+  runCookieBackupSweepInWorker,
   LOCAL_STORAGE_REL_PATH,
   LOCAL_STORAGE_BAK_REL_PATH,
   openGuardSqlite,

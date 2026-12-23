@@ -628,16 +628,13 @@ async function openBetterSqliteDatabase(DatabaseCtor, userDataPath) {
   if (process.env.STEALTH_AGENT_WORKER === "1") {
     if (!verifyBetterSqliteIntegrity(nativeDb)) {
       tryInPlaceSqliteIndexAndEventsRepair(nativeDb);
+      if (!verifyBetterSqliteIntegrity(nativeDb)) {
+        nativeDb.close();
+        nativeDb = null;
+        throw Object.assign(new Error("database disk image is malformed"), { code: "SQLITE_CORRUPT" });
+      }
     }
     pruneProfileEventsRetention(nativeDb, 365);
-  if (!retentionPruneTimer && process.env.STEALTH_AGENT_WORKER !== "1") {
-    retentionPruneTimer = setInterval(() => {
-      if (dbBackend === "better-sqlite3" && nativeDb) {
-        pruneProfileEventsRetention(nativeDb, 365);
-      }
-    }, 6 * 60 * 60 * 1000);
-    if (typeof retentionPruneTimer.unref === "function") retentionPruneTimer.unref();
-  }
     dbBackend = "better-sqlite3";
     console.info("[db] backend=better-sqlite3 (agent worker shared WAL)");
     return createBetterSqliteAdapter(nativeDb);

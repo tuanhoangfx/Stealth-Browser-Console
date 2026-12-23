@@ -928,6 +928,44 @@ export async function tryApplyVaultFromRemote(auth, binding, prefs, browserId, o
   });
 }
 
+export async function requestRoutesReprobe(auth, requests = []) {
+  if (!auth?.supabase_url || !auth?.access_token) {
+    throw new Error("Sign in to request a live re-probe.");
+  }
+  const payload = (Array.isArray(requests) ? requests : [])
+    .filter((r) => Boolean(r?.noteId?.trim()))
+    .slice(0, 25)
+    .map((r) => ({
+      note_id: r.noteId.trim(),
+      domain: String(r.domain || "").trim(),
+      platform: String(r.platform || "").trim(),
+      account_email: String(r.accountEmail || "").trim().toLowerCase(),
+    }));
+  if (payload.length === 0) {
+    return { ok: true, queued: 0, skipped: 0 };
+  }
+  const url = `${auth.supabase_url.replace(/\/$/, "")}/rest/v1/rpc/cookie_bridge_request_reprobe`;
+  const { res, text } = await fetchTextWithTimeout(url, {
+    method: "POST",
+    headers: userHeaders(auth, { "Content-Type": "application/json" }),
+    body: JSON.stringify({ p_requests: payload }),
+  });
+  if (!res.ok) {
+    throw new Error(parseApiErrorBody(text) || `Re-probe failed (${res.status})`);
+  }
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = {};
+  }
+  return {
+    ok: true,
+    queued: Number(data?.queued ?? 0),
+    skipped: Number(data?.skipped ?? 0),
+  };
+}
+
 export async function pollVaultsAndApply(auth, bindings, prefs, browserId) {
   if (!prefs.realtimeVaultApply) return;
   for (const b of bindings) {

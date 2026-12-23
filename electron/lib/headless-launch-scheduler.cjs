@@ -20,7 +20,7 @@ const TIER_NAMES = Object.freeze({
 });
 
 const CRITICAL_CALLER_RE =
-  /(?:^|:|-)(?:inline(?:-\d+)?|p0005|order|warranty|g1-family|p0006|flow|support|appeal|smoke|cdp)(?:-|$)/i;
+  /(?:^|:|-)(?:inline(?:-\d+)?|p0005|order|warranty|g1-family|p0006|flow|support|appeal|smoke|cdp|revoke-expired-action-orders)(?:-|$)/i;
 const BACKGROUND_CALLER_RE =
   /(?:fleet-autologin|muse-fleet|fasttrack|totp-and-tiktok|autonomous-maintainer|continuous-check-mail|mobile-farm-master|outlook-cooldown|recheck-appealed|outlook-forwarding|auto-onboard|multi-method-fb|fanpage-fleet|kaizen-account|appeal-antigravity|reconcile-cloud-ag|outlook-alias|manus-quillbot|restock-watch|waitlist-sweep|run-gmail-daemon|run-outlook-daemon)/i;
 
@@ -45,6 +45,7 @@ function classifyHeadlessLaunchPriority({
   const codeStr = extractCodeStr(profile);
   const codeNum = Number(codeStr);
   const isSmokePool = Number.isInteger(codeNum) && codeNum >= 9000 && codeNum <= 9999;
+  const isPersonalMirror100xx = Number.isInteger(codeNum) && codeNum >= 10001 && codeNum <= 10020;
 
   if (
     rawPriority === 0 ||
@@ -77,12 +78,20 @@ function classifyHeadlessLaunchPriority({
     };
   }
 
-  if (isSmokePool || (CRITICAL_CALLER_RE.test(normCaller) && !BACKGROUND_CALLER_RE.test(normCaller))) {
+  if ((isSmokePool || isPersonalMirror100xx) && !BACKGROUND_CALLER_RE.test(normCaller)) {
     return {
       tier: PRIORITY_TIERS.CRITICAL,
       tierName: TIER_NAMES[PRIORITY_TIERS.CRITICAL],
       callerId: normCaller || "agent:inline",
-      reason: isSmokePool ? "smoke_pool_9xxx" : "critical_caller",
+      reason: isSmokePool ? "smoke_pool_9xxx" : "personal_mirror_100xx",
+    };
+  }
+  if (CRITICAL_CALLER_RE.test(normCaller) && !BACKGROUND_CALLER_RE.test(normCaller)) {
+    return {
+      tier: PRIORITY_TIERS.CRITICAL,
+      tierName: TIER_NAMES[PRIORITY_TIERS.CRITICAL],
+      callerId: normCaller || "agent:inline",
+      reason: "critical_caller",
     };
   }
 

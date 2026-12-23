@@ -1550,9 +1550,15 @@ async function syncProfilePlatformsToP0020IfChanged({
       match.loggedIn && curSnap?.password_reverify_needed && pwVerTsForClear > 0 && pwVerTsForClear >= pwFlaggedTsForClear,
     );
 
+    const isGoogleOrPartnerMailForCreateDate =
+      svcLower === "gmail" ||
+      svcLower === "google one" ||
+      /gmail|c[oổ]|201x|20[0-2]\d|partner|bot tele/i.test(
+        `${row?.mail_product_name || ""} ${row?.product_package || ""} ${row?.product_partner || ""}`,
+      );
     const needsDetailColumnBackfill = Boolean(
       match.loggedIn &&
-        ((!String(row.mail_create_date || "").trim() && row.created_at) ||
+        ((!isGoogleOrPartnerMailForCreateDate && !String(row.mail_create_date || "").trim() && row.created_at) ||
           (!String(row.service_uid || "").trim() &&
             ((svcLower === "facebook" && (/^\d{6,25}$/.test(String(row.account || "").trim()) || (Array.isArray(pairs) && pairs.some((c) => c?.name === "c_user" && c?.value)))) ||
               (svcLower === "instagram" && (cachedInstagramHttpVerify?.instagramUserId || curSnap?.instagram_user_id || curSnap?.ds_user_id)) ||

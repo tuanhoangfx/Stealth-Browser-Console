@@ -892,6 +892,7 @@
     } else {
       root = document.createElement("div");
       root.id = HUD_ID;
+      root.setAttribute("data-hub-hud", HUD_ID);
       root.className = "e0002-hud-shell e0002-v2-shell";
       root.style.cssText = [
         "position:fixed",

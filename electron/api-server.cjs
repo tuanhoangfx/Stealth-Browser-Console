@@ -367,7 +367,11 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
         }),
         ...(cursorPt ? { cursorPt } : {}),
       };
-      const healthRoute = routes.find((r) => r.method === "GET" && r.pattern.test("/api/health"));
+      const healthRoute = routes.find(
+        (r) =>
+          r?.method === "GET" &&
+          (typeof r?.pattern?.test === "function" ? r.pattern.test("/api/health") : r?.path === "/api/health"),
+      );
       if (healthRoute && typeof healthRoute.handler === "function") {
         let capturedPayload = null;
         const captureSend = {
@@ -694,10 +698,14 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
     if (!auth.ok) return sendJson(res, auth.status, { ok: false, error: auth.error });
 
     try {
-      const route = routes.find((r) => r.method === req.method && r.pattern.test(urlPath));
+      const route = routes.find(
+        (r) =>
+          r?.method === req.method &&
+          (typeof r?.pattern?.test === "function" ? r.pattern.test(urlPath) : r?.path === urlPath),
+      );
       if (!route) return sendJson(res, 404, { ok: false, error: "Not found" });
 
-      const params = urlPath.match(route.pattern) || [];
+      const params = typeof route?.pattern?.test === "function" ? urlPath.match(route.pattern) || [] : [urlPath];
       const profileIdMatch = urlPath.match(/^\/api\/profiles\/([^/]+)/);
       if (profileIdMatch?.[1]) {
         try {

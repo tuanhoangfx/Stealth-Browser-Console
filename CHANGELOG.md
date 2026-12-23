@@ -1,5 +1,85 @@
 # Changelog
 
+## 2026-12-23 - Harden worker DB boot recovery, in-flight sweep shield, and exitCode=21 retry
+
+- Version: `9.2.715`
+- Timestamp: 2026-12-23 17:56 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Verify/re-seed corrupt worker catalog DB before open, shield active in-flight launches and stealth-ephemeral-host from orphan reaper, and auto-retry transient exitCode=21 browser spawn crashes.
+
+### Verification
+
+- verify-js-undeclared-identifiers (7 files OK) + 9 test suites (43/43 + api-routes all passed)
+
+---
+## 2026-12-23 - Fix headless launch instability and opening-stale races
+
+- Version: `9.2.714`
+- Timestamp: 2026-12-23 17:39 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Guard /api/health route pattern matching against undefined, raise split-worker openingStaleMs grace to 60s, and protect active CDP sessions under soft-watermark trim.
+
+### Verification
+
+- node --test api-routes, session-dead-sidecar-prune, session-fast-spawn-cdp, memory-guard, scheduler, cap + live #0145/#0219 probe OK
+
+---
+## 2026-12-23 - Worker-thread cookie backup sweep and mirror fingerprint sync
+
+- Version: `9.2.713`
+- Timestamp: 2026-12-23 17:36 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Moved periodic cookie backup sweep to worker_threads (zero main-thread lag), added P0001 stealth-slots offsite sync, and synced 10001-10020 mirror fingerprintSeed + Chromium trust files.
+
+### Verification
+
+- node --test 7 suites (50/50 pass)
+
+---
+## 2026-12-23 - Standardize zero-loss cookie backup, 100xx mirror protection, and preserveGoogleAuth
+
+- Version: `9.2.712`
+- Timestamp: 2026-12-23 17:04 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added atomic WAL-checkpointed backup with .prev-good.bak generation and 15m background sweep across all closed profiles, protected 10001-10020 mirrors as CRITICAL in launch scheduler/memory guard, and fixed route pattern matching for sync-100xx and cookies/backup-sweep.
+
+### Verification
+
+- node --test api-routes + cookie-guard + mirror-100xx + memory-guard + scheduler + launch-purity (53/53 pass)
+
+---
+## 2026-12-23 - Periodic 100xx mirror backup and locked-source fallback
+
+- Version: `9.2.711`
+- Timestamp: 2026-12-23 16:48 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added 10-minute periodic mirror sync timer, POST /api/profiles/mirrors/sync-100xx API, source-lock Cookies.last-good.bak fallback, and preserved mirror Google sessions when destination is up-to-date.
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/agent-personal-mirror-100xx.test.cjs (5/5 pass); agent-verify-gate --code P0003 --intent light (pass)
+
+---
 ## 2026-12-22 - Expose binaryVersionLag on staged-asar API and HubStagedAsarChip
 
 - Version: `9.2.710`

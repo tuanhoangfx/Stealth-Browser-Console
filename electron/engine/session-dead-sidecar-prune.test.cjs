@@ -56,7 +56,10 @@ function loadWithMocks(rootDir) {
       state.sidecars.set(dir, { pid, debugPort: Number(opts.debugPort) || 0, headless: false });
       return { pid, userDataDir: dir, debugPort: Number(opts.debugPort) || 0, pureHeaded: true };
     },
-    openProfile: async () => {
+    openProfile: async (profile, root, opts = {}) => {
+      if (typeof state.openProfileImpl === "function") {
+        return state.openProfileImpl(profile, root, opts);
+      }
       throw new Error("not expected");
     },
     applyHumanizeToContext: async () => true,
@@ -133,8 +136,8 @@ function loadWithMocks(rootDir) {
     bindOmniboxSearchGuard: () => {},
   });
 
-  const { SessionManager, isSidecarPidDefinitelyDead } = require("./session-manager.cjs");
-  return { SessionManager, isSidecarPidDefinitelyDead, state, clearCaches };
+  const { SessionManager, isSidecarPidDefinitelyDead, isTransientProcessLaunchError } = require("./session-manager.cjs");
+  return { SessionManager, isSidecarPidDefinitelyDead, isTransientProcessLaunchError, state, clearCaches };
 }
 
 describe("SessionManager dead stealth-pid.json auto-pruning", () => {
@@ -340,6 +343,67 @@ describe("SessionManager dead stealth-pid.json auto-pruning", () => {
       assert.notEqual(res.debugPort, 52864, "Must not attach to the headless debugPort");
       assert.equal(res.headless, false);
       assert.equal(state.killOrphanCalls.includes(dir), true, "Must terminate headless orphan before headed launch");
+    } finally {
+      if (sm) await sm.closeAll().catch(() => {});
+      if (prevSmoke === undefined) delete process.env.STEALTH_AGENT_SMOKE;
+      else process.env.STEALTH_AGENT_SMOKE = prevSmoke;
+      clearCaches();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("retries exitCode=21 / transient close in #launchOnce and exposes in-flight dir+port to getTrackedHeadlessSweepTargets", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-exit21-retry-"));
+    const prevSmoke = process.env.STEALTH_AGENT_SMOKE;
+    process.env.STEALTH_AGENT_SMOKE = "1";
+    let sm = null;
+    try {
+      const { SessionManager, isTransientProcessLaunchError, state } = loadWithMocks(tmp);
+      assert.equal(isTransientProcessLaunchError(new Error("process did exit: exitCode=21")), true);
+      assert.equal(isTransientProcessLaunchError(new Error("Target page, context or browser has been closed")), true);
+      assert.equal(isTransientProcessLaunchError(new Error("invalid proxy URL")), false);
+
+      sm = new SessionManager();
+      sm.setUserDataRoot(tmp);
+      let openCalls = 0;
+      let sweepDuringLaunch = null;
+      state.openProfileImpl = async (profile, root, opts) => {
+        openCalls += 1;
+        sweepDuringLaunch = sm.getTrackedHeadlessSweepTargets();
+        if (openCalls === 1) {
+          throw new Error("browserType.launchPersistentContext: Failed to launch the browser process.\n[pid=9999] <process did exit: exitCode=21, signal=null>");
+        }
+        const dir = path.join(root, "profiles", String(profile.id));
+        fs.mkdirSync(dir, { recursive: true });
+        const { EventEmitter } = require("node:events");
+        const fakePage = new EventEmitter();
+        fakePage.url = () => "about:blank";
+        fakePage.isClosed = () => false;
+        const fakeCtx = new EventEmitter();
+        fakeCtx.pages = () => [fakePage];
+        fakeCtx.browser = () => ({ isConnected: () => true });
+        fakeCtx.close = async () => {};
+        return {
+          context: fakeCtx,
+          userDataDir: dir,
+          debugPort: opts.debugPort || 62001,
+          pid: 77777,
+          headless: true,
+        };
+      };
+
+      const res = await sm.launch({
+        id: "retry-0219",
+        name: "0219",
+        proxy: "",
+        humanize: false,
+        headless: true,
+      });
+      assert.equal(openCalls, 2);
+      assert.equal(res.ok, true);
+      assert.ok(sweepDuringLaunch.trackedIds.includes("retry-0219"));
+      assert.ok(sweepDuringLaunch.trackedPorts.includes(62001));
+      assert.ok(sweepDuringLaunch.trackedDirs.some((d) => d.includes("retry-0219")));
     } finally {
       if (sm) await sm.closeAll().catch(() => {});
       if (prevSmoke === undefined) delete process.env.STEALTH_AGENT_SMOKE;

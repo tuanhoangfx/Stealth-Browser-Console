@@ -29,6 +29,23 @@ function evictRouteSliceCache() {
   }
 }
 
+function normalizeRouteDescriptor(route) {
+  if (!route || typeof route !== "object") return null;
+  if (typeof route.pattern?.test === "function") return route;
+  const raw =
+    typeof route.pattern === "string" && route.pattern.trim()
+      ? route.pattern.trim()
+      : typeof route.path === "string" && route.path.trim()
+        ? route.path.trim()
+        : "";
+  if (raw) {
+    const escaped = raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return { ...route, pattern: new RegExp(`^${escaped}$`) };
+  }
+  console.warn("[api-routes] Dropping route descriptor without pattern/path:", route?.id || route?.method || "unknown");
+  return null;
+}
+
 /**
  * @param {{ sessionManager, profileService, jobQueue, userDataRoot, send }} services
  */
@@ -109,7 +126,10 @@ function buildRoutes(services) {
 
   const smokeCtxMod = require("./lib/agent-smoke-context.cjs");
   const { detectCustomer8xxxHttpViolation } = require("./lib/customer-8xxx-http-guard.cjs");
-  const allRoutes = [...coreRoutes, ...domainPlugins].map((route) => {
+  const allRoutes = [...coreRoutes, ...domainPlugins]
+    .map(normalizeRouteDescriptor)
+    .filter(Boolean)
+    .map((route) => {
     if (typeof route?.handler !== "function") return route;
     const origHandler = route.handler;
     return {
@@ -141,4 +161,4 @@ function buildRoutes(services) {
   };
 }
 
-module.exports = { buildRoutes };
+module.exports = { buildRoutes, normalizeRouteDescriptor };
