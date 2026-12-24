@@ -17,7 +17,12 @@ import {
   listAllCookieSitesForDirectory,
 } from "./site-cookie-cleaner.js";
 import { bindingRoleInfo as resolveBindingRoleInfo } from "./route-access.js";
-import { bindingRouteKey, requestRoutesReprobe } from "./vault-api.js";
+import {
+  bindingRouteKey,
+  fetchLiveTelemetryAccessible,
+  pollRouteLiveTelemetryChange,
+  requestRoutesReprobe,
+} from "./vault-api.js";
 import {
   bindHubWorkspaceUserModal,
   closeHubWorkspaceUserModal,
@@ -2172,35 +2177,127 @@ function runSyncNowForBinding(binding) {
   });
 }
 
-let reprobeInFlight = false;
+let lastLiveTelemetryByNoteId = {};
+const reprobeStateByNoteId = new Map();
+const reprobeClearTimers = new Map();
+
+function normalizeNoteKey(noteId) {
+  return String(noteId || "").trim().toLowerCase();
+}
+
+function formatLiveTelemetrySummary(row) {
+  if (!row) return "";
+  const parts = [row.live ? "Live" : "Expired"];
+  if (row.planType) parts.push(row.planType);
+  if (typeof row.credits === "number" && Number.isFinite(row.credits)) {
+    parts.push(`${row.credits} credits`);
+  }
+  if (!row.live && row.reason) parts.push(row.reason);
+  return parts.join(" · ");
+}
+
+function setReprobeRouteState(noteKey, state) {
+  if (!noteKey) return;
+  const existingTimer = reprobeClearTimers.get(noteKey);
+  if (existingTimer) {
+    window.clearTimeout(existingTimer);
+    reprobeClearTimers.delete(noteKey);
+  }
+  if (!state) {
+    reprobeStateByNoteId.delete(noteKey);
+  } else {
+    reprobeStateByNoteId.set(noteKey, state);
+  }
+  if (lastBindings?.length) {
+    renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
+  }
+}
 
 async function runReprobeForBinding(binding) {
-  if (reprobeInFlight || !binding?.noteId) {
-    if (!binding?.noteId) showToast("Route note ID missing.", "warn");
+  const noteKey = normalizeNoteKey(binding?.noteId);
+  if (!noteKey) {
+    showToast("Route note ID missing.", "warn");
+    return;
+  }
+  const activeState = reprobeStateByNoteId.get(noteKey);
+  if (activeState && (activeState.phase === "queuing" || activeState.phase === "probing")) {
     return;
   }
   const ready = await ensureSessionOrLogin();
   if (!ready) return;
-  reprobeInFlight = true;
+
+  const label = binding.noteTitle || binding.domain || "route";
+  setReprobeRouteState(noteKey, {
+    phase: "queuing",
+    label: "Queuing",
+    title: `Queuing live re-probe for ${label}...`,
+  });
+
   try {
     const { auth } = await readDirectPopupAuth();
+    let baselineVerifiedAt = lastLiveTelemetryByNoteId[noteKey]?.verifiedAt ?? null;
+    if (!baselineVerifiedAt) {
+      try {
+        const snap = await fetchLiveTelemetryAccessible(auth, [noteKey]);
+        const existing = snap.byNoteId?.[noteKey] || null;
+        if (existing) {
+          lastLiveTelemetryByNoteId[noteKey] = existing;
+          baselineVerifiedAt = existing.verifiedAt || null;
+        }
+      } catch {
+        // Proceed without baseline if telemetry snapshot fails.
+      }
+    }
+
     const res = await requestRoutesReprobe(auth, [
       { noteId: binding.noteId, domain: binding.domain },
     ]);
-    const label = binding.noteTitle || binding.domain || "route";
+    setReprobeRouteState(noteKey, {
+      phase: "probing",
+      label: "Probing",
+      title: `Waiting for live session & quota update (${label})...`,
+    });
     if (res.queued > 0) {
-      showToast(`Queued live re-probe for ${label}.`, "success", 4500);
-      pushTabActivity(`Re-probe ${label}`);
+      showToast(`Queued live re-probe for ${label}...`, "info", 3500);
+      pushTabActivity(`Re-probe queued ${label}`);
     } else {
-      showToast(`Re-probe already pending for ${label}.`, "info", 4000);
+      showToast(`Re-probe already pending for ${label}, polling status...`, "info", 3500);
     }
-    refresh();
+
+    const pollRes = await pollRouteLiveTelemetryChange(auth, noteKey, {
+      baselineVerifiedAt,
+      timeoutMs: 18000,
+      intervalMs: 1500,
+    });
+    if (pollRes.updated && pollRes.telemetry) {
+      const telemetry = pollRes.telemetry;
+      lastLiveTelemetryByNoteId[noteKey] = telemetry;
+      const summary = formatLiveTelemetrySummary(telemetry);
+      setReprobeRouteState(noteKey, {
+        phase: telemetry.live ? "live" : "expired",
+        label: telemetry.live ? "Live" : "Expired",
+        title: `${summary}${telemetry.verifiedAt ? ` (${telemetry.verifiedAt})` : ""}`,
+        verifiedAt: telemetry.verifiedAt || null,
+      });
+      showToast(`${label}: ${summary}`, telemetry.live ? "success" : "warn", 5500);
+      pushTabActivity(`Re-probe ${label}: ${summary}`);
+      refresh(null, { light: true });
+      const clearTimer = window.setTimeout(() => {
+        if (reprobeStateByNoteId.get(noteKey)?.verifiedAt === (telemetry.verifiedAt || null)) {
+          setReprobeRouteState(noteKey, null);
+        }
+      }, 5000);
+      reprobeClearTimers.set(noteKey, clearTimer);
+    } else {
+      setReprobeRouteState(noteKey, null);
+      showToast(`Re-probe queued for ${label}; check P0020 or refresh shortly.`, "info", 4500);
+      refresh(null, { light: true });
+    }
   } catch (err) {
+    setReprobeRouteState(noteKey, null);
     const msg = formatSyncError(err);
     showToast(msg || "Failed to queue live re-probe.", "error", 7000);
     pushTabActivity(`Re-probe failed: ${msg || "unknown"}`);
-  } finally {
-    reprobeInFlight = false;
   }
 }
 
@@ -3463,7 +3560,34 @@ function renderBindingsTable(bindings, bindingStatus, vaultOnServer) {
     const key = bindingKey(b);
     const st = readRouteStatus(bindingStatus, b);
     const isSelected = Boolean(b.noteId && selectedNoteIds.has(b.noteId));
-    const statusDisplay = resolveExtensionRouteStatusDisplay(st);
+    const reprobeEntry = b.noteId ? reprobeStateByNoteId.get(normalizeNoteKey(b.noteId)) : null;
+    let statusDisplay = resolveExtensionRouteStatusDisplay(st);
+    if (reprobeEntry) {
+      if (reprobeEntry.phase === "queuing" || reprobeEntry.phase === "probing") {
+        statusDisplay = {
+          label: reprobeEntry.label,
+          tone: "pending",
+          icon: "loader",
+          title: reprobeEntry.title,
+        };
+      } else if (reprobeEntry.phase === "live") {
+        statusDisplay = {
+          label: "Live",
+          tone: "ok",
+          icon: "check",
+          title: reprobeEntry.title,
+        };
+      } else if (reprobeEntry.phase === "expired") {
+        statusDisplay = {
+          label: "Expired",
+          tone: "error",
+          icon: "alertTriangle",
+          title: reprobeEntry.title,
+        };
+      }
+    }
+    const isReprobing =
+      reprobeEntry?.phase === "queuing" || reprobeEntry?.phase === "probing";
     const noteLabel = b.noteTitle?.trim() || (b.noteId ? `${b.noteId.slice(0, 8)}…` : "—");
     const host = b.domain.replace(/^\./, "");
     const vaultProbe = vaultOnServer?.[key] ?? vaultOnServer?.[b.syncId] ?? {};
@@ -3511,11 +3635,15 @@ function renderBindingsTable(bindings, bindingStatus, vaultOnServer) {
       },
       {
         key: "reprobe",
-        className: "route-action route-reprobe",
-        iconName: "radio",
+        className: `route-action route-reprobe${isReprobing ? " is-probing" : ""}`,
+        iconName: isReprobing ? "loader" : "radio",
         label: "",
-        disabled: !b.noteId,
-        title: b.noteId ? "Re-probe live session & quota" : "Missing note ID",
+        disabled: !b.noteId || isReprobing,
+        title: isReprobing
+          ? reprobeEntry.title
+          : b.noteId
+            ? "Re-probe live session & quota"
+            : "Missing note ID",
         onClick: () => void runReprobeForBinding(b),
       },
     ];

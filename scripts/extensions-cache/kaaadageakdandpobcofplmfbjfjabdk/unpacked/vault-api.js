@@ -966,6 +966,96 @@ export async function requestRoutesReprobe(auth, requests = []) {
   };
 }
 
+export function normalizeLiveTelemetryRow(row) {
+  if (!row || !row.note_id) return null;
+  const noteId = String(row.note_id).trim().toLowerCase();
+  if (!noteId) return null;
+  const rawCredits = row.credits;
+  const parsedCredits =
+    rawCredits !== null && rawCredits !== undefined && rawCredits !== "" && Number.isFinite(Number(rawCredits))
+      ? Number(rawCredits)
+      : null;
+  return {
+    noteId,
+    platform: String(row.platform || "").trim(),
+    live: row.live === true,
+    reason: String(row.reason || "").trim(),
+    probedVia: String(row.probed_via || "").trim(),
+    accountEmail: String(row.account_email || "").trim().toLowerCase(),
+    planType: row.plan_type ? String(row.plan_type).trim() : null,
+    credits: parsedCredits,
+    verifiedAt: row.verified_at ? String(row.verified_at).trim() : null,
+  };
+}
+
+export async function fetchLiveTelemetryAccessible(auth, noteIds = []) {
+  if (!auth?.supabase_url || !auth?.access_token) {
+    throw new Error("Sign in to fetch live telemetry.");
+  }
+  const url = `${auth.supabase_url.replace(/\/$/, "")}/rest/v1/rpc/cookie_bridge_live_telemetry_accessible`;
+  const { res, text } = await fetchTextWithTimeout(url, {
+    method: "POST",
+    headers: userHeaders(auth, { "Content-Type": "application/json" }),
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) {
+    throw new Error(parseApiErrorBody(text) || `Live telemetry failed (${res.status})`);
+  }
+  let rows = [];
+  try {
+    rows = text ? JSON.parse(text) : [];
+  } catch {
+    rows = [];
+  }
+  const filterSet = new Set(
+    (Array.isArray(noteIds) ? noteIds : [])
+      .map((id) => String(id || "").trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const byNoteId = {};
+  for (const raw of Array.isArray(rows) ? rows : []) {
+    const normalized = normalizeLiveTelemetryRow(raw);
+    if (!normalized) continue;
+    if (filterSet.size > 0 && !filterSet.has(normalized.noteId)) continue;
+    byNoteId[normalized.noteId] = normalized;
+  }
+  return { ok: true, byNoteId };
+}
+
+export async function pollRouteLiveTelemetryChange(auth, noteId, opts = {}) {
+  const normalizedId = String(noteId || "").trim().toLowerCase();
+  if (!normalizedId) return { updated: false, telemetry: null, timedOut: false };
+  const baselineVerifiedAt = opts.baselineVerifiedAt ? String(opts.baselineVerifiedAt).trim() : null;
+  const timeoutMs = Math.max(1000, Number(opts.timeoutMs) || 18000);
+  const intervalMs = Math.max(250, Number(opts.intervalMs) || 1500);
+  const sleepFn =
+    typeof opts.sleepFn === "function"
+      ? opts.sleepFn
+      : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const deadline = Date.now() + timeoutMs;
+
+  while (true) {
+    if (opts.signal?.aborted) {
+      return { updated: false, telemetry: null, timedOut: false, aborted: true };
+    }
+    try {
+      const { byNoteId } = await fetchLiveTelemetryAccessible(auth, [normalizedId]);
+      const row = byNoteId[normalizedId] || null;
+      if (row?.verifiedAt) {
+        if (!baselineVerifiedAt || row.verifiedAt !== baselineVerifiedAt) {
+          return { updated: true, telemetry: row, timedOut: false };
+        }
+      }
+    } catch {
+      // Transient RPC/network blip during polling; keep trying until deadline.
+    }
+    if (Date.now() >= deadline) {
+      return { updated: false, telemetry: null, timedOut: true };
+    }
+    await sleepFn(Math.min(intervalMs, Math.max(50, deadline - Date.now())));
+  }
+}
+
 export async function pollVaultsAndApply(auth, bindings, prefs, browserId) {
   if (!prefs.realtimeVaultApply) return;
   for (const b of bindings) {

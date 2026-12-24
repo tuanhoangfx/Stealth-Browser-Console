@@ -1866,6 +1866,16 @@ table.cookie-jar-table td {
   padding: 0 5px;
 }
 
+.route-action.route-reprobe.is-probing {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(14, 165, 233, 0.24);
+  opacity: 0.9;
+}
+
+.route-action.route-reprobe.is-probing .ui-icon {
+  animation: apply-spin 0.9s linear infinite;
+}
+
 .route-action.route-share {
   border-color: rgba(251, 191, 36, 0.32);
   background: rgba(245, 158, 11, 0.12);
@@ -3402,6 +3412,12 @@ html.theme-hub[data-hub-theme="light"] .route-action.route-reprobe {
   background: #e0f2fe;
   border-color: #7dd3fc;
   color: #0369a1;
+}
+
+html.theme-hub[data-hub-theme="light"] .route-action.route-reprobe.is-probing {
+  background: #bae6fd;
+  border-color: #0284c7;
+  color: #0c4a6e;
 }
 
 html.theme-hub[data-hub-theme="light"] .route-action.route-share {

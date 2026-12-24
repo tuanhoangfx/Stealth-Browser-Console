@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "E0001 Cookie Bridge",
-  "version": "1.2.92",
+  "version": "1.2.93",
   "description": "Manual Sync/Load per route only; snapshot + AES-GCM vault on explicit Sync (V4).",
   "icons": {
     "16": "icons/icon16.png",

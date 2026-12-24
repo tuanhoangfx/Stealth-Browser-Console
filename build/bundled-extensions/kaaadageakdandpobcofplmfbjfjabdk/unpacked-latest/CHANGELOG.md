@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-24 - Add real-time Re-probe telemetry polling in E0001 popup
+
+- Version: `1.2.93`
+- Timestamp: 2026-12-24 15:08 (UTC+7)
+- Type: Patch
+- Status: Verified
+- Release: https://github.com/tuanhoangfx/E0001-cookie-bridge/releases/tag/v1.2.93
+
+### Changes
+
+- Added per-route live Re-probe progress spinner, status pill feedback, and cookie_bridge_live_telemetry_accessible polling helper in E0001 popup.
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs -> 8 suites + 9 syntax + SSOT parity pass
+
+---
 ## 2026-12-23 - Add Re-probe button on E0001 route rows
 
 - Version: `1.2.92`
