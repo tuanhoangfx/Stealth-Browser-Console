@@ -2866,6 +2866,7 @@ async function syncServiceSessionToDatabox(msg = {}) {
     const patchBody = {
       ...(shouldUpdatePw ? { password: verifiedPw } : {}),
       status: quotaBuilt.accountDeactivated ? "disable" : "active",
+      stealth_status: quotaBuilt.accountDeactivated ? "challenged" : "logged_in",
       ...planFields,
       ...(quotaBuilt.hasQuotaTelemetry
         ? {

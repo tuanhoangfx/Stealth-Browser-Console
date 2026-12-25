@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-25 - Advance Prefilled Google Identifier Step
+
+- Version: `0.1.66`
+- Timestamp: 2026-12-25 18:48 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Auto-advance Google Sign-In #identifierNext even when ?Email= pre-fills #identifierId.
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs
+
+---
+## 2026-12-24 - CAPTCHA-Safe Google Multi-Step Login Assist & Auto-Sync
+
+- Version: `0.1.65`
+- Timestamp: 2026-12-24 18:13 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Extend content-cursor-auth.js for accounts.google.com chooser, password/backup-password, recovery email, 2FA TOTP/backup codes, strict CAPTCHA halt, and post-login P0020 sync.
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs (all 5 suites + 23 syntax checks pass)
+
+---
 ## 2026-12-22 - Add Reload Page recovery to Checkout & Airwallex HUDs
 
 - Version: `0.1.64`

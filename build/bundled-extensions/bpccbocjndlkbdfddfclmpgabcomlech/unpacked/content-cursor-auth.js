@@ -292,6 +292,15 @@
   }
 
   function clickContinueEmailButton() {
+    if (host === "accounts.google.com") {
+      const gBtn = ['#identifierNext button', '#passwordNext button', '#totpNext button', '#identifierNext [role="button"]', '#passwordNext [role="button"]', '#totpNext [role="button"]']
+        .map((sel) => document.querySelector(sel))
+        .find((el) => el && isVisible(el) && !el.disabled && !el.closest(`#${HUD_ID}`));
+      if (gBtn) {
+        gBtn.click();
+        return true;
+      }
+    }
     const btns = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"]')).filter(
       (el) => isVisible(el) && !el.disabled && !el.closest(`#${HUD_ID}`),
     );
@@ -389,6 +398,12 @@
   let didAutoDashboardSync = false;
   let autoFillEnabled = true;
   let autoAdvancedEmailKey = "";
+  let autoAdvancedPasswordKey = "";
+  let autoTriedGoogleBackupPw = false;
+  let autoClickedGoogleChooserKey = "";
+  let autoClickedGoogleChallengeChoiceKey = "";
+  let autoFilledRecoveryEmailKey = "";
+  let autoSubmittedTotpKey = "";
   let autoFilledTotpKey = "";
   let autoPolledEmailOtpKey = "";
   let autoOtpRetryTimer = null;
@@ -892,6 +907,7 @@
     } else {
       root = document.createElement("div");
       root.id = HUD_ID;
+      root.setAttribute("data-hub-hud", HUD_ID);
       root.className = "e0002-hud-shell e0002-v2-shell";
       root.style.cssText = [
         "position:fixed",
@@ -1452,7 +1468,7 @@
     return setNativeInputValue(otpTarget.els[0], clean);
   }
 
-  function applyFillTotp(isAuto = false) {
+  function applyFillTotp(isAuto = false, { autoSubmit = false } = {}) {
     if (authRequiredState || !activeAccount?.hasTotp) {
       if (!isAuto) setStatus("No 2FA TOTP secret configured for this account in P0020.", "warn");
       return;
@@ -1472,6 +1488,22 @@
         renderTotpLiveRow();
         await navigator.clipboard.writeText(codeVal).catch(() => {});
         const filled = fillCodeIntoOtpInputs(codeVal);
+        if (
+          autoSubmit &&
+          filled &&
+          host === "accounts.google.com" &&
+          !hasGoogleHumanVerificationGate()
+        ) {
+          const submitKey = `${window.location.origin}${window.location.pathname}:${activeAccount.id}:${codeVal}`;
+          if (autoSubmittedTotpKey !== submitKey) {
+            autoSubmittedTotpKey = submitKey;
+            setTimeout(() => {
+              if (!hasGoogleHumanVerificationGate()) clickContinueEmailButton();
+            }, 240);
+            setStatus(`Filled 2FA TOTP ${codeVal} & advancing Google sign-in...`, "ok");
+            return;
+          }
+        }
         setStatus(
           filled
             ? `Filled 2FA TOTP ${codeVal} (${remVal}s left, copied to clipboard).`
@@ -1853,6 +1885,31 @@
         setHudCollapsed(true);
       }
       return ok;
+    }
+
+    if (/^(?:Gmail|Google One|Google Cloud|Google Flow|YouTube)$/i.test(svc)) {
+      if (!/^(?:one|myaccount|mail)\.google\.com$/i.test(host)) {
+        if (manual) setStatus("Open myaccount.google.com or one.google.com after sign-in to sync P0020.", "warn");
+        return false;
+      }
+      if (platform.isAuthRoute) return false;
+      const bodyTextSample = String(document.body?.innerText || "").slice(0, 3200);
+      if (/\b(?:sign in|đăng nhập)\b/i.test(bodyTextSample.slice(0, 400)) && !bodyTextSample.toLowerCase().includes(activeAccount?.accountLower || "@gmail.com")) {
+        if (manual) setStatus("Google session not authenticated yet.", "warn");
+        return false;
+      }
+      const quotaMatch = bodyTextSample.match(/\b(\d+\s*TB|\d+\s*GB)\b/i);
+      const liveEmail = String(activeAccount?.accountLower || "").trim().toLowerCase();
+      if (!liveEmail && !activeAccount?.id) {
+        if (manual) setStatus("No matched Google account for this P0003 profile to sync.", "warn");
+        return false;
+      }
+      setStatus(`Syncing Google ${liveEmail || activeAccount?.account} (${quotaMatch ? quotaMatch[1] : "Logged In"}) -> P0020...`, "muted");
+      return sendSessionSyncPayload({
+        email: liveEmail,
+        genericSessionSync: true,
+        ...(quotaMatch ? { domPlanHint: quotaMatch[1] } : {}),
+      });
     }
 
     // Generic authenticated session + API/Graph/P0020 Quota-Probe (:5198) Plan & Health check
@@ -2469,6 +2526,142 @@
     return { hasSignal: false, email: "", mediaQuota: null };
   }
 
+  function hasGoogleHumanVerificationGate() {
+    if (hasHumanTurnstileGate()) return true;
+    const p = String(window.location.pathname || "/");
+    if (/\/challenge\/(?:recaptcha|dp|ipp|iap)(?:\/|$)/i.test(p)) return true;
+    const captchaImg = document.querySelector('#captchaimg, img[src*="/sorry/"], img[alt*="captcha" i]');
+    if (captchaImg && isVisible(captchaImg)) return true;
+    const bodyLow = String(document.body?.innerText || "").slice(0, 2600).toLowerCase();
+    return /(?:enter the characters|type the text you hear|nhập các ký tự bạn thấy|check your (?:phone|pixel|iphone|ipad|samsung)|tap yes on your phone|kiểm tra điện thoại|scan the qr code|quét mã qr|get a verification code at )/i.test(
+      bodyLow,
+    );
+  }
+
+  function assistGoogleAccountsSignIn({ pathname = "/", idInp = null, pwInp = null, otpTarget = null } = {}) {
+    if (host !== "accounts.google.com" || !activeAccount) return false;
+    // Strict safety invariant: NEVER solve, click through, or automate CAPTCHA/Device/QR challenges.
+    if (hasGoogleHumanVerificationGate()) {
+      setStatus(
+        "Human verification required (CAPTCHA/Device/QR) — complete manually in visible browser; E0002 will auto-sync after login.",
+        "warn",
+      );
+      return true;
+    }
+
+    // 1. Account Chooser tile click
+    if (!idInp && !pwInp && !otpTarget && activeAccount.accountLower) {
+      const chooserTile = Array.from(
+        document.querySelectorAll('[data-identifier], [data-email], li[role="link"], div[role="link"]'),
+      ).find((el) => {
+        if (el.closest(`#${HUD_ID}`) || !isVisible(el)) return false;
+        const idAttr = String(el.getAttribute("data-identifier") || el.getAttribute("data-email") || "").trim().toLowerCase();
+        if (idAttr === activeAccount.accountLower) return true;
+        return String(el.innerText || "").toLowerCase().includes(activeAccount.accountLower);
+      });
+      const chooserKey = `${pathname}:${activeAccount.accountLower}`;
+      if (chooserTile && autoClickedGoogleChooserKey !== chooserKey) {
+        autoClickedGoogleChooserKey = chooserKey;
+        setStatus(`Selecting ${activeAccount.accountLower} (#${activeAccount.browser || detectedProfileCode || "----"})...`, "ok");
+        chooserTile.click();
+        return true;
+      }
+    }
+
+    // 2. Password step with auto-advance & backup password fallback
+    if (pwInp) {
+      const wrongPwBanner = /(?:wrong password|sai mật khẩu|try again or click forgot password)/i.test(
+        String(document.body?.innerText || "").slice(0, 1800),
+      );
+      const useBackup = Boolean(wrongPwBanner && activeAccount.backupPassword && !autoTriedGoogleBackupPw);
+      if (wrongPwBanner && useBackup) {
+        autoTriedGoogleBackupPw = true;
+      }
+      if (!String(pwInp.value || "").trim() || useBackup) {
+        const okFill = applyFillPassword(useBackup);
+        if (okFill && !hasGoogleHumanVerificationGate()) {
+          const pwKey = `${pathname}:${activeAccount.id}:${useBackup ? "bak" : "pri"}`;
+          if (autoAdvancedPasswordKey !== pwKey) {
+            autoAdvancedPasswordKey = pwKey;
+            setTimeout(() => {
+              if (!hasGoogleHumanVerificationGate()) clickContinueEmailButton();
+            }, 240);
+          }
+        }
+      }
+      return true;
+    }
+
+    // 3. Recovery email knowledge check (/challenge/kpe)
+    if (/\/challenge\/kpe/i.test(pathname) && activeAccount.mailRecover) {
+      const recInp = document.querySelector('input[name="knowledgePreregisteredEmailResponse"], input[type="email"]');
+      if (recInp && isVisible(recInp) && !String(recInp.value || "").trim()) {
+        setNativeInputValue(recInp, activeAccount.mailRecover);
+        const recKey = `${pathname}:${activeAccount.mailRecover}`;
+        if (autoFilledRecoveryEmailKey !== recKey) {
+          autoFilledRecoveryEmailKey = recKey;
+          setTimeout(() => {
+            if (!hasGoogleHumanVerificationGate()) clickContinueEmailButton();
+          }, 240);
+          setStatus(`Filled recovery email ${activeAccount.mailRecover} & continuing...`, "ok");
+        }
+        return true;
+      }
+    }
+
+    // 4. Challenge method selector (/challenge/selection)
+    if (/\/challenge\/selection/i.test(pathname)) {
+      const pickOrder = [
+        activeAccount.hasTotp ? '[data-challengetype="6"]' : "",
+        activeAccount.backupCode ? '[data-challengetype="8"]' : "",
+        activeAccount.mailRecover ? '[data-challengetype="12"]' : "",
+      ].filter(Boolean);
+      for (const sel of pickOrder) {
+        const opt = document.querySelector(sel);
+        if (opt && isVisible(opt)) {
+          const choiceKey = `${pathname}:${sel}:${activeAccount.id}`;
+          if (autoClickedGoogleChallengeChoiceKey !== choiceKey) {
+            autoClickedGoogleChallengeChoiceKey = choiceKey;
+            opt.click();
+            setStatus("Selected automated 2FA / recovery verification method...", "ok");
+          }
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // 5. 2FA TOTP / Backup Code step
+    if (otpTarget && !String(otpTarget.els[0]?.value || "").trim()) {
+      const stepKey = `${window.location.origin}${pathname}:${activeAccount.id}`;
+      if (activeAccount.hasTotp) {
+        if (autoFilledTotpKey !== stepKey) {
+          autoFilledTotpKey = stepKey;
+          applyFillTotp(true, { autoSubmit: true });
+        }
+        return true;
+      }
+      if (activeAccount.backupCode) {
+        const firstBackup = String(activeAccount.backupCode)
+          .split(/[\s,|;]+/)
+          .map((s) => s.trim())
+          .find((s) => /^\d{6,10}$/.test(s));
+        if (firstBackup && fillCodeIntoOtpInputs(firstBackup)) {
+          if (autoSubmittedTotpKey !== `${stepKey}:bak`) {
+            autoSubmittedTotpKey = `${stepKey}:bak`;
+            setTimeout(() => {
+              if (!hasGoogleHumanVerificationGate()) clickContinueEmailButton();
+            }, 240);
+            setStatus("Filled 2FA backup code & continuing...", "ok");
+          }
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
   function autoAssistCurrentScreen() {
     if (!hudMounted || authRequiredState || !autoFillEnabled) return;
     // 0. Automatic Deactivated / Banned / Appeal / Past-Due Banner + API/Graph Cross-Check
@@ -2517,6 +2710,10 @@
     const pwInp = findPasswordInput();
     const otpTarget = findOtpInputs();
     const pathname = String(window.location.pathname || "/");
+
+    if (host === "accounts.google.com" && assistGoogleAccountsSignIn({ pathname, idInp, pwInp, otpTarget })) {
+      return;
+    }
 
     // 1. Both Identifier + Password visible on 1-step login page (Facebook, GitHub, Discord, ElevenLabs, TikTok, etc.)
     if (pwInp) {
