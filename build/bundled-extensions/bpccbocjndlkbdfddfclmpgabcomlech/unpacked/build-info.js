@@ -1,7 +1,7 @@
 /** Shipped build label (bumped automatically by bump-product-patch.mjs). */
 window.E0002_BUILD = {
-  version: "0.1.65",
-  updated: "2026-12-24T18:13:08+07:00",
+  version: "0.1.66",
+  updated: "2026-12-25T18:48:00+07:00",
   socialHubApi: "http://127.0.0.1:3002",
   socialHubWeb: "http://127.0.0.1:5174",
   stealthApi: "http://127.0.0.1:6003",

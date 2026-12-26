@@ -2568,6 +2568,27 @@
       }
     }
 
+    // 1b. Google Email step (advance even when pre-filled via ?Email=... or Chrome autofill)
+    if (idInp && !pwInp && !otpTarget) {
+      const idVal = preferredLoginIdentifier(activeAccount);
+      if (idVal) {
+        const curVal = String(idInp.value || "").trim();
+        if (curVal.toLowerCase() !== idVal.toLowerCase()) {
+          applyFillIdentifier(true);
+        } else {
+          const stepKey = `${window.location.origin}${pathname}:${idVal}`;
+          if (autoAdvancedEmailKey !== stepKey) {
+            autoAdvancedEmailKey = stepKey;
+            setTimeout(() => {
+              if (!hasGoogleHumanVerificationGate()) clickContinueEmailButton();
+            }, 240);
+            setStatus(`Confirmed ${idVal} (#${activeAccount.browser || detectedProfileCode || "----"}) & advancing...`, "ok");
+          }
+        }
+      }
+      return true;
+    }
+
     // 2. Password step with auto-advance & backup password fallback
     if (pwInp) {
       const wrongPwBanner = /(?:wrong password|sai mật khẩu|try again or click forgot password)/i.test(
