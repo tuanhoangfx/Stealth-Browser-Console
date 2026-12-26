@@ -41,10 +41,22 @@ function readStoredExtensionSsoSession(userDataRoot) {
   }
 }
 
+function sanitizeSharedExtensionPlane(plane) {
+  if (!plane || typeof plane !== "object" || !isPlausibleJwtToken(plane.access_token)) return null;
+  // Never store live Electron renderer or browser-tab refresh_token in shared extension SSO JSON.
+  // Only tokens explicitly minted for extensions (`user_provider === "p0003-sso"`) keep refresh_token.
+  if (plane.user_provider === "p0003-sso") return plane;
+  return {
+    ...plane,
+    refresh_token: "",
+    relayOnly: true,
+  };
+}
+
 function writeStoredExtensionSsoSession(userDataRoot, payload = {}) {
-  const hasData = isPlausibleJwtToken(payload?.data?.access_token);
-  const hasIdentity = isPlausibleJwtToken(payload?.identity?.access_token);
-  if (!hasData && !hasIdentity) {
+  const identity = sanitizeSharedExtensionPlane(payload?.identity);
+  const data = sanitizeSharedExtensionPlane(payload?.data);
+  if (!data && !identity) {
     return { ok: false, error: "Invalid SSO token bundle" };
   }
   const fp = resolveSsoSessionFilePath(userDataRoot);
@@ -52,8 +64,8 @@ function writeStoredExtensionSsoSession(userDataRoot, payload = {}) {
   const record = {
     source: String(payload.source || "extension").slice(0, 24),
     updatedAt: new Date().toISOString(),
-    identity: hasIdentity ? payload.identity : null,
-    data: hasData ? payload.data : null,
+    identity,
+    data,
   };
   const tmp = `${fp}.tmp-${process.pid}`;
   fs.writeFileSync(tmp, JSON.stringify(record), { encoding: "utf8", mode: 0o600 });

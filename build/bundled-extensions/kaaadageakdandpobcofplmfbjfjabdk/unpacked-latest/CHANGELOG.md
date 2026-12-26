@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-26 - Prevent web-tab refresh_token relay across P0003 profiles
+
+- Version: `1.2.94`
+- Timestamp: 2026-12-26 17:04 (UTC+7)
+- Type: Patch
+- Status: Verified
+- Release: https://github.com/tuanhoangfx/E0001-cookie-bridge/releases/tag/v1.2.94
+
+### Changes
+
+- Strip refresh_token and skip cross-profile pushSsoBundle on relayOnly STORE_IDENTITY messages.
+
+### Verification
+
+- node Extension/E0001-cookie-bridge/scripts/run-tests.mjs
+
+---
 ## 2026-12-24 - Add real-time Re-probe telemetry polling in E0001 popup
 
 - Version: `1.2.93`

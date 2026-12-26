@@ -46,11 +46,6 @@ function snapshotLocalStorageIfHealthy(userDataDir, { force = false } = {}) {
   const cur = inspectLevelDbDirBytes(srcDir);
   if (!cur.exists || cur.dataBytes < 64) return { snapshotted: false };
 
-  const prev = inspectLevelDbDirBytes(bakDir);
-  if (!force && prev.exists && cur.dataBytes < Math.floor(prev.dataBytes * 0.5)) {
-    return { snapshotted: false, reason: "degraded_local_storage" };
-  }
-
   try {
     fs.mkdirSync(bakDir, { recursive: true });
     for (const oldFile of fs.readdirSync(bakDir)) {
@@ -85,7 +80,9 @@ function restoreLocalStorageBackup(userDataDir, { force = false } = {}) {
   if (!bak.exists || bak.dataBytes < 64) return { restored: false };
 
   const cur = inspectLevelDbDirBytes(srcDir);
-  if (!force && cur.exists && cur.dataBytes >= Math.floor(bak.dataBytes * 0.5)) {
+  // Only restore when Local Storage was actually wiped/empty (< 64B); LevelDB compaction
+  // legitimately shrinks live size below 50% of an older snapshot without losing keys.
+  if (!force && cur.exists && cur.dataBytes >= 64) {
     return { restored: false };
   }
 

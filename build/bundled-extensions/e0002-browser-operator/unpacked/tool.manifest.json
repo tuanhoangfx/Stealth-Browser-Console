@@ -65,7 +65,7 @@
     "chromeWebStorePublisherId": "2a7913fe-ce44-44df-817f-c62be3f9cef2",
     "privacyPolicy": "https://databox.infi28.com/e0002-privacy.html"
   },
-  "manifestUpdatedAt": "2026-12-25T23:36:03.273Z",
+  "manifestUpdatedAt": "2026-12-26T12:06:02.864Z",
   "versions": {
     "current": "0.1.66",
     "latestPublished": "0.1.66"
@@ -89,7 +89,7 @@
     "listingStatus": "published",
     "visibility": "public",
     "submittedAt": "2026-12-24",
-    "lastStatusAt": "2026-12-25T23:36:03.273Z",
+    "lastStatusAt": "2026-12-26T12:06:02.864Z",
     "submittedVersion": "0.1.66",
     "submittedState": "PENDING_REVIEW",
     "publishedVersion": "0.1.66"

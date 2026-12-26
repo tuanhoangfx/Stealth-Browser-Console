@@ -17,6 +17,64 @@ const { openGuardSqlite } = require("./profile-cookie-guard.cjs");
 const PERSONAL_MIRROR_OFFSET = 10000;
 const LOCK_NAMES = ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"];
 const MIRROR_SYNC_META_REL = path.join("Default", "Network", "Cookies.mirror-sync-meta.json");
+const WORKSPACE_AUTH_ORIGIN_RE = /(?:infi28\.com|infi\.io\.vn|czpgo\.workers\.dev|127\.0\.0\.1|localhost)/i;
+
+function isWorkspaceSupabaseOriginFolder(folderName) {
+  return WORKSPACE_AUTH_ORIGIN_RE.test(String(folderName || ""));
+}
+
+/**
+ * Prevents `10001`–`10020` mirrors from reusing or rotating Supabase Hub/CRM
+ * `refresh_token`s cloned from `0001`–`0020`'s `Local Storage/leveldb`.
+ */
+function installMirrorSupabaseStorageIsolation(context, profileCodeOrName) {
+  if (!context || typeof context.addInitScript !== "function") return false;
+  if (!fromPersonalMirrorCode100xx(profileCodeOrName)) return false;
+  try {
+    context.addInitScript(() => {
+      try {
+        const host = String(window.location?.hostname || "").toLowerCase();
+        const isWorkspaceHost =
+          host === "infi28.com" ||
+          host.endsWith(".infi28.com") ||
+          host === "infi.io.vn" ||
+          host.endsWith(".infi.io.vn") ||
+          host.endsWith(".czpgo.workers.dev") ||
+          host === "127.0.0.1" ||
+          host === "localhost";
+        if (!isWorkspaceHost || !window.localStorage) return;
+        const markerKey = "__p0003_mirror_isolated";
+        if (window.localStorage.getItem(markerKey) === "1") return;
+        const toRemove = [];
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const k = window.localStorage.key(i);
+          if (!k) continue;
+          if (
+            k === "x1z10:hub-identity-v2" ||
+            k === "x1z10:hub-identity-signed-out" ||
+            k === "p0005:crm-session-v2" ||
+            k === "p0005-crm-auth-v2" ||
+            k === "p0016:hub-identity-v1" ||
+            k === "p0020:hub-identity-v1" ||
+            k === "p0020:twofa-session-v1" ||
+            /^sb-.*-auth-token(?:-code-verifier)?$/i.test(k)
+          ) {
+            toRemove.push(k);
+          }
+        }
+        for (const k of toRemove) {
+          window.localStorage.removeItem(k);
+        }
+        window.localStorage.setItem(markerKey, "1");
+      } catch {
+        /* ignore storage errors in restricted frames */
+      }
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 const GOOGLE_MIRROR_AUTH_COOKIE_NAMES = [
   "SID",
   "HSID",
@@ -368,6 +426,7 @@ function cloneCookiesAndStorageToMirror100xx(srcUserDataDir, dstUserDataDir, { f
     try {
       for (const ent of fs.readdirSync(srcIdbRoot, { withFileTypes: true })) {
         if (!ent.isDirectory() || !/(leveldb|blob)$/i.test(ent.name)) continue;
+        if (isWorkspaceSupabaseOriginFolder(ent.name)) continue;
         idbCopied += syncLevelDbDirAtomic(
           path.join(srcIdbRoot, ent.name),
           path.join(dstUserDataDir, "Default", "IndexedDB", ent.name),
@@ -565,12 +624,91 @@ function syncAllPersonalMirrors10001To10020({
   return { ok: true, syncedCount, results };
 }
 
+/**
+ * Purges residual Infi workspace IndexedDB origin folders and stale Local Storage backups
+ * from an existing unlocked `10001`–`10020` mirror directory without touching non-workspace
+ * browser state (e.g. Google/Claude/Facebook).
+ */
+function purgeMirrorWorkspaceAuthDir(mirrorUserDataDir) {
+  if (!mirrorUserDataDir || !fs.existsSync(mirrorUserDataDir)) {
+    return { purged: false, reason: "dir_missing", removedIdbDirs: 0, removedIdbNames: [] };
+  }
+  if (isProfileDirLockedForMirrorWrite(mirrorUserDataDir)) {
+    return { purged: false, reason: "profile_locked", removedIdbDirs: 0, removedIdbNames: [] };
+  }
+  const removedIdbNames = [];
+  const idbRoot = path.join(mirrorUserDataDir, "Default", "IndexedDB");
+  if (fs.existsSync(idbRoot)) {
+    for (const ent of fs.readdirSync(idbRoot, { withFileTypes: true })) {
+      if (!ent.isDirectory() || !isWorkspaceSupabaseOriginFolder(ent.name)) continue;
+      try {
+        fs.rmSync(path.join(idbRoot, ent.name), { recursive: true, force: true });
+        removedIdbNames.push(ent.name);
+      } catch {
+        /* ignore locked/in-use subfolder */
+      }
+    }
+  }
+  const lsBak = path.join(mirrorUserDataDir, "Default", "Local Storage", "leveldb.bak");
+  if (fs.existsSync(lsBak)) {
+    try {
+      fs.rmSync(lsBak, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  }
+  return {
+    purged: true,
+    removedIdbDirs: removedIdbNames.length,
+    removedIdbNames,
+  };
+}
+
+function purgeAllPersonalMirrorsWorkspaceAuth({ profileService, userDataRoot = "", codes = null } = {}) {
+  const results = [];
+  if (!profileService) return { ok: false, purgedCount: 0, removedIdbDirsTotal: 0, results };
+  const resolvedRoot =
+    typeof userDataRoot === "function"
+      ? userDataRoot()
+      : String(userDataRoot || process.env.STEALTH_USER_DATA || "D:\\StealthBrowser");
+
+  const codeFilter =
+    Array.isArray(codes) && codes.length > 0
+      ? new Set(codes.map((c) => parsePersonalProfileNumber(c)).filter((n) => n >= 1 && n <= 20))
+      : null;
+
+  let purgedCount = 0;
+  let removedIdbDirsTotal = 0;
+  for (let i = 1; i <= 20; i += 1) {
+    if (codeFilter && !codeFilter.has(i)) continue;
+    const dstCode = String(PERSONAL_MIRROR_OFFSET + i);
+    const mirrorProfile =
+      (typeof profileService.findProfileByName === "function"
+        ? profileService.findProfileByName(dstCode)
+        : null) ||
+      (typeof profileService.resolveProfileForLaunch === "function"
+        ? profileService.resolveProfileForLaunch({ id: dstCode, name: dstCode })
+        : null);
+    if (!mirrorProfile?.id) continue;
+    const dstDir = resolveProfileUserDataDir(resolvedRoot, mirrorProfile.id);
+    const out = purgeMirrorWorkspaceAuthDir(dstDir);
+    if (out.purged) purgedCount += 1;
+    removedIdbDirsTotal += out.removedIdbDirs;
+    results.push({ dstCode, dstId: mirrorProfile.id, ...out });
+  }
+  return { ok: true, purgedCount, removedIdbDirsTotal, results };
+}
+
 module.exports = {
   PERSONAL_MIRROR_OFFSET,
   GOOGLE_MIRROR_AUTH_COOKIE_NAMES,
   parsePersonalProfileNumber,
   toPersonalMirrorCode100xx,
   fromPersonalMirrorCode100xx,
+  isWorkspaceSupabaseOriginFolder,
+  installMirrorSupabaseStorageIsolation,
+  purgeMirrorWorkspaceAuthDir,
+  purgeAllPersonalMirrorsWorkspaceAuth,
   stripGoogleAuthCookiesFromMirrorSqlite,
   cloneCookiesAndStorageToMirror100xx,
   resolveAgentPersonalMirrorProfile,

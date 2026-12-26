@@ -60,6 +60,18 @@ for (const entry of SERVICE_QUICK_OPEN_CATALOG) {
 const _serviceTabsCache = new Map();
 const SERVICE_TABS_CACHE_TTL_MS = 25_000;
 
+function buildAssistedGoogleLoginUrl(email = "", fallbackContinue = "https://one.google.com/storage?hl=en") {
+  const clean = String(email || "").trim().toLowerCase();
+  if (!clean || !clean.includes("@")) return fallbackContinue;
+  const params = new URLSearchParams({
+    Email: clean,
+    e0002_email: clean,
+    continue: fallbackContinue,
+    hl: "en",
+  });
+  return `https://accounts.google.com/ServiceLogin?${params.toString()}`;
+}
+
 function resolveServiceQuickSpec(rawService) {
   const clean = String(rawService || "")
     .trim()
@@ -148,11 +160,16 @@ async function listProfileBoundServiceTabs({
     if (!spec) return;
     const prev = byKey.get(spec.key);
     const cleanAcc = String(account || "").trim();
+    const isGoogleEntry = spec.key === "gmail" || spec.key === "google_one" || spec.key === "google_flow" || spec.key === "youtube";
+    const resolvedTargetUrl =
+      isGoogleEntry && !loggedIn && cleanAcc.includes("@")
+        ? buildAssistedGoogleLoginUrl(cleanAcc, spec.targetUrl)
+        : spec.targetUrl;
     if (!prev) {
       byKey.set(spec.key, {
         key: spec.key,
         label: spec.label,
-        targetUrl: spec.targetUrl,
+        targetUrl: resolvedTargetUrl,
         priority: spec.priority,
         account: cleanAcc,
         accounts: cleanAcc ? [cleanAcc] : [],
@@ -166,7 +183,12 @@ async function listProfileBoundServiceTabs({
       prev.accounts.push(cleanAcc);
       if (!prev.account) prev.account = cleanAcc;
     }
-    if (loggedIn) prev.loggedIn = true;
+    if (loggedIn) {
+      prev.loggedIn = true;
+      prev.targetUrl = spec.targetUrl;
+    } else if (isGoogleEntry && (cleanAcc || prev.account).includes("@") && !prev.loggedIn) {
+      prev.targetUrl = buildAssistedGoogleLoginUrl(cleanAcc || prev.account, spec.targetUrl);
+    }
     if (source === "vault") prev.source = "vault";
   };
 

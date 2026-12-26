@@ -15,6 +15,7 @@ const {
   resolveGoogleRestrictionTargetServices,
   doesGoogleTargetRestrictionApplyToService,
   isMicrosoftFamilyService,
+  hasMicrosoftUnverifiedAliasOrCooldownLock,
 } = require("./live-cdp-targets.cjs");
 const { isTwitterFamilyService } = require("./p0020-row-verifier.cjs");
 
@@ -202,6 +203,7 @@ function shouldPreserveChallengedState(
     siblingRestrictionDoesNotApply = false,
     hasVerifiedMicrosoftLiveTab = false,
     hasVerifiedMicrosoftAuth = false,
+    verifiedMsEmails = [],
     hasVerifiedFacebookAuth = false,
     hasExplicitServiceLogout = false,
   } = {},
@@ -278,6 +280,11 @@ function shouldPreserveChallengedState(
   ) {
     return true;
   }
+  // Preserve active 24h OTP rate-limit cooldown, live_wrong_password lock, or unverified independent alias lock
+  // even when curResCode is in NON_OVERRIDABLE_RESTRICTED_RESULT_CODES or another primary Outlook session verifies.
+  if (hasMicrosoftUnverifiedAliasOrCooldownLock(row, { verifiedMsEmails })) {
+    return true;
+  }
   if (NON_OVERRIDABLE_RESTRICTED_RESULT_CODES.has(curResCode)) {
     if (isGoogleFamilyService(svcLower) && googleAuthVerified && loggedIn) {
       return false;
@@ -300,18 +307,6 @@ function shouldPreserveChallengedState(
     !googleAuthVerified &&
     (isGoogleChallengedOrErrorRow ||
       (curSnapStatus === "not_logged_in" && (curResCode === "login_page" || curResCode === "google_one_logged_out")))
-  ) {
-    return true;
-  }
-
-  // Preserve active 24h OTP rate-limit cooldown even on multi-account browsers where another account's cookies exist.
-  const curCooldownUntilMs = curSnap?.cooldown_until ? Date.parse(String(curSnap.cooldown_until)) : NaN;
-  if (
-    Number.isFinite(curCooldownUntilMs) &&
-    curCooldownUntilMs > Date.now() &&
-    (curSnapStatus === "challenged" ||
-      curSnap?.specific_label === "otp_rate_limited_24h" ||
-      curSnap?.result_code === "otp_rate_limited_24h")
   ) {
     return true;
   }
@@ -482,14 +477,17 @@ function buildP0020RowSnapshotAndPatch({
       const pwVerTs = Date.parse(String(curSnap?.password_verified_at || "")) || 0;
       const prevFailTs = Date.parse(String(curSnap?.checked_at || row?.stealth_checked_at || "")) || 0;
       const flaggedTs = Date.parse(String(curSnap?.password_reverify_flagged_at || "")) || 0;
+      const hasExplicitWrongPwState =
+        rowStatusLower === "incorrect_info" ||
+        curSnap?.result_code === "wrong_password" ||
+        curSnap?.specific_label === "wrong_password";
+      const hasHistoricalWrongPwNote =
+        /Wrong password on #|Mật khẩu không chính xác|Mật khẩu của bạn đã thay đổi|Your password was changed/i.test(existingRowNote);
       const hadUnverifiedPwFailure =
         (isGoogleFamilyService(svcLower) || isMicrosoftFamilyService(svcLower)) &&
         !fbForcedOverride &&
-        (rowStatusLower === "incorrect_info" ||
-          curSnap?.result_code === "wrong_password" ||
-          curSnap?.specific_label === "wrong_password" ||
-          /Wrong password on #|Mật khẩu không chính xác|Mật khẩu của bạn đã thay đổi|Your password was changed/i.test(existingRowNote)) &&
-        (!pwVerTs || (prevFailTs > 0 && pwVerTs < prevFailTs));
+        ((hasExplicitWrongPwState && (!pwVerTs || (prevFailTs > 0 && pwVerTs < prevFailTs))) ||
+          (!pwVerTs && hasHistoricalWrongPwNote));
       if (hadUnverifiedPwFailure) {
         nextSnap.password_reverify_needed = true;
         nextSnap.password_reverify_reason = "cookie_promoted_from_wrong_password";
@@ -651,10 +649,11 @@ function buildP0020RowSnapshotAndPatch({
           const curGraphAcct = String(curSnap?.ms_graph_verified_account || "").trim().toLowerCase();
           const isForeignStandaloneRow =
             Boolean(verifiedMsEmail) &&
-            ((curSharedPrim && curSharedPrim !== verifiedMsEmail) ||
+            String(row?.account || "").trim().toLowerCase() !== verifiedMsEmail &&
+            (Boolean(curSnap?.independent_service_alias === true && !curSnap?.ms_graph_refresh_token) ||
+              (curSharedPrim && curSharedPrim !== verifiedMsEmail) ||
               (curGraphAcct && curGraphAcct !== verifiedMsEmail) ||
               (curSnap?.standalone_microsoft_account === true &&
-                String(row?.account || "").trim().toLowerCase() !== verifiedMsEmail &&
                 (!curSharedPrim || curSharedPrim !== verifiedMsEmail)));
           if (!isForeignStandaloneRow) {
             nextSnap.verified_microsoft_email = cachedMicrosoftHttpVerify.verifiedEmails[0];
@@ -924,7 +923,15 @@ function buildP0020RowSnapshotAndPatch({
           isMailService && match.resultCode === "inbox_ok" ? "✅ Checked" : null;
       }
     }
-    if (hasStaleChallengeNoteWhenLoggedIn || (curSnap?.password_reverify_needed && !nextSnap.password_reverify_needed)) {
+    if (
+      hasStaleChallengeNoteWhenLoggedIn ||
+      (curSnap?.password_reverify_needed && !nextSnap.password_reverify_needed) ||
+      (!nextSnap.password_reverify_needed &&
+        /Wrong password on #|Mật khẩu không chính xác|Mật khẩu của bạn đã thay đổi|Your password was changed/i.test(
+          existingRowNote,
+        ) &&
+        Date.parse(String(nextSnap?.password_verified_at || curSnap?.password_verified_at || "")) > 0)
+    ) {
       const keptLines = existingRowNote
         .split(/\r?\n/)
         .map((l) =>
@@ -1418,6 +1425,14 @@ function mergePreserveNewerForwardingSnapshot(nextSnap = {}, latestDbSnap = null
     cur.password_verified_at = latestDbSnap.password_verified_at;
     if (isNonEmptySnapshotVal(latestDbSnap.password_verified_method)) {
       cur.password_verified_method = latestDbSnap.password_verified_method;
+    }
+    if (!latestDbSnap.password_reverify_needed) {
+      const curFlaggedAt = Date.parse(String(cur.password_reverify_flagged_at || "")) || 0;
+      if (latestPwVerAt >= curFlaggedAt) {
+        delete cur.password_reverify_needed;
+        delete cur.password_reverify_reason;
+        delete cur.password_reverify_flagged_at;
+      }
     }
   }
 

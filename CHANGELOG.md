@@ -1,5 +1,117 @@
 # Changelog
 
+## 2026-12-26 - Lock live_wrong_password above restricted codes & cascade hot-reload
+
+- Version: `9.2.722`
+- Timestamp: 2026-12-26 19:05 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Ensure hasMicrosoftUnverifiedAliasOrCooldownLock runs before NON_OVERRIDABLE_RESTRICTED_RESULT_CODES and reloadHotPatchedModules cascades eviction when any module updates.
+
+### Verification
+
+- 25/25 multiplatform-sync unit tests pass
+
+---
+## 2026-12-26 - Lock live_wrong_password and avoid re-flagging verified historical notes
+
+- Version: `9.2.721`
+- Timestamp: 2026-12-26 17:56 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Block passive close sync from re-promoting live_wrong_password or cross-cookie incorrect_info Outlook rows, preserve newer password_verified_at reverify clear in mergePreserveNewerForwardingSnapshot, and avoid re-flagging verified active rows from stale wrong-password note lines.
+
+### Verification
+
+- 34/34 cross-product tests (incl 24/24 P0003 tests), P0003 lint & typecheck
+
+---
+## 2026-12-26 - Lock live_wrong_password and preserve cleared password_reverify_needed across snapshot merges
+
+- Version: `9.2.720`
+- Timestamp: 2026-12-26 17:54 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Block passive close sync from re-promoting live_wrong_password or cross-cookie incorrect_info Outlook rows, preserve newer password_verified_at reverify clear in mergePreserveNewerForwardingSnapshot, and align p0020-snapshot-builder test.
+
+### Verification
+
+- 23/23 p0020-snapshot-builder & microsoft-alias-isolation tests, P0003 lint & typecheck
+
+---
+## 2026-12-26 - Purge 100xx mirror IndexedDB residuals, sanitize shared SSO refresh tokens, and add Stealth isolation smoke
+
+- Version: `9.2.719`
+- Timestamp: 2026-12-26 17:24 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add purgeMirrorWorkspaceAuthDir helper, strip non-p0003-sso refresh_token in extensions-sso-session.json writer, and add smoke-mirror-auth-isolation.mjs.
+
+### Verification
+
+- 34 P0003 unit tests + smoke-mirror-auth-isolation.mjs
+
+---
+## 2026-12-26 - Isolate 100xx mirror auth storage and preserve compacted Local Storage
+
+- Version: `9.2.718`
+- Timestamp: 2026-12-26 17:05 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Strip Workspace/Supabase keys on 10001-10020 mirror init, skip auth IndexedDB cloning, and keep compacted LevelDB during backup restore.
+
+### Verification
+
+- agent-personal-mirror-100xx.test.cjs + profile-cookie-guard.test.cjs + p0003-extension-sso-broker.test.cjs + agent-shadow-profile.test.cjs
+
+---
+## 2026-12-26 - Block passive outlook_cookies promotion on unverified independent_service_alias & cooldown
+
+- Version: `9.2.717`
+- Timestamp: 2026-12-26 16:52 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Extract shared hasMicrosoftUnverifiedAliasOrCooldownLock in live-cdp-targets.cjs and enforce across p0020-row-verifier.cjs, p0020-snapshot-builder.cjs, and stealth-multiplatform-sync.cjs with unit tests.
+
+### Verification
+
+- 3/3 microsoft-alias-isolation.test.cjs + google-session-detect + profile-cookie-guard 47/47 pass
+
+---
+## 2026-12-26 - CORS X-Stealth-Console-UI & E0002 Service Tab Login URL
+
+- Version: `9.2.716`
+- Timestamp: 2026-12-26 16:45 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Allow X-Stealth-Console-UI in P0003 API CORS preflight and point unauthenticated Google service quick-open tabs to accounts.google.com/ServiceLogin?e0002_email=...
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/api-routes.test.cjs Tool/P0003-Stealth-Browser-Console/electron/lib/profile-service-tabs.test.cjs (4 pass)
+
+---
 ## 2026-12-23 - Harden worker DB boot recovery, in-flight sweep shield, and exitCode=21 retry
 
 - Version: `9.2.715`

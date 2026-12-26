@@ -1,6 +1,96 @@
 {
-  "generatedAt": "2026-12-23T10:56:56.561Z",
+  "generatedAt": "2026-12-26T10:56:06.913Z",
   "entries": [
+    {
+      "version": "9.2.721",
+      "date": "2026-12-26",
+      "at": "2026-12-26T17:56:00+07:00",
+      "title": "Lock live_wrong_password and avoid re-flagging verified historical notes",
+      "bullets": [
+        "Block passive close sync from re-promoting live_wrong_password or cross-cookie incorrect_info Outlook rows, preserve newer password_verified_at reverify clear in mergePreserveNewerForwardingSnapshot, and avoid re-flagging verified active rows from stale wrong-password note lines."
+      ],
+      "kind": "improve",
+      "userTitle": "Lock live wrong password and avoid re-flagging verified historical notes",
+      "userSummary": "",
+      "userHighlights": [
+        "Block passive close sync from re-promoting live wrong password or cross-cookie incorrect info Out…"
+      ]
+    },
+    {
+      "version": "9.2.720",
+      "date": "2026-12-26",
+      "at": "2026-12-26T17:54:00+07:00",
+      "title": "Lock live_wrong_password and preserve cleared password_reverify_needed across snapshot merges",
+      "bullets": [
+        "Block passive close sync from re-promoting live_wrong_password or cross-cookie incorrect_info Outlook rows, preserve newer password_verified_at reverify clear in mergePreserveNewerForwardingSnapshot, and align p0020-snapshot-builder test."
+      ],
+      "kind": "improve",
+      "userTitle": "Lock live wrong password and preserve cleared password reverify neede…",
+      "userSummary": "",
+      "userHighlights": [
+        "Block passive close sync from re-promoting live wrong password or cross-cookie incorrect info Out…"
+      ]
+    },
+    {
+      "version": "9.2.719",
+      "date": "2026-12-26",
+      "at": "2026-12-26T17:24:00+07:00",
+      "title": "Purge 100xx mirror IndexedDB residuals, sanitize shared SSO refresh tokens, and add Stealth isolation smoke",
+      "bullets": [
+        "Add purgeMirrorWorkspaceAuthDir helper, strip non-p0003-sso refresh_token in extensions-sso-session.json writer, and add smoke-mirror-auth-isolation.mjs."
+      ],
+      "kind": "improve",
+      "userTitle": "Purge 100xx mirror Indexed DB residuals, sanitize shared SSO refresh…",
+      "userSummary": "",
+      "userHighlights": [
+        "Add purge Mirror Workspace Auth Dir helper, strip non-p0003-sso refresh token in extensions-sso-s…"
+      ]
+    },
+    {
+      "version": "9.2.718",
+      "date": "2026-12-26",
+      "at": "2026-12-26T17:05:00+07:00",
+      "title": "Isolate 100xx mirror auth storage and preserve compacted Local Storage",
+      "bullets": [
+        "Strip Workspace/Supabase keys on 10001-10020 mirror init, skip auth IndexedDB cloning, and keep compacted LevelDB during backup restore."
+      ],
+      "kind": "improve",
+      "userTitle": "Isolate 100xx mirror auth storage and preserve compacted Local Storage",
+      "userSummary": "",
+      "userHighlights": [
+        "Strip Workspace Supabase keys on 10001-10020 mirror init, skip auth Indexed DB cloning, and keep…"
+      ]
+    },
+    {
+      "version": "9.2.717",
+      "date": "2026-12-26",
+      "at": "2026-12-26T16:52:00+07:00",
+      "title": "Block passive outlook_cookies promotion on unverified independent_service_alias & cooldown",
+      "bullets": [
+        "Extract shared hasMicrosoftUnverifiedAliasOrCooldownLock in live-cdp-targets.cjs and enforce across p0020-row-verifier.cjs, p0020-snapshot-builder.cjs, and stealth-multiplatform-sync.cjs with unit tests."
+      ],
+      "kind": "improve",
+      "userTitle": "Block passive outlook cookies promotion on unverified independent ser…",
+      "userSummary": "",
+      "userHighlights": [
+        "Extract shared has Microsoft Unverified Alias Or Cooldown Lock in and enforce across , , and with…"
+      ]
+    },
+    {
+      "version": "9.2.716",
+      "date": "2026-12-26",
+      "at": "2026-12-26T16:45:00+07:00",
+      "title": "CORS X-Stealth-Console-UI & E0002 Service Tab Login URL",
+      "bullets": [
+        "Allow X-Stealth-Console-UI in P0003 API CORS preflight and point unauthenticated Google service quick-open tabs to accounts.google.com/ServiceLogin?e0002_email=..."
+      ],
+      "kind": "improve",
+      "userTitle": "CORS X-Stealth-Console-UI & E0002 Service Tab Login URL",
+      "userSummary": "",
+      "userHighlights": [
+        "Allow X-Stealth-Console-UI in P0003 API CORS preflight and point unauthenticated Google service q…"
+      ]
+    },
     {
       "version": "9.2.715",
       "date": "2026-12-23",
@@ -89,96 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Read PE Product Version natively in , emit binary Version Lag installed Exe Version binary Target…"
-      ]
-    },
-    {
-      "version": "9.2.709",
-      "date": "2026-12-22",
-      "at": "2026-12-22T14:44:00+07:00",
-      "title": "Enable suppressWhenHotPatchCurrent on StealthStagedAsarChip",
-      "bullets": [
-        "Suppress redundant Restart pill on Stealth Browser Console header when hotPatchVersion already matches stagedVersion."
-      ],
-      "kind": "improve",
-      "userTitle": "Enable suppress When Hot Patch Current on Stealth Staged Asar Chip",
-      "userSummary": "",
-      "userHighlights": [
-        "Suppress redundant Restart pill on Stealth Browser Console header when hot Patch Version already…"
-      ]
-    },
-    {
-      "version": "9.2.708",
-      "date": "2026-12-21",
-      "at": "2026-12-21T14:10:00+07:00",
-      "title": "Multi-batch Repair Closed SW loop",
-      "bullets": [
-        "Loop paginated Repair Closed SW batches until done with live scanned/repaired progress"
-      ],
-      "kind": "improve",
-      "userTitle": "Multi-batch Repair Closed SW loop",
-      "userSummary": "",
-      "userHighlights": [
-        "Loop paginated Repair Closed SW batches until done with live scanned repaired progress"
-      ]
-    },
-    {
-      "version": "9.2.707",
-      "date": "2026-12-21",
-      "at": "2026-12-21T13:58:00+07:00",
-      "title": "Fix healWindowPreloadIfBroken sandbox:false and second-instance timeout",
-      "bullets": [
-        "Change healWindowPreloadIfBroken BrowserWindow sandbox from true to false so preload.cjs can require desktop-host-kit.cjs, add retry/isLoading guard to probeWindowPreloadReady, bind reload shortcuts/dev badge on recreated window, and raise second-instance hot-reload timeout from 800ms to 2500ms"
-      ],
-      "kind": "fix",
-      "userTitle": "Fix heal Window Preload If Broken sandbox:false and second-instance t…",
-      "userSummary": "",
-      "userHighlights": [
-        "Change heal Window Preload If Broken Browser Window sandbox from true to false so can require , a…"
-      ]
-    },
-    {
-      "version": "9.2.706",
-      "date": "2026-12-20",
-      "at": "2026-12-20T18:38:00+07:00",
-      "title": "Add offset batch pagination to repair-closed-sw",
-      "bullets": [
-        "Support offset/nextOffset/done pagination in repairClosedProfilesSwPrefs and POST /api/extensions/repair-closed-sw for full-fleet sweeping"
-      ],
-      "kind": "improve",
-      "userTitle": "Add offset batch pagination to repair-closed-sw",
-      "userSummary": "",
-      "userHighlights": [
-        "Support offset next Offset done pagination in repair Closed Profiles Sw Prefs and POST api extens…"
-      ]
-    },
-    {
-      "version": "9.2.705",
-      "date": "2026-12-20",
-      "at": "2026-12-20T18:31:00+07:00",
-      "title": "Heal SW chip and bulk closed-profile SW repair API",
-      "bullets": [
-        "Add clickable Heal SW (N) chip in System Extensions header, Repair Closed SW More menu action, and POST /api/extensions/repair-closed-sw endpoint"
-      ],
-      "kind": "improve",
-      "userTitle": "Heal SW chip and bulk closed-profile SW repair API",
-      "userSummary": "",
-      "userHighlights": [
-        "Add clickable Heal SW chip in System Extensions header, Repair Closed SW More menu action, and PO…"
-      ]
-    },
-    {
-      "version": "9.2.704",
-      "date": "2026-12-20",
-      "at": "2026-12-20T15:12:00+07:00",
-      "title": "Add Heal SW to System Extensions More menu",
-      "bullets": [
-        "Wire Heal SW action next to Reload Open Profiles inside System Extensions directory More menu"
-      ],
-      "kind": "improve",
-      "userTitle": "Add Heal SW to System Extensions More menu",
-      "userSummary": "",
-      "userHighlights": [
-        "Wire Heal SW action next to Reload Open Profiles inside System Extensions directory More menu"
       ]
     }
   ]

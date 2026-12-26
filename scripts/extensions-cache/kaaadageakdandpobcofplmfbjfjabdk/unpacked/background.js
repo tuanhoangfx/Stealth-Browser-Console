@@ -616,19 +616,22 @@ async function storeAuthFromMessage(msg) {
   const jwtFields = relayedAuthUserFields(msg);
   const nextAuth = {
     access_token: msg.access_token,
-    refresh_token: msg.refresh_token,
+    refresh_token: relayOnly ? "" : msg.refresh_token,
     expires_at: msg.expires_at,
     supabase_url: normalizeSupabaseOrigin(msg.supabase_url),
     supabase_anon_key: msg.supabase_anon_key,
     user_id: msg.user_id ?? prev?.user_id ?? null,
     user_email: msg.user_email ?? prev?.user_email ?? null,
+    ...(relayOnly ? { relayOnly: true } : {}),
     ...jwtFields,
   };
   await chrome.storage.local.set({ [STORAGE_AUTH]: nextAuth });
   e0001SsoLoggedOutExplicitly = false;
-  void getIdentity()
-    .then((idAuth) => pushSsoBundle({ selfCode: "E0001", identity: idAuth, data: nextAuth }))
-    .catch(() => null);
+  if (!relayOnly) {
+    void getIdentity()
+      .then((idAuth) => pushSsoBundle({ selfCode: "E0001", identity: idAuth, data: nextAuth }))
+      .catch(() => null);
+  }
   if (relayOnly) {
     await pullCloudRoutes(nextAuth, { refreshVaultTransport: false }).catch((err) => {
       console.warn("[E0001] pull cloud routes (relay)", err);
@@ -1901,18 +1904,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg?.type === "STORE_IDENTITY") {
+    const relayOnly = msg.relayOnly === true;
     chrome.storage.local
       .get(STORAGE_IDENTITY)
       .then(({ [STORAGE_IDENTITY]: prev }) => {
         const jwtFields = relayedAuthUserFields(msg);
         return {
           access_token: msg.access_token,
-          refresh_token: msg.refresh_token,
+          refresh_token: relayOnly ? "" : msg.refresh_token,
           expires_at: msg.expires_at,
           supabase_url: msg.supabase_url,
           supabase_anon_key: msg.supabase_anon_key,
           user_id: msg.user_id ?? prev?.user_id ?? null,
           user_email: msg.user_email ?? prev?.user_email ?? null,
+          ...(relayOnly ? { relayOnly: true } : {}),
           ...jwtFields,
         };
       })
@@ -1921,9 +1926,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           [STORAGE_IDENTITY]: nextIdentity,
         });
         e0001SsoLoggedOutExplicitly = false;
-        void getAuth()
-          .then((dtAuth) => pushSsoBundle({ selfCode: "E0001", identity: nextIdentity, data: dtAuth }))
-          .catch(() => null);
+        if (!relayOnly) {
+          void getAuth()
+            .then((dtAuth) => pushSsoBundle({ selfCode: "E0001", identity: nextIdentity, data: dtAuth }))
+            .catch(() => null);
+        }
         await bumpUiTick();
         if (nextIdentity.access_token && (!nextIdentity.user_login_id || !nextIdentity.user_full_name)) {
           void resolveHubUserModalProfile(nextIdentity, null)

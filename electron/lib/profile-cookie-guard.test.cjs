@@ -298,6 +298,12 @@ describe("profile-cookie-guard", () => {
     assert.equal(statusBefore.backup.hasLocalStorageBackup, true);
     assert.equal(statusBefore.backup.localStorageBackupBytes > 128, true);
 
+    // Simulate LevelDB compaction shrinking live bytes < 50% of backup: must NOT overwrite live Storage
+    fs.writeFileSync(path.join(lsDir, "000003.log"), "_https://hub.infi28.com x1z10:hub-identity-v2=fresh".repeat(2), "utf8");
+    const compactedHeal = autoHealWipedProfileCookies(dir);
+    assert.equal(compactedHeal.localStorageRestored, false);
+    assert.match(fs.readFileSync(path.join(lsDir, "000003.log"), "utf8"), /x1z10:hub-identity-v2=fresh/);
+
     // Simulate accidental wipe of Local Storage/leveldb and Cookies
     fs.rmSync(lsDir, { recursive: true, force: true });
     seedCookiesSqlite(dir, []);

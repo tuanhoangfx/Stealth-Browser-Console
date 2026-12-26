@@ -12,6 +12,7 @@ const {
   isGoogleFamilyService,
   doesGoogleTargetRestrictionApplyToService,
   isMicrosoftFamilyService,
+  hasMicrosoftUnverifiedAliasOrCooldownLock,
 } = require("./live-cdp-targets.cjs");
 const {
   verifyFacebookCookiesLiveViaHttp,
@@ -1263,16 +1264,23 @@ async function verifyRowPlatformAndAiSession({
         match.resultCode = "outlook_cookies";
       }
       const curSnapCheck = row.stealth_snapshot && typeof row.stealth_snapshot === "object" ? row.stealth_snapshot : null;
-      const curCooldownMs = curSnapCheck?.cooldown_until ? Date.parse(String(curSnapCheck.cooldown_until)) : NaN;
-      if (
-        Number.isFinite(curCooldownMs) &&
-        curCooldownMs > Date.now() &&
-        (String(curSnapCheck?.status || "") === "challenged" ||
-          curSnapCheck?.specific_label === "otp_rate_limited_24h" ||
-          curSnapCheck?.result_code === "otp_rate_limited_24h")
-      ) {
+      const verifiedMsEmails = Array.isArray(cachedMicrosoftHttpVerify?.verifiedEmails)
+        ? cachedMicrosoftHttpVerify.verifiedEmails
+        : msLiveTargetState?.verifiedEmail
+          ? [msLiveTargetState.verifiedEmail]
+          : [];
+      if (hasMicrosoftUnverifiedAliasOrCooldownLock(row, { verifiedMsEmails })) {
+        const curCooldownMs = curSnapCheck?.cooldown_until ? Date.parse(String(curSnapCheck.cooldown_until)) : NaN;
+        const curOtpMs = curSnapCheck?.otp_rate_limited_at ? Date.parse(String(curSnapCheck.otp_rate_limited_at)) : NaN;
+        const activeCooldown =
+          (Number.isFinite(curCooldownMs) && curCooldownMs > Date.now()) ||
+          (Number.isFinite(curOtpMs) && curOtpMs > 0 && Date.now() - curOtpMs < 24 * 3600_000);
         match.loggedIn = false;
-        match.resultCode = String(curSnapCheck?.result_code || "otp_rate_limited_24h");
+        match.resultCode = activeCooldown
+          ? "otp_rate_limited_24h"
+          : String(curSnapCheck?.result_code || "") !== "outlook_cookies" && curSnapCheck?.result_code
+            ? String(curSnapCheck.result_code)
+            : "password_reverify_needed";
       } else if (cachedMicrosoftHttpVerify && cachedMicrosoftHttpVerify.ok && !cachedMicrosoftHttpVerify.loggedIn) {
         fbForcedOverride = cachedMicrosoftHttpVerify;
         match.loggedIn = false;

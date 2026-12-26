@@ -1315,6 +1315,88 @@ function classifyClaudeLiveCdpTargets(targets = []) {
   return null;
 }
 
+/**
+ * Blocks passive `outlook_cookies` / window-close promotion for Microsoft/Outlook/Hotmail rows
+ * that are either inside an active 24h OTP rate-limit cooldown (`otp_rate_limited_24h` /
+ * `cooldown_until` / `otp_rate_limited_at`) OR flagged `independent_service_alias` without
+ * their own `ms_graph_refresh_token` while pending password reverify / challenge state.
+ */
+function hasMicrosoftUnverifiedAliasOrCooldownLock(
+  row,
+  { verifiedMsEmails = [], nowMs = Date.now() } = {},
+) {
+  const svcLower = String(row?.service || "").trim().toLowerCase();
+  if (!isMicrosoftFamilyService(svcLower)) return false;
+  const curSnap =
+    row?.stealth_snapshot && typeof row.stealth_snapshot === "object"
+      ? row.stealth_snapshot
+      : {};
+  const rowStatus = String(row?.status || "").trim().toLowerCase();
+  const curSnapStatus = String(curSnap.status || "").trim().toLowerCase();
+  const curResCode = String(curSnap.result_code || "").trim().toLowerCase();
+  const curSpecific = String(curSnap.specific_label || "").trim().toLowerCase();
+  const cooldownMs = curSnap.cooldown_until ? Date.parse(String(curSnap.cooldown_until)) : NaN;
+  const otpLimitedMs = curSnap.otp_rate_limited_at
+    ? Date.parse(String(curSnap.otp_rate_limited_at))
+    : NaN;
+  const hasActiveCooldown =
+    (Number.isFinite(cooldownMs) && cooldownMs > nowMs) ||
+    (Number.isFinite(otpLimitedMs) && otpLimitedMs > 0 && nowMs - otpLimitedMs < 24 * 3600_000);
+  const hasMsGraphToken = Boolean(
+    String(curSnap.ms_graph_refresh_token || curSnap.oauth_refresh_token || "").trim(),
+  );
+  const hasReverifyOrOtpFlag = Boolean(
+    curSnap.password_reverify_needed === true ||
+      curResCode === "otp_rate_limited_24h" ||
+      curSpecific === "otp_rate_limited_24h",
+  );
+  const rowEmail = String(row?.account || "").trim().toLowerCase();
+  const verifiedSet = new Set(
+    (Array.isArray(verifiedMsEmails) ? verifiedMsEmails : [])
+      .map((e) => String(e || "").trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const rowEmailExplicitlyVerified = Boolean(rowEmail && verifiedSet.has(rowEmail));
+
+  if (
+    rowStatus === "incorrect_info" &&
+    curSnap.password_reverify_reason === "live_wrong_password"
+  ) {
+    return true;
+  }
+
+  if (
+    rowStatus === "incorrect_info" &&
+    verifiedSet.size > 0 &&
+    !rowEmailExplicitlyVerified
+  ) {
+    return true;
+  }
+
+  if (
+    hasActiveCooldown &&
+    !hasMsGraphToken &&
+    (curSnapStatus === "challenged" || hasReverifyOrOtpFlag || !rowEmailExplicitlyVerified)
+  ) {
+    return true;
+  }
+
+  if (
+    curSnap.independent_service_alias === true &&
+    !hasMsGraphToken &&
+    (hasReverifyOrOtpFlag ||
+      ["check_mail", "check_phone", "incorrect_info", "error", "appeal", "disable", "verify_phone"].includes(
+        rowStatus,
+      ) ||
+      curSnapStatus === "challenged") &&
+    (!rowEmailExplicitlyVerified || curSnap.password_reverify_needed === true || hasActiveCooldown)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 if (typeof setInterval === "function" && !globalThis._p0003SyncCacheTrimTimer) {
   globalThis._p0003SyncCacheTrimTimer = setInterval(() => {
     try {
@@ -1354,6 +1436,7 @@ module.exports = {
   atomicWriteVaultJson,
   MICROSOFT_FAMILY_SERVICES,
   isMicrosoftFamilyService,
+  hasMicrosoftUnverifiedAliasOrCooldownLock,
   isAuthenticatedMicrosoftAppUrl,
   classifyMicrosoftLiveCdpTargets,
   autoHealCompletedMicrosoftChallengeTabs,

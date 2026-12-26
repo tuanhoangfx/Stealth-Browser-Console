@@ -321,3 +321,105 @@ test("syncAllPersonalMirrors10001To10020 propagates source fingerprintSeed and D
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("cloneCookiesAndStorageToMirror100xx skips workspace IndexedDB origins and installMirrorSupabaseStorageIsolation scopes to 10001-10020", () => {
+  const {
+    isWorkspaceSupabaseOriginFolder,
+    installMirrorSupabaseStorageIsolation,
+  } = require("./agent-personal-mirror-100xx.cjs");
+  assert.equal(isWorkspaceSupabaseOriginFolder("https_hub.infi28.com_0.indexeddb.leveldb"), true);
+  assert.equal(isWorkspaceSupabaseOriginFolder("https_crm.infi28.com_0.indexeddb.leveldb"), true);
+  assert.equal(isWorkspaceSupabaseOriginFolder("http_127.0.0.1_3005.indexeddb.leveldb"), true);
+  assert.equal(isWorkspaceSupabaseOriginFolder("https_claude.ai_0.indexeddb.leveldb"), false);
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-idb-"));
+  const srcDir = path.join(tmpRoot, "profiles", "src-0003");
+  const dstDir = path.join(tmpRoot, "profiles", "dst-10003");
+  try {
+    fs.mkdirSync(path.join(srcDir, "Default", "Network"), { recursive: true });
+    fs.writeFileSync(path.join(srcDir, "Default", "Network", "Cookies"), Buffer.alloc(32 * 1024, 0x41));
+    const infiIdb = path.join(srcDir, "Default", "IndexedDB", "https_hub.infi28.com_0.indexeddb.leveldb");
+    const claudeIdb = path.join(srcDir, "Default", "IndexedDB", "https_claude.ai_0.indexeddb.leveldb");
+    fs.mkdirSync(infiIdb, { recursive: true });
+    fs.mkdirSync(claudeIdb, { recursive: true });
+    fs.writeFileSync(path.join(infiIdb, "CURRENT"), "MANIFEST-000001\n");
+    fs.writeFileSync(path.join(claudeIdb, "CURRENT"), "MANIFEST-000001\n");
+
+    const res = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, { force: true });
+    assert.equal(res.synced, true);
+    assert.equal(fs.existsSync(path.join(dstDir, "Default", "IndexedDB", "https_hub.infi28.com_0.indexeddb.leveldb")), false);
+    assert.equal(fs.existsSync(path.join(dstDir, "Default", "IndexedDB", "https_claude.ai_0.indexeddb.leveldb", "CURRENT")), true);
+
+    const registered = [];
+    const mockCtx = { addInitScript: (fn) => registered.push(fn) };
+    assert.equal(installMirrorSupabaseStorageIsolation(mockCtx, "0003"), false);
+    assert.equal(installMirrorSupabaseStorageIsolation(mockCtx, "9001"), false);
+    assert.equal(installMirrorSupabaseStorageIsolation(mockCtx, "10003"), true);
+    assert.equal(registered.length, 1);
+
+    const store = new Map([
+      ["x1z10:hub-identity-v2", '{"refresh_token":"rt-from-0003"}'],
+      ["p0005:crm-session-v2", '{"refresh_token":"rt-crm"}'],
+      ["sb-hub-api-auth-token", '{"refresh_token":"rt-sb"}'],
+      ["p0005:orders-display-presets:v2", '{"presets":[]}'],
+    ]);
+    globalThis.window = {
+      location: { hostname: "crm.infi28.com" },
+      localStorage: {
+        get length() { return store.size; },
+        key: (i) => Array.from(store.keys())[i] ?? null,
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    try {
+      registered[0]();
+      assert.equal(store.has("x1z10:hub-identity-v2"), false);
+      assert.equal(store.has("p0005:crm-session-v2"), false);
+      assert.equal(store.has("sb-hub-api-auth-token"), false);
+      assert.equal(store.get("p0005:orders-display-presets:v2"), '{"presets":[]}');
+      assert.equal(store.get("__p0003_mirror_isolated"), "1");
+
+      // Subsequent mirror-local login must survive reloads while marker stays "1"
+      store.set("x1z10:hub-identity-v2", '{"refresh_token":"rt-mirror-own"}');
+      registered[0]();
+      assert.equal(store.get("x1z10:hub-identity-v2"), '{"refresh_token":"rt-mirror-own"}');
+    } finally {
+      delete globalThis.window;
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("purgeMirrorWorkspaceAuthDir removes residual workspace IndexedDB origins and skips locked mirrors", () => {
+  const { purgeMirrorWorkspaceAuthDir } = require("./agent-personal-mirror-100xx.cjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-purge-"));
+  try {
+    const unlocked = path.join(tmpRoot, "10010");
+    const infiA = path.join(unlocked, "Default", "IndexedDB", "https_crm.infi28.com_0.indexeddb.leveldb");
+    const infiB = path.join(unlocked, "Default", "IndexedDB", "http_127.0.0.1_5176.indexeddb.leveldb");
+    const keepClaude = path.join(unlocked, "Default", "IndexedDB", "https_claude.ai_0.indexeddb.leveldb");
+    fs.mkdirSync(infiA, { recursive: true });
+    fs.mkdirSync(infiB, { recursive: true });
+    fs.mkdirSync(keepClaude, { recursive: true });
+    fs.writeFileSync(path.join(keepClaude, "CURRENT"), "ok\n");
+
+    const res = purgeMirrorWorkspaceAuthDir(unlocked);
+    assert.equal(res.purged, true);
+    assert.equal(res.removedIdbDirs, 2);
+    assert.equal(fs.existsSync(infiA), false);
+    assert.equal(fs.existsSync(infiB), false);
+    assert.equal(fs.existsSync(path.join(keepClaude, "CURRENT")), true);
+
+    fs.writeFileSync(path.join(unlocked, "SingletonLock"), "busy");
+    fs.mkdirSync(infiA, { recursive: true });
+    const lockedRes = purgeMirrorWorkspaceAuthDir(unlocked);
+    assert.equal(lockedRes.purged, false);
+    assert.equal(lockedRes.reason, "profile_locked");
+    assert.equal(fs.existsSync(infiA), true);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

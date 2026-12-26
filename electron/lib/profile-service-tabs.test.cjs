@@ -40,6 +40,17 @@ test("listProfileBoundServiceTabs merges vault, note, and cookie auth flags acro
   assert.equal(ig.targetUrl, "https://www.instagram.com/");
   const gmail = res.services.find((s) => s.key === "gmail");
   assert.equal(gmail.loggedIn, true);
+
+  const challengedG1 = await listProfileBoundServiceTabs({
+    browserCode: "0085",
+    queryVaultFn: async () => [
+      { id: "g1", service: "Google One", account: "huynhhienyb@gmail.com", status: "checkpoint_qr", stealth_snapshot: { status: "quarantined_sms" } },
+    ],
+  });
+  const g1Tab = challengedG1.services.find((s) => s.key === "google_one");
+  assert.ok(g1Tab);
+  assert.match(g1Tab.targetUrl, /^https:\/\/accounts\.google\.com\/ServiceLogin\?/);
+  assert.match(g1Tab.targetUrl, /e0002_email=huynhhienyb%40gmail\.com/);
 });
 
 test("parseServicesFromProfileNote extracts bracketed service tags cleanly", () => {

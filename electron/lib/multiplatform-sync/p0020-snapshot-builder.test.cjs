@@ -106,6 +106,45 @@ test("clears password_reverify_needed once password_verified_at is newer than fl
   assert.match(patchBody.note, /Member since Sep 2026/);
 });
 
+test("does not re-flag password_reverify_needed on active logged_in row when historical wrong-password note lingers after password_verified_at", () => {
+  const { nextSnap, patchBody } = buildP0020RowSnapshotAndPatch({
+    row: {
+      id: "row-q1c88",
+      account: "q1c88@outlook.com",
+      status: "active",
+      note: "📅 18/12/26 : ❌ Outlook rejected credentials during Auto-Login (wrong password on #0288)",
+      stealth_checked_at: "2026-12-26T10:34:28.161Z",
+      stealth_cookies: [],
+    },
+    svc: "Outlook",
+    svcLower: "outlook",
+    code: "0288",
+    profileId: "prof-0288",
+    source: "p0003_live_nav:outlook",
+    nowIso: "2026-12-26T10:53:11.544Z",
+    match: { loggedIn: true, resultCode: "outlook_cookies", matchedNames: ["RPSSecAuth"] },
+    curSnap: {
+      status: "logged_in",
+      result_code: "outlook_cookies",
+      checked_at: "2026-12-26T10:34:28.161Z",
+      password_verified_at: "2026-12-26T10:28:23.433Z",
+    },
+    targetStatus: "logged_in",
+    rowStatusLower: "active",
+    pairs: [],
+    vaultEntryCookies: [],
+    needsRowStatusPromotion: false,
+    hasStaleChallengeNoteWhenLoggedIn: false,
+    existingRowNote:
+      "📅 18/12/26 : ❌ Outlook rejected credentials during Auto-Login (wrong password on #0288)",
+    hasFreshDecryptedPairs: false,
+    needsBrowserAssignmentUpdate: false,
+  });
+
+  assert.equal(nextSnap.password_reverify_needed, undefined);
+  assert.equal(patchBody.note, "");
+});
+
 test("clears stale skip_web_reconcile, cooldown_*, and oauth_only_web_changed when Google row promotes to logged_in", () => {
   const { nextSnap, patchBody } = buildP0020RowSnapshotAndPatch({
     row: {
@@ -291,13 +330,13 @@ test("Facebook c_user auto-match never hijacks a row already assigned to another
     "Facebook c_user lookup must skip rows already assigned to a different browser profile",
   );
 
-  const assignIdx = syncSrc.indexOf("const needsBrowserAssignmentUpdate =");
-  assert.notEqual(assignIdx, -1, "missing needsBrowserAssignmentUpdate in stealth-multiplatform-sync.cjs");
-  const assignSlice = syncSrc.slice(assignIdx, assignIdx + 650);
+  const assignIdx = syncSrc.indexOf("const isFbLiveRebind =");
+  assert.notEqual(assignIdx, -1, "missing isFbLiveRebind / needsBrowserAssignmentUpdate in stealth-multiplatform-sync.cjs");
+  const assignSlice = syncSrc.slice(assignIdx, assignIdx + 850);
   assert.match(
     assignSlice,
-    /match\.loggedIn\s*&&\s*!curRowBrowser\s*&&/,
-    "needsBrowserAssignmentUpdate must require !curRowBrowser across all services including Facebook",
+    /svcLower\s*===\s*"facebook"\s*&&\s*hasVerifiedFacebookAuth[\s\S]*?match\.loggedIn\s*&&\s*\(!curRowBrowser\s*\|\|\s*isFbLiveRebind\)\s*&&/,
+    "needsBrowserAssignmentUpdate must require !curRowBrowser across all non-Facebook services and gate isFbLiveRebind strictly to Facebook verified auth",
   );
 });
 
@@ -1140,6 +1179,9 @@ test("mergePreserveNewerForwardingSnapshot preserves newer user_set_password and
     user_set_password_at: "2026-12-16T15:53:25Z",
     password_verified_at: "2026-12-16T15:51:21Z",
     password_verified_method: "old_probe",
+    password_reverify_needed: true,
+    password_reverify_reason: "cookie_promoted_from_wrong_password",
+    password_reverify_flagged_at: "2026-12-16T15:52:00Z",
   };
   const liveDbSnap = {
     status: "logged_in",
@@ -1156,6 +1198,103 @@ test("mergePreserveNewerForwardingSnapshot preserves newer user_set_password and
   assert.equal(merged.password_set_in_browser, true);
   assert.equal(merged.password_verified_at, "2026-12-16T15:54:00Z");
   assert.equal(merged.password_verified_method, "manual_ui");
+  assert.equal(merged.password_reverify_needed, undefined);
+  assert.equal(merged.password_reverify_reason, undefined);
+  assert.equal(merged.password_reverify_flagged_at, undefined);
   assert.equal(merged.previous_password_backup, "c69@infi28.com");
   assert.equal(merged.checked_at, "2026-12-16T15:55:01.160Z");
+});
+
+test("shouldPreserveChallengedState & syncProfilePlatformsToP0020IfChanged never flip incorrect_info live_wrong_password Outlook rows back to active on p0003_deferred_post_close", async () => {
+  const { shouldPreserveChallengedState } = require("./p0020-snapshot-builder.cjs");
+  const { syncProfilePlatformsToP0020IfChanged } = require("../stealth-multiplatform-sync.cjs");
+  const wrongPwRow = {
+    id: "622b31b2-768b-43ab-ad8d-af717500010c",
+    service: "Outlook",
+    browser: "4714",
+    account: "zoreaguinoni@hotmail.com",
+    status: "incorrect_info",
+    stealth_snapshot: {
+      status: "not_logged_in",
+      result_code: "wrong_password",
+      password_reverify_needed: true,
+      password_reverify_reason: "live_wrong_password",
+      password_reverify_flagged_at: "2026-12-26T11:58:47.274Z",
+    },
+    stealth_cookies: [],
+  };
+  assert.equal(
+    shouldPreserveChallengedState(wrongPwRow, true, {
+      hasVerifiedMicrosoftAuth: true,
+      verifiedMsEmails: ["zoreaguinoni@hotmail.com"],
+    }),
+    true,
+  );
+  assert.equal(
+    shouldPreserveChallengedState(
+      {
+        ...wrongPwRow,
+        stealth_snapshot: { ...wrongPwRow.stealth_snapshot, result_code: "password_rejected" },
+      },
+      true,
+      {
+        hasVerifiedMicrosoftAuth: true,
+        verifiedMsEmails: ["zoreaguinoni@hotmail.com"],
+      },
+    ),
+    true,
+  );
+
+  const patchedPayloads = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url || "");
+    const method = String(init.method || "GET").toUpperCase();
+    if (u.includes("/auth/v1/admin/users")) {
+      return new Response(
+        JSON.stringify({ users: [{ id: "u1", email: "czpgo@outlook.com" }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (u.includes("/rest/v1/twofa_accounts") && method === "GET") {
+      return new Response(JSON.stringify([wrongPwRow]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (u.includes("outlook.live.com") || u.includes("login.live.com") || u.includes("substrate.office.com")) {
+      return new Response(JSON.stringify({ EmailAddress: "zoreaguinoni@hotmail.com" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (u.includes("/rest/v1/twofa_accounts") && method === "PATCH") {
+      patchedPayloads.push(JSON.parse(String(init.body || "{}")));
+      return new Response("", { status: 204 });
+    }
+    return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  const prevUrl = process.env.DATABOX_SUPABASE_URL;
+  const prevKey = process.env.DATABOX_SUPABASE_SERVICE_ROLE;
+  process.env.DATABOX_SUPABASE_URL = "https://mock.databox.local";
+  process.env.DATABOX_SUPABASE_SERVICE_ROLE = "mock-service-role";
+  try {
+    const syncRes = await syncProfilePlatformsToP0020IfChanged({
+      profileCode: "4714",
+      profileId: "27a70075-ceb8-4ece-bd4e-df68934788f3",
+      source: "p0003_deferred_post_close",
+      cookiePairs: [
+        { name: "__Host-MSAAUTH", value: "11-M.C525_fake_token_value", domain: "login.live.com", path: "/" },
+        { name: "WLSSC", value: "fake_wlssc_token", domain: ".live.com", path: "/" },
+      ],
+    });
+    assert.equal(patchedPayloads.length, 0, "Must never PATCH incorrect_info live_wrong_password row back to active");
+    assert.equal(syncRes.patchedCount, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevUrl === undefined) delete process.env.DATABOX_SUPABASE_URL;
+    else process.env.DATABOX_SUPABASE_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.DATABOX_SUPABASE_SERVICE_ROLE;
+    else process.env.DATABOX_SUPABASE_SERVICE_ROLE = prevKey;
+  }
 });

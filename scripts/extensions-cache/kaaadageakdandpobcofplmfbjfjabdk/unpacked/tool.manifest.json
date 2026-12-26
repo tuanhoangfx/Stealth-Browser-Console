@@ -35,7 +35,7 @@
     "manifestPath": "tool.manifest.json"
   },
   "release": {
-    "version": "1.2.93",
+    "version": "1.2.94",
     "readiness": [
       "manifest-v3",
       "cookie-permission",
@@ -43,14 +43,14 @@
       "tool-link"
     ],
     "latestPublished": {
-      "tag": "v1.2.93",
-      "url": "https://github.com/tuanhoangfx/E0001-cookie-bridge/releases/tag/v1.2.93",
-      "publishedAt": "2026-12-24T08:09:49.108Z",
+      "tag": "v1.2.94",
+      "url": "https://github.com/tuanhoangfx/E0001-cookie-bridge/releases/tag/v1.2.94",
+      "publishedAt": "2026-12-26T12:12:45.152Z",
       "asset": {
-        "name": "E0001-cookie-bridge-v1.2.93.zip",
-        "downloadUrl": "https://github.com/tuanhoangfx/E0001-cookie-bridge/releases/download/v1.2.93/E0001-cookie-bridge-v1.2.93.zip",
-        "size": 278382,
-        "sha256": "4b2e11839da1b1239c78e80579ef57ac02c1107d2ddb65875a84588e5cf89ef7"
+        "name": "E0001-cookie-bridge-v1.2.94.zip",
+        "downloadUrl": "https://github.com/tuanhoangfx/E0001-cookie-bridge/releases/download/v1.2.94/E0001-cookie-bridge-v1.2.94.zip",
+        "size": 278596,
+        "sha256": "4fcbab5614599648f3812a3e28e49480e4b7ef794130634806c78fb41f0de968"
       }
     }
   },
@@ -68,11 +68,12 @@
     "listingStatus": "in_review",
     "visibility": "public",
     "submittedAt": "2026-12-21",
-    "lastStatusAt": "2026-12-25T23:47:23.780Z",
+    "lastStatusAt": "2026-12-26T12:06:01.622Z",
     "shareHint": "While in review: team installs via GitHub ZIP. After approval: switch Distribution â†’ Unlisted for link-only sharing.",
     "submittedVersion": "1.2.93",
     "submittedState": "PENDING_REVIEW",
-    "publishedVersion": "1.2.82"
+    "publishedVersion": "1.2.82",
+    "queuedVersion": "1.2.94"
   },
   "health": {
     "status": "Active",
@@ -92,7 +93,7 @@
     "Optional: switch Distribution to Unlisted for link-only team sharing.",
     "Load unpacked / GitHub ZIP: v1.1.11 (hub-api + sb-api). CWS published v1.1.11 â€” Store installs auto-update."
   ],
-  "manifestUpdatedAt": "2026-12-25T23:47:23.780Z",
+  "manifestUpdatedAt": "2026-12-26T12:12:45.152Z",
   "ship": {
     "schemaVersion": 1,
     "fastPath": "Push",
@@ -115,7 +116,7 @@
     "restore": "powershell -File E:\\\\Dev\\\\Tool\\\\scripts\\\\restore-known-good.ps1 -Code E0001"
   },
   "versions": {
-    "current": "1.2.93",
-    "latestPublished": "1.2.93"
+    "current": "1.2.94",
+    "latestPublished": "1.2.94"
   }
 }

@@ -54,7 +54,8 @@ function relayAuthMessage(type, detail) {
     type,
     relayOnly: true,
     access_token: detail.access_token,
-    refresh_token: detail.refresh_token,
+    // Never hand a web tab's live refresh_token to extension background / cross-profile SSO.
+    refresh_token: "",
     expires_at: detail.expires_at,
     supabase_url: detail.supabase_url,
     supabase_anon_key: detail.supabase_anon_key,

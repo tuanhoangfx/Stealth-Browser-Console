@@ -322,7 +322,8 @@ function startApiServer({ sessionManager, profileService, userDataRoot = "", por
       res.writeHead(204, {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, POST, PATCH",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Api-Token, X-Stealth-Agent-Smoke",
+        "Access-Control-Allow-Headers":
+          "Content-Type, Authorization, X-Api-Token, X-Stealth-Agent-Smoke, X-Stealth-Console-UI",
         "Access-Control-Allow-Private-Network": "true",
       });
       res.end();

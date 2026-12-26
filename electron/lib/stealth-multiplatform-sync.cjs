@@ -1176,6 +1176,11 @@ async function syncProfilePlatformsToP0020IfChanged({
           hasVerifiedMicrosoftAuth,
         }),
     );
+  const verifiedMsEmailsForGuard = Array.isArray(cachedMicrosoftHttpVerify?.verifiedEmails)
+    ? cachedMicrosoftHttpVerify.verifiedEmails
+    : msLiveTargetState?.verifiedEmail
+      ? [msLiveTargetState.verifiedEmail]
+      : [];
   const profileHasBlockedMicrosoftSession =
     !hasVerifiedMicrosoftAuth &&
     rows.some(
@@ -1187,6 +1192,7 @@ async function syncProfilePlatformsToP0020IfChanged({
           hasVerifiedGoogleAuth,
           hasVerifiedMicrosoftLiveTab,
           hasVerifiedMicrosoftAuth,
+          verifiedMsEmails: verifiedMsEmailsForGuard,
         }),
     );
 
@@ -1394,6 +1400,7 @@ async function syncProfilePlatformsToP0020IfChanged({
         siblingRestrictionDoesNotApply: hasScopedSiblingRestrictionNotForThisService,
         hasVerifiedMicrosoftLiveTab,
         hasVerifiedMicrosoftAuth,
+        verifiedMsEmails: verifiedMsEmailsForGuard,
         hasVerifiedFacebookAuth,
         hasExplicitServiceLogout: Boolean(
           fbForcedOverride?.expired || fbForcedOverride?.banned || fbForcedOverride?.evidence,
