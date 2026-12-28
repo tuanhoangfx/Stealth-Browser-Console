@@ -31,7 +31,6 @@ import {
   hubBrandFilterGlyphFields,
   hubDirectoryListResetKey,
   hubDirectoryTableClass,
-  HubListChromeHeader,
   HubSplitDirectoryFilterBar,
   HubSplitDirectoryPane,
   HubSplitWorkspaceScreen,
@@ -70,6 +69,7 @@ import { AndroidProfileDetailModal } from "../features/android/AndroidProfileDet
 import { ProfilesWorkflowRail } from "../features/profiles/ProfilesWorkflowRail";
 import { useProfileDirectoryPageSize } from "../features/profiles/useProfileDirectoryPageSize";
 import { useHostHeaderStats } from "../hooks/useHostHeaderStats";
+import { StealthListChromeHeader } from "../components/StealthListChromeHeader";
 import { useStealthVersionMetaItems } from "../hooks/useStealthVersionMetaItems";
 import { defaultsForPrefItems, isHubPrefVisible } from "../lib/display-pref-helpers";
 import { ANDROID_DISPLAY_PREFS } from "../lib/display-prefs-registry";
@@ -1311,7 +1311,7 @@ export const AndroidProfilesView = memo(function AndroidProfilesView({
       <HubSplitWorkspaceScreen
         bodyClassName="stealth-profiles-workspace__body flex min-h-0 flex-1 overflow-hidden"
         header={
-          <HubListChromeHeader
+          <StealthListChromeHeader
             ariaLabel="Android profiles header"
             titleIcon={Smartphone}
             titleIconClass="text-emerald-300"

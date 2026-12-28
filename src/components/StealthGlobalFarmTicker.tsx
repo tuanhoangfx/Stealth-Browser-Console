@@ -4,8 +4,8 @@ import { fetchFarmApi, type MobileFarmExecutionBoardData } from "../views/mobile
 import { subscribeStealthLiveEvents } from "../lib/stealth-live-events";
 
 /**
- * Compact cross-tab header badge mounted inside StealthTabHeaderActions so active Mobile Farm tasks
- * remain visible in AppTabHeader without adding a banner row above `<main>`.
+ * Compact cross-tab header badge mounted inside StealthListChromeHeader's center statusSlot so active
+ * Mobile Farm tasks remain visible in AppTabHeader center without crowding the right actions rail.
  */
 export const StealthGlobalFarmTicker = memo(function StealthGlobalFarmTicker({
   visible,

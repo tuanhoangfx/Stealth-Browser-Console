@@ -193,22 +193,9 @@ export const StealthAppShell = memo(function StealthAppShell({
       ? "gate"
       : baseAuthPaint;
 
-  const showFarmHeaderTicker = authPaint === "app" && !(view === "android" && androidTab === "farm");
   const headerActions = useMemo(
-    () => (
-      <StealthTabHeaderActions
-        screen={view}
-        onOpenMobileFarm={
-          showFarmHeaderTicker
-            ? () => {
-                setView("android");
-                onAndroidTabChange("farm");
-              }
-            : undefined
-        }
-      />
-    ),
-    [onAndroidTabChange, setView, showFarmHeaderTicker, view],
+    () => <StealthTabHeaderActions screen={view} />,
+    [view],
   );
 
   const consoleScreens = (

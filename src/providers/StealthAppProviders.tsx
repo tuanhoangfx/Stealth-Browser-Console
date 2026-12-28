@@ -4,6 +4,7 @@ import { WorkflowPickerProvider } from "../context/workflow-picker-context";
 import { WorkflowRuntimeProvider } from "../context/workflow-runtime-context";
 import { StealthShellProvider } from "../context/stealth-shell-context";
 import { fetchEngineHealth } from "../api";
+import type { StealthAndroidTab } from "../lib/stealth-android-tab";
 import type { StealthScreen } from "../lib/stealth-screen";
 import type { StealthWorkflowTab } from "../lib/stealth-workflow-tab";
 import { STEALTH_CONSOLE_THEME_KEY, readStoredThemeMode, syncDocumentTheme, type StealthTheme } from "../theme";
@@ -15,6 +16,8 @@ export { useProfilesRuntime } from "./ProfilesRuntimeProvider";
 function StealthShellBridge({
   view,
   setView,
+  androidTab,
+  setAndroidTab,
   workflowTab,
   setWorkflowTab,
   theme,
@@ -23,6 +26,8 @@ function StealthShellBridge({
 }: {
   view: StealthScreen;
   setView: (view: StealthScreen) => void;
+  androidTab: StealthAndroidTab;
+  setAndroidTab: (tab: StealthAndroidTab) => void;
   workflowTab: StealthWorkflowTab;
   setWorkflowTab: (tab: StealthWorkflowTab) => void;
   theme: StealthTheme;
@@ -51,10 +56,17 @@ function StealthShellBridge({
     setView("workflow");
   }, [setView, setWorkflowTab]);
 
+  const openMobileFarm = useCallback(() => {
+    setAndroidTab("farm");
+    setView("android");
+  }, [setAndroidTab, setView]);
+
   const shellValue = useMemo(
     () => ({
       view,
       setView,
+      androidTab,
+      openMobileFarm,
       workflowTab,
       setWorkflowTab,
       openWorkflowStore,
@@ -64,7 +76,7 @@ function StealthShellBridge({
       refreshProfiles: refreshBoot,
       syncBusy,
     }),
-    [view, setView, workflowTab, setWorkflowTab, openWorkflowStore, theme, setTheme, engineStatus, refreshBoot, syncBusy],
+    [view, setView, androidTab, openMobileFarm, workflowTab, setWorkflowTab, openWorkflowStore, theme, setTheme, engineStatus, refreshBoot, syncBusy],
   );
 
   return <StealthShellProvider value={shellValue}>{children}</StealthShellProvider>;
@@ -100,6 +112,8 @@ function StealthWorkflowProviders({
 export function StealthAppProviders({
   view,
   setView,
+  androidTab,
+  setAndroidTab,
   workflowTab,
   setWorkflowTab,
   visited,
@@ -107,6 +121,8 @@ export function StealthAppProviders({
 }: {
   view: StealthScreen;
   setView: (view: StealthScreen) => void;
+  androidTab: StealthAndroidTab;
+  setAndroidTab: (tab: StealthAndroidTab) => void;
   workflowTab: StealthWorkflowTab;
   setWorkflowTab: (tab: StealthWorkflowTab) => void;
   visited: Set<StealthScreen>;
@@ -125,6 +141,8 @@ export function StealthAppProviders({
       <StealthShellBridge
         view={view}
         setView={setView}
+        androidTab={androidTab}
+        setAndroidTab={setAndroidTab}
         workflowTab={workflowTab}
         setWorkflowTab={setWorkflowTab}
         theme={theme}

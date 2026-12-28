@@ -122,6 +122,8 @@ function StealthAppRoot() {
       <StealthAppProviders
         view={view}
         setView={setView}
+        androidTab={androidTab}
+        setAndroidTab={setAndroidTab}
         workflowTab={workflowTab}
         setWorkflowTab={setWorkflowTab}
         visited={effectiveVisited}

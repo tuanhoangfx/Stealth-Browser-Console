@@ -52,7 +52,37 @@
       .toLowerCase();
   }
 
+  function isAirwallexAuthOrOnboardingPage() {
+    const p = String(window.location.pathname || "/");
+    if (/\/(?:login|sign-in|signin|sign-up|signup|register|onboarding|create-account|verify|auth)/i.test(p)) {
+      return true;
+    }
+    return Boolean(
+      Array.from(document.querySelectorAll('input[type="password"]')).some(
+        (el) => isVisibleInput(el) && !el.closest("#e0002-airwallex-assist-hud"),
+      ),
+    );
+  }
+
+  function isNonAuthAirwallexInput(input) {
+    const hint = fieldHintText(input);
+    if (/(?:otp|verification\s*code|one-time|search|invite|invit|member|recipient|beneficiary|share|collaborator|transfer|support|ticket)/i.test(hint)) {
+      return true;
+    }
+    const container = input.closest?.('[role="dialog"], [aria-modal="true"], dialog, form');
+    if (container) {
+      const txt = String(container.innerText || "").slice(0, 800);
+      if (/\b(?:invite|add\s+(?:team\s+)?member|recipient|beneficiary|transfer\s+to|mời\s+thành\s*viên)\b/i.test(txt)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function fillNonCaptchaSignupFields(profile = {}, onlyIfEmpty = false) {
+    if (onlyIfEmpty && !isAirwallexAuthOrOnboardingPage()) {
+      return [];
+    }
     const inputs = Array.from(document.querySelectorAll("input")).filter(
       (el) => isVisibleInput(el) && !el.closest("#e0002-airwallex-assist-hud"),
     );
@@ -65,9 +95,9 @@
 
     for (const input of inputs) {
       if (onlyIfEmpty && String(input.value || "").trim()) continue;
+      if (isNonAuthAirwallexInput(input)) continue;
       const type = (input.type || "text").toLowerCase();
       const hint = fieldHintText(input);
-      if (/otp|verification\s*code|one-time|search/i.test(hint)) continue;
 
       if (type === "email" || /\b(work\s*email|business\s*email|email)\b/i.test(hint)) {
         if (setNativeInputValue(input, email)) filled.push("email");
@@ -146,6 +176,9 @@
   let awxDdQuery = "";
   let lastMagicLinkUrl = "";
   let lastAwxShortcutAt = 0;
+  const AWX_AUTOFILL_PAUSE_UNTIL_KEY = "e0002_awx_autofill_pause_until_v1";
+  const AWX_AUTOFILL_PAUSE_MS = 5 * 60_000;
+  let awxAutoFillEnabled = true;
 
   const awxHtml = `
     <div id="e0002-awx-hdr" style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;background:#0b1020;border-bottom:1px solid rgba(255,255,255,0.08);border-radius:13px 13px 0 0;user-select:none;">
@@ -206,6 +239,7 @@
         <div id="e0002-awx-status" style="flex:1;min-width:0;font-size:11px;line-height:1.35;color:#8a93b2;background:#0b1020;border:1px solid rgba(42,49,88,0.7);border-radius:8px;padding:6px 9px;">
           Loading P0003 profile &amp; P0020 Airwallex vault...
         </div>
+        <button type="button" id="e0002-awx-pause-btn" class="e0002-btn e0002-btn--xs" style="height:26px;padding:0 7px;flex-shrink:0;white-space:nowrap;" aria-pressed="false" title="Pause E0002 auto-fill on this tab for 5 minutes">Pause 5m</button>
         <button type="button" id="e0002-awx-reload-tab-btn" class="e0002-btn e0002-btn--xs e0002-btn--amber" style="height:26px;padding:0 9px;flex-shrink:0;white-space:nowrap;" hidden title="Reload this tab to reconnect updated E0002 Extension">Reload Page</button>
       </div>
     </div>
@@ -267,7 +301,38 @@
   const keyEl = qAwx("#e0002-awx-key");
   const syncBtn = qAwx("#e0002-awx-sync-btn");
   const statusEl = qAwx("#e0002-awx-status");
+  const pauseBtn = qAwx("#e0002-awx-pause-btn");
   const reloadTabBtn = qAwx("#e0002-awx-reload-tab-btn");
+
+  function getAwxPauseRemainingMs() {
+    try {
+      const raw = Number(sessionStorage.getItem(AWX_AUTOFILL_PAUSE_UNTIL_KEY) || 0);
+      if (Number.isFinite(raw) && raw > Date.now()) {
+        return raw - Date.now();
+      }
+      if (raw) sessionStorage.removeItem(AWX_AUTOFILL_PAUSE_UNTIL_KEY);
+    } catch {
+      /* ignore */
+    }
+    return 0;
+  }
+
+  function isAwxAutoFillPaused() {
+    return !awxAutoFillEnabled || getAwxPauseRemainingMs() > 0;
+  }
+
+  function renderAwxPauseControl() {
+    if (!pauseBtn) return;
+    const remMs = getAwxPauseRemainingMs();
+    const paused = !awxAutoFillEnabled || remMs > 0;
+    const mins = remMs > 0 ? Math.max(1, Math.ceil(remMs / 60_000)) : 0;
+    pauseBtn.textContent = paused ? (mins > 0 ? `Paused ${mins}m` : "Paused") : "Pause 5m";
+    pauseBtn.classList.toggle("e0002-btn--amber", paused);
+    pauseBtn.setAttribute("aria-pressed", paused ? "true" : "false");
+    pauseBtn.title = paused
+      ? `Auto-fill paused on this tab (${mins > 0 ? `${mins}m left` : "manual"}) — click to resume`
+      : "Pause E0002 auto-fill on this tab for 5 minutes";
+  }
 
   function setStatus(text, tone = "muted") {
     if (!statusEl) return;
@@ -503,6 +568,7 @@
   }
 
   function loadAndAutoFill(onlyIfEmpty = true) {
+    renderAwxPauseControl();
     const email = (emailEl?.value || "").trim();
     sendAwxRuntimeMessage({ type: "E0002_AIRWALLEX_GET_SIGNUP_ASSIST", email }, (resp) => {
       if (resp?.authRequired) {
@@ -517,6 +583,12 @@
       if (slotEl) slotEl.textContent = `#${resp.browser || resp.detectedProfile?.code || "----"}${resp.autoMatched ? " · Auto" : ""}`;
       if (resp.email && emailEl) emailEl.value = resp.email;
       syncAwxDropdownUi(resp);
+      if (onlyIfEmpty && isAwxAutoFillPaused()) {
+        const remMs = getAwxPauseRemainingMs();
+        const mins = remMs > 0 ? Math.max(1, Math.ceil(remMs / 60_000)) : 5;
+        setStatus(`Auto-fill paused (${mins}m left on this tab) — click Paused to resume.`, "warn");
+        return;
+      }
       const fields = fillNonCaptchaSignupFields(resp, onlyIfEmpty);
       if (fields.length > 0) {
         setStatus(`Auto-filled [${fields.join(", ")}] (#${resp.browser || "----"}).`, "ok");
@@ -525,6 +597,29 @@
       }
     });
   }
+
+  pauseBtn?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (isAwxAutoFillPaused()) {
+      awxAutoFillEnabled = true;
+      try {
+        sessionStorage.removeItem(AWX_AUTOFILL_PAUSE_UNTIL_KEY);
+      } catch {
+        /* ignore */
+      }
+      renderAwxPauseControl();
+      setStatus("Auto-fill resumed for this tab.", "ok");
+      loadAndAutoFill(true);
+      return;
+    }
+    try {
+      sessionStorage.setItem(AWX_AUTOFILL_PAUSE_UNTIL_KEY, String(Date.now() + AWX_AUTOFILL_PAUSE_MS));
+    } catch {
+      awxAutoFillEnabled = false;
+    }
+    renderAwxPauseControl();
+    setStatus("Auto-fill paused for 5m on this tab — click Paused to resume.", "warn");
+  });
 
   fillBtn?.addEventListener("click", () => loadAndAutoFill(false));
 
@@ -615,5 +710,7 @@
     }
   });
 
+  setInterval(() => renderAwxPauseControl(), 1000);
+  renderAwxPauseControl();
   loadAndAutoFill(true);
 })();

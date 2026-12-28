@@ -98,6 +98,9 @@ async function launchProfileOnce(
     ephemeralProxy = "",
     timezone = "",
     locale = "",
+    ephemeralFingerprintSeed = 0,
+    ephemeralPlatform = "",
+    ephemeralUserAgent = "",
     headless,
     shadowLane,
     loadExtensionsInHeadless,
@@ -166,8 +169,18 @@ async function launchProfileOnce(
       ? shadowLane
       : undefined;
   const cleanAgentReason = String(agentReason || "").trim();
+  const validEphSeed = Number.isFinite(Number(ephemeralFingerprintSeed)) && Number(ephemeralFingerprintSeed) > 0
+    ? Math.trunc(Number(ephemeralFingerprintSeed))
+    : 0;
+  const cleanEphPlatform = ["windows", "macos", "linux"].includes(String(ephemeralPlatform || "").toLowerCase())
+    ? String(ephemeralPlatform).toLowerCase()
+    : "";
+  const cleanEphUa = String(ephemeralUserAgent || "").replace(/[\r\n\0]+/g, "").trim();
   const launchTarget = {
     ...baseTarget,
+    ...(validEphSeed > 0 ? { fingerprintSeed: validEphSeed } : {}),
+    ...(cleanEphPlatform ? { platform: cleanEphPlatform } : {}),
+    ...(cleanEphUa ? { userAgent: cleanEphUa } : {}),
     ...(typeof effectiveHeadless === "boolean" ? { headless: effectiveHeadless } : {}),
     ...(typeof effectiveShadowLane === "boolean" ? { shadowLane: effectiveShadowLane } : {}),
     ...(typeof loadExtensionsInHeadless === "boolean" ? { loadExtensionsInHeadless } : {}),
@@ -260,6 +273,9 @@ async function launchProfile(
     ephemeralProxy = "",
     timezone = "",
     locale = "",
+    ephemeralFingerprintSeed = 0,
+    ephemeralPlatform = "",
+    ephemeralUserAgent = "",
     headless,
     shadowLane,
     loadExtensionsInHeadless,

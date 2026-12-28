@@ -641,8 +641,27 @@ async function resolveExtensionCallerProfile(ctx, { sessionManager, profileServi
     (s) => s && (s.id || s.profileId),
   );
 
+  const callerUrlCounts = new Map();
+  const callerTitleByUrl = new Map();
+  const callerNonGenericTitles = new Set();
+  for (const t of callerTabs) {
+    const cleanTitle = String(t?.title || "")
+      .replace(/[\u200B-\u200D]/g, "")
+      .trim()
+      .toLowerCase();
+    const isGenericTitle = !cleanTitle || /^(?:new tab|about:blank|untitled)$/i.test(cleanTitle);
+    if (!isGenericTitle) callerNonGenericTitles.add(cleanTitle);
+    const norm = normalizeWhoamiUrl(t?.url);
+    if (!norm) continue;
+    callerUrlCounts.set(norm, (callerUrlCounts.get(norm) || 0) + 1);
+    if (!isGenericTitle && !callerTitleByUrl.has(norm)) {
+      callerTitleByUrl.set(norm, cleanTitle);
+    }
+  }
+
   const headedSessions = sessions.filter((s) => s.headless !== true && s.shadowLane !== true);
-  if (headedSessions.length === 1 && callerTabs.length === 0) {
+  const headlessSessions = sessions.filter((s) => s.headless === true || s.shadowLane === true);
+  if (headedSessions.length === 1 && !probeNonce && callerUrlCounts.size === 0) {
     const only = headedSessions[0];
     const code = extractProfileCode(only.name, only.id || only.profileId);
     return {
@@ -655,77 +674,120 @@ async function resolveExtensionCallerProfile(ctx, { sessionManager, profileServi
     };
   }
 
-  const callerUrlCounts = new Map();
-  for (const t of callerTabs) {
-    const norm = normalizeWhoamiUrl(t?.url);
-    if (!norm) continue;
-    callerUrlCounts.set(norm, (callerUrlCounts.get(norm) || 0) + 1);
-  }
+  const probeBatch = (batch) =>
+    Promise.all(
+      batch.map(async (s) => {
+        const targets = await fetchLocalCdpTargetsFast(s.debugPort, 420);
+        return { session: s, targets };
+      }),
+    );
 
-  const probed = await Promise.all(
-    sessions.map(async (s) => {
-      const targets = await fetchLocalCdpTargetsFast(s.debugPort, 350);
-      return { session: s, targets };
-    }),
-  );
+  const scoreBatch = (probed) => {
+    let best = null;
+    let bestScore = -1;
+    let tied = false;
 
-  let best = null;
-  let bestScore = -1;
-  let tied = false;
+    for (const { session, targets } of probed) {
+      if (!targets.length) continue;
+      if (probeNonce && targets.some((t) => String(t?.title || "").includes(probeNonce))) {
+        const code = extractProfileCode(session.name, session.id || session.profileId);
+        return {
+          nonceMatch: {
+            ok: true,
+            profileCode: code,
+            profileId: String(session.id || session.profileId || ""),
+            profileName: String(session.name || code),
+            headless: Boolean(session.headless),
+            source: "cdp_json_nonce",
+          },
+        };
+      }
 
-  for (const { session, targets } of probed) {
-    if (!targets.length) continue;
-    if (probeNonce && targets.some((t) => String(t?.title || "").includes(probeNonce))) {
-      const code = extractProfileCode(session.name, session.id || session.profileId);
-      return {
-        ok: true,
-        profileCode: code,
-        profileId: String(session.id || session.profileId || ""),
-        profileName: String(session.name || code),
-        headless: Boolean(session.headless),
-        source: "cdp_json_nonce",
-      };
-    }
-
-    let score = 0;
-    if (
-      extensionId &&
-      targets.some((t) => String(t?.url || "").toLowerCase().startsWith(`chrome-extension://${extensionId}/`))
-    ) {
-      score += 5;
-    }
-    const targetPages = targets.filter((t) => t?.type === "page" && /^https?:/i.test(String(t?.url || "")));
-    const targetUrlCounts = new Map();
-    for (const tp of targetPages) {
-      const norm = normalizeWhoamiUrl(tp.url);
-      if (!norm) continue;
-      targetUrlCounts.set(norm, (targetUrlCounts.get(norm) || 0) + 1);
-    }
-
-    if (callerUrlCounts.size > 0) {
-      let matchedUrls = 0;
-      for (const [u, cnt] of callerUrlCounts.entries()) {
-        const tCnt = targetUrlCounts.get(u) || 0;
-        if (tCnt > 0) {
-          matchedUrls += Math.min(cnt, tCnt);
+      let score = 0;
+      if (
+        extensionId &&
+        targets.some((t) => String(t?.url || "").toLowerCase().startsWith(`chrome-extension://${extensionId}/`))
+      ) {
+        score += 5;
+      }
+      const targetPages = targets.filter((t) => t?.type === "page" && /^https?:/i.test(String(t?.url || "")));
+      const targetUrlCounts = new Map();
+      const targetTitlesByUrl = new Map();
+      const targetTitles = new Set();
+      for (const tp of targetPages) {
+        const cleanT = String(tp?.title || "")
+          .replace(/[\u200B-\u200D]/g, "")
+          .trim()
+          .toLowerCase();
+        if (cleanT) targetTitles.add(cleanT);
+        const norm = normalizeWhoamiUrl(tp.url);
+        if (!norm) continue;
+        targetUrlCounts.set(norm, (targetUrlCounts.get(norm) || 0) + 1);
+        if (cleanT) {
+          if (!targetTitlesByUrl.has(norm)) targetTitlesByUrl.set(norm, new Set());
+          targetTitlesByUrl.get(norm).add(cleanT);
         }
       }
-      if (matchedUrls === 0) continue;
-      score += matchedUrls * 20;
-      if (targetPages.length === callerTabs.filter((t) => /^https?:/i.test(String(t?.url || ""))).length) {
-        score += 12;
+
+      if (callerUrlCounts.size > 0) {
+        let matchedUrls = 0;
+        let matchedTitles = 0;
+        for (const [u, cnt] of callerUrlCounts.entries()) {
+          const tCnt = targetUrlCounts.get(u) || 0;
+          if (tCnt > 0) {
+            matchedUrls += Math.min(cnt, tCnt);
+            const wantT = callerTitleByUrl.get(u);
+            if (wantT && targetTitlesByUrl.get(u)?.has(wantT)) {
+              matchedTitles += 1;
+            }
+          }
+        }
+        if (matchedUrls === 0) continue;
+        score += matchedUrls * 20 + matchedTitles * 8;
+        if (targetPages.length === callerTabs.filter((t) => /^https?:/i.test(String(t?.url || ""))).length) {
+          score += 12;
+        }
+        if (session.headless !== true) score += 3;
+      } else if (callerNonGenericTitles.size > 0) {
+        let titleHits = 0;
+        for (const ct of callerNonGenericTitles) {
+          if (targetTitles.has(ct)) titleHits += 1;
+        }
+        if (titleHits > 0) score += titleHits * 20;
       }
-      if (session.headless !== true) score += 3;
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = session;
+        tied = false;
+      } else if (score === bestScore && score > 0) {
+        tied = true;
+      }
     }
 
-    if (score > bestScore) {
-      bestScore = score;
-      best = session;
-      tied = false;
-    } else if (score === bestScore && score > 0) {
-      tied = true;
-    }
+    return { best, bestScore, tied, nonceMatch: null };
+  };
+
+  // Probe headed user profiles first so 20+ background headless sessions never cause timeout or noise
+  const headedProbed = headedSessions.length > 0 ? await probeBatch(headedSessions) : [];
+  const headedScored = scoreBatch(headedProbed);
+  if (headedScored.nonceMatch) return headedScored.nonceMatch;
+  if (!probeNonce && headedScored.best && headedScored.bestScore >= 20 && !headedScored.tied) {
+    const code = extractProfileCode(headedScored.best.name, headedScored.best.id || headedScored.best.profileId);
+    return {
+      ok: true,
+      profileCode: code,
+      profileId: String(headedScored.best.id || headedScored.best.profileId || ""),
+      profileName: String(headedScored.best.name || code),
+      headless: false,
+      source: "cdp_json_tabs",
+    };
   }
+
+  const headlessProbed = headlessSessions.length > 0 ? await probeBatch(headlessSessions) : [];
+  const allScored = scoreBatch([...headedProbed, ...headlessProbed]);
+  if (allScored.nonceMatch) return allScored.nonceMatch;
+  const { best, bestScore, tied } = allScored;
 
   if (best && bestScore >= 20 && !tied) {
     const code = extractProfileCode(best.name, best.id || best.profileId);

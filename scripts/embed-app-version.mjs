@@ -11,6 +11,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+const RELEASE_NOTES_ID = "virtual:hub-release-notes";
+const RELEASE_NOTES_RESOLVED = `\0${RELEASE_NOTES_ID}`;
+
 function readPkgVersion(productRoot) {
   const pkgPath = path.join(productRoot, "package.json");
   if (!fs.existsSync(pkgPath)) return "";
@@ -61,6 +64,20 @@ export function hubAppVersionPlugin(options = {}) {
       version = readPkgVersion(root) || version;
       if (!version) return html;
       return injectAppVersionMeta(html, version, builtAtIso);
+    },
+    resolveId(id) {
+      return id === RELEASE_NOTES_ID ? RELEASE_NOTES_RESOLVED : null;
+    },
+    load(id) {
+      if (id !== RELEASE_NOTES_RESOLVED) return null;
+      const releaseNotesPath = path.join(root, "public", "release-notes.json");
+      if (typeof this.addWatchFile === "function") {
+        this.addWatchFile(releaseNotesPath);
+      }
+      const raw = fs.existsSync(releaseNotesPath)
+        ? fs.readFileSync(releaseNotesPath, "utf8").trim()
+        : "";
+      return `export default ${raw || "{}"};`;
     },
   };
 }

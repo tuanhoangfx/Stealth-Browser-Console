@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { HubListChromeHeader } from "@tool-workspace/hub-ui";
+import { StealthListChromeHeader } from "../../components/StealthListChromeHeader";
 import { useHostHeaderStats } from "../../hooks/useHostHeaderStats";
 import { stealthWorkflowTabChrome } from "../../lib/stealth-nav-structure";
 import { useStealthVersionMetaItems } from "../../hooks/useStealthVersionMetaItems";
@@ -10,7 +10,7 @@ export function WorkflowStoreChromeHeader({ actions }: { actions?: ReactNode }) 
   const { metaItems } = useStealthVersionMetaItems();
   const centerStats = useHostHeaderStats();
   return (
-    <HubListChromeHeader
+    <StealthListChromeHeader
       ariaLabel="Store header"
       titleIcon={storeChrome.icon}
       titleIconClass={storeChrome.titleIconClass}

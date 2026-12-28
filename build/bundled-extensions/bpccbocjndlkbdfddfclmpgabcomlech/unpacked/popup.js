@@ -1275,14 +1275,63 @@ function renderVaultPanel() {
   if (vaultCopyPassBtn) vaultCopyPassBtn.disabled = !acct?.password;
 }
 
-async function loadVaultAssistForActiveTab() {
+function buildPopupZeroWidthNonce() {
+  const bits = Math.floor(Math.random() * 4096)
+    .toString(2)
+    .padStart(12, "0");
+  return (
+    "\u200B" +
+    bits
+      .split("")
+      .map((b) => (b === "1" ? "\u200D" : "\u200C"))
+      .join("") +
+    "\u200B"
+  );
+}
+
+async function detectPopupProfileWithNonce() {
+  const nonce = buildPopupZeroWidthNonce();
+  const prevTitle = document.title;
+  document.title = `${prevTitle}${nonce}`;
+  await new Promise((r) => setTimeout(r, 80));
+  try {
+    const res = await sendRuntimeMessage({
+      type: "E0002_DETECT_STEALTH_PROFILE",
+      force: true,
+      probeNonce: nonce,
+    });
+    return res && !res.__transportError ? res.detectedProfile || null : null;
+  } finally {
+    document.title = prevTitle;
+  }
+}
+
+async function loadVaultAssistForActiveTab({ forceRefresh = false } = {}) {
   if (!sessionReadyCache) return;
   const spec = detectServiceFromUrl(activeTabInfo.url);
-  const res = await sendRuntimeMessage({
+  let res = await sendRuntimeMessage({
     type: "E0002_VAULT_GET_ASSIST",
     url: activeTabInfo.url || "",
     service: spec?.service || "",
+    forceRefresh,
   });
+  if (
+    res &&
+    !res.__transportError &&
+    !res.authRequired &&
+    (!res.detectedProfile?.code || res.detectedProfile?.ambiguous || res.detectedProfile?.stale)
+  ) {
+    const nonceProf = await detectPopupProfileWithNonce();
+    if (nonceProf?.code) {
+      res = await sendRuntimeMessage({
+        type: "E0002_VAULT_GET_ASSIST",
+        url: activeTabInfo.url || "",
+        service: spec?.service || "",
+        browserHint: nonceProf.code,
+        forceRefresh: true,
+      });
+    }
+  }
   if (res && !res.__transportError) {
     if (res.authRequired) {
       enforceAuthGateChrome(false);
@@ -2083,7 +2132,26 @@ function renderSolverStatus(res) {
 }
 
 async function loadSolverStatus(verify = false, notifyToast = false) {
-  const res = await sendRuntimeMessage({ type: "E0002_GET_SOLVER_STATUS", verify });
+  let res = await sendRuntimeMessage({ type: "E0002_GET_SOLVER_STATUS", verify });
+  if (
+    res &&
+    !res.__transportError &&
+    (!res.detectedProfile?.code || res.detectedProfile?.ambiguous || res.detectedProfile?.stale)
+  ) {
+    const nonce = buildPopupZeroWidthNonce();
+    const prevTitle = document.title;
+    document.title = `${prevTitle}${nonce}`;
+    await new Promise((r) => setTimeout(r, 80));
+    const retryRes = await sendRuntimeMessage({
+      type: "E0002_GET_SOLVER_STATUS",
+      verify: true,
+      probeNonce: nonce,
+    });
+    document.title = prevTitle;
+    if (retryRes && !retryRes.__transportError && retryRes.detectedProfile?.code) {
+      res = retryRes;
+    }
+  }
   if (res && !res.__transportError) {
     setDirectModeActive(false);
     const ready = res.sessionReady !== undefined ? Boolean(res.sessionReady) : true;

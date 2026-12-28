@@ -1,6 +1,96 @@
 {
-  "generatedAt": "2026-12-26T10:56:06.913Z",
+  "generatedAt": "2026-12-28T11:48:29.766Z",
   "entries": [
+    {
+      "version": "9.2.727",
+      "date": "2026-12-28",
+      "at": "2026-12-28T18:48:00+07:00",
+      "title": "Export maybeScheduleClosedSwAutoRepair + pack E0001 v1.2.95 & E0002 v0.1.72 ASAR",
+      "bullets": [
+        "Add cooldown unit test for maybeScheduleClosedSwAutoRepair, bundle E0001 v1.2.95 + E0002 v0.1.72 into ASAR, and build fresh P0003 NSIS installer"
+      ],
+      "kind": "improve",
+      "userTitle": "Export maybe Schedule Closed Sw Auto Repair + pack E0001 v1.2.95 & E0…",
+      "userSummary": "",
+      "userHighlights": [
+        "Add cooldown unit test for maybe Schedule Closed Sw Auto Repair, bundle E0001 v1.2.95 + E0002 v0.…"
+      ]
+    },
+    {
+      "version": "9.2.726",
+      "date": "2026-12-28",
+      "at": "2026-12-28T18:12:00+07:00",
+      "title": "Periodic & health-check auto-repair for closed MV3 SWs",
+      "bullets": [
+        "Auto-repair poisoned closed profile SWs on Desktop boot (45s/30m) and cooldown-gated inside getExtensionsStatus"
+      ],
+      "kind": "improve",
+      "userTitle": "Periodic & health-check auto-repair for closed MV3 SWs",
+      "userSummary": "",
+      "userHighlights": [
+        "Auto-repair poisoned closed profile SWs on Desktop boot and cooldown-gated inside get Extensions…"
+      ]
+    },
+    {
+      "version": "9.2.725",
+      "date": "2026-12-28",
+      "at": "2026-12-28T18:12:00+07:00",
+      "title": "Pass explicit versionReleaseNotesCode on StealthListChromeHeader",
+      "bullets": [
+        "Defaulted versionReleaseNotesCode=P0003 on StealthListChromeHeader to pass hub-version-meta-gate across all 14 hub tools."
+      ],
+      "kind": "improve",
+      "userTitle": "Pass explicit version Release Notes Code on Stealth List Chrome Header",
+      "userSummary": "",
+      "userHighlights": [
+        "Defaulted version Release Notes Code=P0003 on Stealth List Chrome Header to pass hub-version-meta…"
+      ]
+    },
+    {
+      "version": "9.2.724",
+      "date": "2026-12-28",
+      "at": "2026-12-28T17:29:00+07:00",
+      "title": "Switch release-notes.json import to virtual:hub-release-notes",
+      "bullets": [
+        "Served public/release-notes.json through hubAppVersionPlugin virtual:hub-release-notes to eliminate Vite public-asset import warnings."
+      ],
+      "kind": "improve",
+      "userTitle": "Switch release-notes.json import to virtual:hub-release-notes",
+      "userSummary": "",
+      "userHighlights": [
+        "Served public release-notes.json through hub App Version Plugin virtual:hub-release-notes to elim…"
+      ]
+    },
+    {
+      "version": "9.2.723",
+      "date": "2026-12-28",
+      "at": "2026-12-28T16:09:00+07:00",
+      "title": "Move Farm ticker to center header and drop Exe lag badge",
+      "bullets": [
+        "Move StealthGlobalFarmTicker from StealthTabHeaderActions into StealthListChromeHeader center statusSlot beside CPU/RAM and suppress binaryVersionLag Exe badge on StealthStagedAsarChip."
+      ],
+      "kind": "improve",
+      "userTitle": "Move Farm ticker to center header and drop Exe lag badge",
+      "userSummary": "",
+      "userHighlights": [
+        "Move Stealth Global Farm Ticker from Stealth Tab Header Actions into Stealth List Chrome Header c…"
+      ]
+    },
+    {
+      "version": "9.2.722",
+      "date": "2026-12-26",
+      "at": "2026-12-26T19:05:00+07:00",
+      "title": "Lock live_wrong_password above restricted codes & cascade hot-reload",
+      "bullets": [
+        "Ensure hasMicrosoftUnverifiedAliasOrCooldownLock runs before NON_OVERRIDABLE_RESTRICTED_RESULT_CODES and reloadHotPatchedModules cascades eviction when any module updates."
+      ],
+      "kind": "improve",
+      "userTitle": "Lock live wrong password above restricted codes & cascade hot-reload",
+      "userSummary": "",
+      "userHighlights": [
+        "Ensure has Microsoft Unverified Alias Or Cooldown Lock runs before NON OVERRIDABLE RESTRICTED RES…"
+      ]
+    },
     {
       "version": "9.2.721",
       "date": "2026-12-26",
@@ -89,96 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Allow X-Stealth-Console-UI in P0003 API CORS preflight and point unauthenticated Google service q…"
-      ]
-    },
-    {
-      "version": "9.2.715",
-      "date": "2026-12-23",
-      "at": "2026-12-23T17:56:00+07:00",
-      "title": "Harden worker DB boot recovery, in-flight sweep shield, and exitCode=21 retry",
-      "bullets": [
-        "Verify/re-seed corrupt worker catalog DB before open, shield active in-flight launches and stealth-ephemeral-host from orphan reaper, and auto-retry transient exitCode=21 browser spawn crashes."
-      ],
-      "kind": "improve",
-      "userTitle": "Harden worker DB boot recovery, in-flight sweep shield, and exit Code…",
-      "userSummary": "",
-      "userHighlights": [
-        "Verify re-seed corrupt worker catalog DB before open, shield active in-flight launches and stealt…"
-      ]
-    },
-    {
-      "version": "9.2.714",
-      "date": "2026-12-23",
-      "at": "2026-12-23T17:39:00+07:00",
-      "title": "Fix headless launch instability and opening-stale races",
-      "bullets": [
-        "Guard /api/health route pattern matching against undefined, raise split-worker openingStaleMs grace to 60s, and protect active CDP sessions under soft-watermark trim."
-      ],
-      "kind": "fix",
-      "userTitle": "Fix headless launch instability and opening-stale races",
-      "userSummary": "",
-      "userHighlights": [
-        "Guard api health route pattern matching against undefined, raise split-worker opening Stale Ms gr…"
-      ]
-    },
-    {
-      "version": "9.2.713",
-      "date": "2026-12-23",
-      "at": "2026-12-23T17:36:00+07:00",
-      "title": "Worker-thread cookie backup sweep and mirror fingerprint sync",
-      "bullets": [
-        "Moved periodic cookie backup sweep to worker_threads (zero main-thread lag), added P0001 stealth-slots offsite sync, and synced 10001-10020 mirror fingerprintSeed + Chromium trust files."
-      ],
-      "kind": "improve",
-      "userTitle": "Worker-thread cookie backup sweep and mirror fingerprint sync",
-      "userSummary": "",
-      "userHighlights": [
-        "Moved periodic cookie backup sweep to worker threads , added P0001 stealth-slots offsite sync, an…"
-      ]
-    },
-    {
-      "version": "9.2.712",
-      "date": "2026-12-23",
-      "at": "2026-12-23T17:04:00+07:00",
-      "title": "Standardize zero-loss cookie backup, 100xx mirror protection, and preserveGoogleAuth",
-      "bullets": [
-        "Added atomic WAL-checkpointed backup with .prev-good.bak generation and 15m background sweep across all closed profiles, protected 10001-10020 mirrors as CRITICAL in launch scheduler/memory guard, and fixed route pattern matching for sync-100xx and cookies/backup-sweep."
-      ],
-      "kind": "improve",
-      "userTitle": "Standardize zero-loss cookie backup, 100xx mirror protection, and pre…",
-      "userSummary": "",
-      "userHighlights": [
-        "Added atomic WAL-checkpointed backup with .prev-good.bak generation and 15m background sweep acro…"
-      ]
-    },
-    {
-      "version": "9.2.711",
-      "date": "2026-12-23",
-      "at": "2026-12-23T16:48:00+07:00",
-      "title": "Periodic 100xx mirror backup and locked-source fallback",
-      "bullets": [
-        "Added 10-minute periodic mirror sync timer, POST /api/profiles/mirrors/sync-100xx API, source-lock Cookies.last-good.bak fallback, and preserved mirror Google sessions when destination is up-to-date."
-      ],
-      "kind": "improve",
-      "userTitle": "Periodic 100xx mirror backup and locked-source fallback",
-      "userSummary": "",
-      "userHighlights": [
-        "Added 10-minute periodic mirror sync timer, POST api profiles mirrors sync-100xx API, source-lock…"
-      ]
-    },
-    {
-      "version": "9.2.710",
-      "date": "2026-12-22",
-      "at": "2026-12-22T15:09:00+07:00",
-      "title": "Expose binaryVersionLag on staged-asar API and HubStagedAsarChip",
-      "bullets": [
-        "Read PE ProductVersion natively in staged-asar-status.cjs (cached), emit binaryVersionLag/installedExeVersion/binaryTargetVersion, render non-blocking Exe lag pill in HubStagedAsarChip, and return binaryUpgrade details in P0003 keepalive output/state"
-      ],
-      "kind": "improve",
-      "userTitle": "Expose binary Version Lag on staged-asar API and Hub Staged Asar Chip",
-      "userSummary": "",
-      "userHighlights": [
-        "Read PE Product Version natively in , emit binary Version Lag installed Exe Version binary Target…"
       ]
     }
   ]

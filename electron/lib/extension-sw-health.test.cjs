@@ -301,3 +301,78 @@ test("repairClosedProfilesSwPrefs repairs poisoned closed profiles and skips run
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("maybeScheduleClosedSwAutoRepair enforces 10m cooldown and triggers repair + cache invalidation once", () => {
+  const { maybeScheduleClosedSwAutoRepair } = require("./extensions-status.cjs");
+  const prevLastAt = globalThis.__p0003LastClosedSwRepairAt;
+  delete globalThis.__p0003LastClosedSwRepairAt;
+  try {
+    const healthy = maybeScheduleClosedSwAutoRepair({
+      userDataRoot: "X:\\mock",
+      fleetSw: { e0001: { missingSwCount: 0 }, e0002: { missingSwCount: 0 } },
+      nowMs: 1_000_000,
+      skipInTestContext: false,
+    });
+    assert.deepEqual(healthy, { scheduled: false, reason: "healthy" });
+
+    let repairedCalls = 0;
+    let invalidatedCalls = 0;
+    const immediateSync = (fn) => fn();
+    const first = maybeScheduleClosedSwAutoRepair({
+      userDataRoot: "X:\\mock",
+      fleetSw: { e0001: { missingSwCount: 0 }, e0002: { missingSwCount: 1 } },
+      expectedVersions: { e0001: "1.2.94", e0002: "0.1.72" },
+      nowMs: 2_000_000,
+      skipInTestContext: false,
+      scheduleFn: immediateSync,
+      repairFn: (opts) => {
+        repairedCalls += 1;
+        assert.equal(opts.userDataRoot, "X:\\mock");
+        assert.equal(opts.limit, 400);
+        return { repaired: 1 };
+      },
+      invalidateFn: () => {
+        invalidatedCalls += 1;
+      },
+    });
+    assert.deepEqual(first, { scheduled: true });
+    assert.equal(repairedCalls, 1);
+    assert.equal(invalidatedCalls, 1);
+
+    const blocked = maybeScheduleClosedSwAutoRepair({
+      userDataRoot: "X:\\mock",
+      fleetSw: { e0001: { missingSwCount: 1 }, e0002: { missingSwCount: 0 } },
+      nowMs: 2_000_000 + 60_000,
+      skipInTestContext: false,
+      scheduleFn: immediateSync,
+      repairFn: () => {
+        repairedCalls += 1;
+        return { repaired: 1 };
+      },
+    });
+    assert.equal(blocked.scheduled, false);
+    assert.equal(blocked.reason, "cooldown");
+    assert.equal(repairedCalls, 1);
+
+    const afterCooldown = maybeScheduleClosedSwAutoRepair({
+      userDataRoot: "X:\\mock",
+      fleetSw: { e0001: { missingSwCount: 1 }, e0002: { missingSwCount: 0 } },
+      nowMs: 2_000_000 + 10 * 60 * 1000 + 1,
+      skipInTestContext: false,
+      scheduleFn: immediateSync,
+      repairFn: () => {
+        repairedCalls += 1;
+        return { repaired: 0 };
+      },
+      invalidateFn: () => {
+        invalidatedCalls += 1;
+      },
+    });
+    assert.deepEqual(afterCooldown, { scheduled: true });
+    assert.equal(repairedCalls, 2);
+    assert.equal(invalidatedCalls, 1, "cache invalidation runs only when repaired > 0");
+  } finally {
+    if (prevLastAt === undefined) delete globalThis.__p0003LastClosedSwRepairAt;
+    else globalThis.__p0003LastClosedSwRepairAt = prevLastAt;
+  }
+});

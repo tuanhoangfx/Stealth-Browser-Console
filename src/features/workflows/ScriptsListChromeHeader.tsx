@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { HubListChromeHeader, type TabHeaderStatItem } from "@tool-workspace/hub-ui";
+import type { TabHeaderStatItem } from "@tool-workspace/hub-ui";
+import { StealthListChromeHeader } from "../../components/StealthListChromeHeader";
 import { stealthScreenChrome } from "../../lib/stealth-nav-structure";
 import { useStealthVersionMetaItems } from "../../hooks/useStealthVersionMetaItems";
 
@@ -14,7 +15,7 @@ const workflowChrome = stealthScreenChrome("workflow");
 export function ScriptsListChromeHeader({ centerStats, actions }: ScriptsListChromeHeaderProps) {
   const { metaItems } = useStealthVersionMetaItems();
   return (
-    <HubListChromeHeader
+    <StealthListChromeHeader
       ariaLabel="Workflow header"
       titleIcon={workflowChrome.icon}
       titleIconClass={workflowChrome.titleIconClass}

@@ -2353,6 +2353,41 @@ app.whenReady().then(async () => {
         const dailySweepTimer = setInterval(runBgDiskHygiene, 12 * 60 * 60 * 1000);
         if (typeof dailySweepTimer.unref === "function") dailySweepTimer.unref();
       }
+      if (!globalThis.__STEALTH_CLOSED_SW_REPAIR_SCHEDULED__) {
+        globalThis.__STEALTH_CLOSED_SW_REPAIR_SCHEDULED__ = true;
+        const runPeriodicClosedSwRepair = () => {
+          if (isAppQuitting() || appShutdownDone) return;
+          try {
+            const st = getExtensionsStatus(userDataRoot(), { forceRefresh: true });
+            const missing =
+              Number(st?.cookieBridge?.swHealth?.missingSwCount || 0) +
+              Number(st?.operatorExtension?.swHealth?.missingSwCount || 0);
+            if (missing <= 0) return;
+            const { repairClosedProfilesSwPrefs } = require("./lib/extension-sw-healer.cjs");
+            const { invalidateExtensionSwHealthCache } = require("./lib/extension-sw-health.cjs");
+            const out = repairClosedProfilesSwPrefs({
+              userDataRoot: userDataRoot(),
+              expectedVersions: {
+                e0001:
+                  st?.cookieBridge?.stageVersion ||
+                  st?.cookieBridge?.manifestVersion ||
+                  st?.cookieBridge?.workspaceVersion ||
+                  "",
+                e0002: st?.operatorExtension?.stageVersion || st?.operatorExtension?.manifestVersion || "",
+              },
+              offset: 0,
+              limit: 400,
+            });
+            if (out?.repaired > 0) invalidateExtensionSwHealthCache();
+          } catch {
+            // best-effort background closed SW maintenance
+          }
+        };
+        const closedSwBootTimer = setTimeout(runPeriodicClosedSwRepair, 45 * 1000);
+        if (typeof closedSwBootTimer.unref === "function") closedSwBootTimer.unref();
+        const closedSwPeriodicTimer = setInterval(runPeriodicClosedSwRepair, 30 * 60 * 1000);
+        if (typeof closedSwPeriodicTimer.unref === "function") closedSwPeriodicTimer.unref();
+      }
     } catch {
       // best-effort — drop cached identity-toolbar bundles from pre-v0.5.23 installs
     }

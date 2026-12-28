@@ -14,7 +14,10 @@ export type StagedAsarBadgeView = HubStagedAsarBadgeView;
 export function resolveStagedAsarBadgeView(
   status: StagedAsarPromotionStatus | null | undefined,
 ): StagedAsarBadgeView | null {
-  return resolveHubStagedAsarBadgeView(status, { busyUnitLabel: "open profile(s)" });
+  return resolveHubStagedAsarBadgeView(status, {
+    busyUnitLabel: "open profile(s)",
+    suppressBinaryVersionLag: true,
+  });
 }
 
 const DEFAULT_LOCAL_STEALTH_API_BASE = "http://127.0.0.1:6003";
@@ -89,6 +92,7 @@ export const StealthStagedAsarChip = memo(function StealthStagedAsarChip({
       productName="Stealth Browser Console"
       busyUnitLabel="open profile(s)"
       suppressWhenHotPatchCurrent
+      suppressBinaryVersionLag
       initialStatus={initialStatus}
       fetchStatus={fetchStagedAsarStatus}
       requestRestart={requestStagedAsarRestart}

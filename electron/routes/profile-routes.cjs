@@ -704,6 +704,11 @@ function buildProfileRoutes(deps) {
         const ephemeralProxy = String(ctx.body?.ephemeralProxy || ctx.query?.get?.("ephemeralProxy") || "").trim();
         const timezone = String(ctx.body?.timezone || ctx.query?.get?.("timezone") || "").trim();
         const locale = String(ctx.body?.locale || ctx.query?.get?.("locale") || "").trim();
+        const rawEphemeralSeed = Number(ctx.body?.ephemeralFingerprintSeed ?? ctx.query?.get?.("ephemeralFingerprintSeed"));
+        const ephemeralFingerprintSeed = Number.isFinite(rawEphemeralSeed) && rawEphemeralSeed > 0 ? Math.trunc(rawEphemeralSeed) : 0;
+        const rawEphemeralPlatform = String(ctx.body?.ephemeralPlatform || ctx.query?.get?.("ephemeralPlatform") || "").trim().toLowerCase();
+        const ephemeralPlatform = ["windows", "macos", "linux"].includes(rawEphemeralPlatform) ? rawEphemeralPlatform : "";
+        const ephemeralUserAgent = String(ctx.body?.ephemeralUserAgent || ctx.query?.get?.("ephemeralUserAgent") || "").replace(/[\r\n\0]+/g, "").trim();
         const rawHeadless = ctx.body?.headless ?? ctx.query?.get?.("headless");
         const explicitHeaded =
           (rawHeadless === false || rawHeadless === "0" || rawHeadless === "false") &&
@@ -745,6 +750,9 @@ function buildProfileRoutes(deps) {
                   ephemeralProxy,
                   timezone,
                   locale,
+                  ...(ephemeralFingerprintSeed > 0 ? { ephemeralFingerprintSeed } : {}),
+                  ...(ephemeralPlatform ? { ephemeralPlatform } : {}),
+                  ...(ephemeralUserAgent ? { ephemeralUserAgent } : {}),
                   headless: reqHeadless,
                   shadowLane: reqShadowLane,
                   skipStartupUrl: reqSkipStartupUrl,

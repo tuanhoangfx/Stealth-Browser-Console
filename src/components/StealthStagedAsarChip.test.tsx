@@ -85,7 +85,7 @@ describe("StealthStagedAsarChip", () => {
     expect(html).toBe("");
   });
 
-  it("shows non-blocking Exe lag pill when installed binary lags active hot-patch version", () => {
+  it("suppresses non-blocking Exe lag pill in header when installed binary lags active hot-patch version", () => {
     const status: StagedAsarPromotionStatus = {
       baseAsarVersion: "9.2.708",
       hotPatchVersion: "9.2.710",
@@ -98,12 +98,12 @@ describe("StealthStagedAsarChip", () => {
       canSafeRestart: false,
     };
     const badge = resolveStagedAsarBadgeView(status);
-    expect(badge?.label).toBe("Exe v9.2.710");
+    expect(badge).toBeNull();
     const html = renderToStaticMarkup(
       <ToastProvider>
         <StealthStagedAsarChip initialStatus={status} />
       </ToastProvider>,
     );
-    expect(html).toContain("Exe v9.2.710");
+    expect(html).toBe("");
   });
 });

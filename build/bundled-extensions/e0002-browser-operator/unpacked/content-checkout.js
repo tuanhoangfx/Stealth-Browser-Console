@@ -545,6 +545,17 @@ function detectVisibleCaptchaChallenge() {
   return false;
 }
 
+function isCheckoutAutoFillPausedByHud() {
+  try {
+    const until = Number(sessionStorage.getItem("e0002_autofill_pause_until_v1") || 0);
+    if (Number.isFinite(until) && until > Date.now()) return true;
+    if (until) sessionStorage.removeItem("e0002_autofill_pause_until_v1");
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
 async function requestCheckoutAutofill({ rotate = false, autoSubmit = false, forceSubmit = false } = {}) {
   const declineCount = getCheckoutSessionDeclineCount();
   if (isOpenAiPromoCheckoutSession() && (promoGuardLocked || declineCount >= 1) && autoSubmit && !forceSubmit) {
@@ -598,7 +609,7 @@ async function requestCheckoutAutofill({ rotate = false, autoSubmit = false, for
       // Follow-up passes to fill dynamically mounted Billing Address iframe on new Stripe customers
       for (const delayMs of [1800, 3500]) {
         setTimeout(() => {
-          if (checkoutContextInvalidated || detectVisibleCaptchaChallenge()) return;
+          if (checkoutContextInvalidated || detectVisibleCaptchaChallenge() || isCheckoutAutoFillPausedByHud()) return;
           void sendCheckoutRuntimeMessage({
             type: "E0002_EXECUTE_CHECKOUT_AUTOFILL",
             url: location.href,
@@ -850,6 +861,8 @@ function checkPageDeclineAlert() {
   return false;
 }
 
+let lastPausedNoticeShown = false;
+
 function tickCheckoutOperator() {
   try {
     if (checkoutContextInvalidated) return;
@@ -857,6 +870,17 @@ function tickCheckoutOperator() {
       if (!e0002SignedIn) return;
       const captchaVisible = detectVisibleCaptchaChallenge();
       const href = String(location.href || "");
+      const pausedByHud = isCheckoutAutoFillPausedByHud();
+
+      if (pausedByHud) {
+        if (!lastPausedNoticeShown) {
+          lastPausedNoticeShown = true;
+          updateHudStatus("Auto-fill paused for 5m on this tab — click Paused to resume.", "warn");
+        }
+        checkPageDeclineAlert();
+        return;
+      }
+      lastPausedNoticeShown = false;
 
       // Auto-Stage A: auto-click "Claim offer" on /veterans-claim when payment iframe is not mounted yet
       if (

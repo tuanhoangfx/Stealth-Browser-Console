@@ -457,6 +457,10 @@ function buildStealthChromeArgs(profile, userDataRoot = "") {
   }
 
   args.push(`--fingerprint-platform=${resolveSpoofPlatform(profile)}`);
+  const cleanUserAgent = String(profile?.userAgent || "").replace(/[\r\n\0]+/g, "").trim();
+  if (cleanUserAgent) {
+    args.push(`--user-agent=${cleanUserAgent}`);
+  }
 
   if (process.platform === "win32" || process.platform === "darwin") {
     args.push("--ignore-gpu-blocklist");

@@ -5,7 +5,6 @@ import { useProfilesRuntime } from "../providers/ProfilesRuntimeProvider";
 import { buildStealthNotifyPanelProps } from "../lib/stealth-notify";
 import { StoreExtensionUpdateChip } from "../features/system/extensions/StoreExtensionUpdateChip";
 import { StealthDisplayPrefs } from "./StealthDisplayPrefs";
-import { StealthGlobalFarmTicker } from "./StealthGlobalFarmTicker";
 import {
   StealthStagedAsarChip,
   type StagedAsarPromotionStatus,
@@ -14,10 +13,8 @@ import type { StealthScreen } from "../lib/stealth-screen";
 
 export function StealthTabHeaderActions({
   screen,
-  onOpenMobileFarm,
 }: {
   screen: StealthScreen;
-  onOpenMobileFarm?: () => void;
 }) {
   const { engineStatus, syncBusy } = useStealthShell();
   const { catalogStats, history } = useProfilesRuntime();
@@ -38,9 +35,6 @@ export function StealthTabHeaderActions({
 
   return (
     <span className="flex min-w-0 max-w-full items-center justify-end gap-1.5">
-      {onOpenMobileFarm ? (
-        <StealthGlobalFarmTicker visible={true} onOpenMobileFarm={onOpenMobileFarm} />
-      ) : null}
       <StealthStagedAsarChip onStatusChange={setStagedAsar} />
       <StoreExtensionUpdateChip />
       <HubHeaderOpsPanels

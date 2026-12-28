@@ -150,7 +150,7 @@ async function scrubLeakedP0003SsoIf8xxx(profileCode) {
   return false;
 }
 
-async function tryBootstrapE0002SsoIfUnsigned({ force = false, sender = null } = {}) {
+async function tryBootstrapE0002SsoIfUnsigned({ force = false, sender = null, knownProfileCode = "" } = {}) {
   if (e0002SsoLoggedOutExplicitly && !force) return false;
   const cooldownMs = force ? 0 : 2_000;
   if (!force && Date.now() - e0002LastSsoBootstrapAt < cooldownMs) return false;
@@ -161,12 +161,15 @@ async function tryBootstrapE0002SsoIfUnsigned({ force = false, sender = null } =
     cachedWrap?.[STORAGE_E0002_DETECTED_PROFILE]?.profileCode ||
     stealthProfileDetector.getLastCachedProfile()?.profileCode ||
     "";
-  if (isCustomer8xxxProfileCode(cachedCode)) {
-    await scrubLeakedP0003SsoIf8xxx(cachedCode);
+  const cleanKnown = normalizeProfileCode(knownProfileCode || "");
+  if (isCustomer8xxxProfileCode(cleanKnown || cachedCode)) {
+    await scrubLeakedP0003SsoIf8xxx(cleanKnown || cachedCode);
     return false;
   }
 
-  const detected = await resolveActiveStealthProfile(sender, { force: Boolean(force) }).catch(() => null);
+  const detected = cleanKnown
+    ? { profileCode: cleanKnown, code: cleanKnown }
+    : await resolveActiveStealthProfile(sender, { force: Boolean(force) }).catch(() => null);
   const profileCode = String(detected?.profileCode || cachedCode || "").trim();
   if (isCustomer8xxxProfileCode(profileCode)) {
     await scrubLeakedP0003SsoIf8xxx(profileCode);
@@ -184,14 +187,18 @@ async function tryBootstrapE0002SsoIfUnsigned({ force = false, sender = null } =
 }
 
 /* ── Auth & Session Helpers (Mandatory Login Gate + E0001/P0003 SSO) ───── */
-async function getStoredAuthPlanes({ refresh = true, allowSsoBootstrap = true } = {}) {
+async function getStoredAuthPlanes({ refresh = true, allowSsoBootstrap = true, sender = null, knownProfileCode = "" } = {}) {
   let stored = await chrome.storage.local
     .get([STORAGE_E0002_DATA_AUTH, STORAGE_E0002_HUB_IDENTITY])
     .catch(() => ({}));
   let dataAuth = stored?.[STORAGE_E0002_DATA_AUTH] || null;
   let identityAuth = stored?.[STORAGE_E0002_HUB_IDENTITY] || null;
   if (!dataAuth?.access_token && allowSsoBootstrap) {
-    const bootstrapped = await tryBootstrapE0002SsoIfUnsigned();
+    const bootstrapped = await tryBootstrapE0002SsoIfUnsigned({
+      force: Boolean(knownProfileCode),
+      sender,
+      knownProfileCode,
+    });
     if (bootstrapped) {
       stored = await chrome.storage.local
         .get([STORAGE_E0002_DATA_AUTH, STORAGE_E0002_HUB_IDENTITY])
@@ -224,7 +231,11 @@ async function getStoredAuthPlanes({ refresh = true, allowSsoBootstrap = true } 
   }
   let dataReady = Boolean(dataAuth?.access_token && !isJwtExpired(dataAuth));
   if (!dataReady && allowSsoBootstrap) {
-    const bootstrappedAfterRefresh = await tryBootstrapE0002SsoIfUnsigned();
+    const bootstrappedAfterRefresh = await tryBootstrapE0002SsoIfUnsigned({
+      force: Boolean(knownProfileCode),
+      sender,
+      knownProfileCode,
+    });
     if (bootstrappedAfterRefresh) {
       stored = await chrome.storage.local
         .get([STORAGE_E0002_DATA_AUTH, STORAGE_E0002_HUB_IDENTITY])
@@ -989,9 +1000,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       void checkAndHotReloadFromStealthConsole();
       const verifyQuery = msg.verify ? "?verify=1" : "";
-      const [planes, detectedProfile, remote, stored] = await Promise.all([
-        getStoredAuthPlanes({ refresh: true }),
-        resolveActiveStealthProfile(sender, { force: Boolean(msg.verify) }),
+      const detectedProfile = await resolveActiveStealthProfile(sender, {
+        force: Boolean(msg.verify || msg.probeNonce),
+        probeNonce: msg.probeNonce || "",
+      });
+      const [planes, remote, stored] = await Promise.all([
+        getStoredAuthPlanes({ refresh: true, sender, knownProfileCode: detectedProfile?.code || "" }),
         fetchP0002Json(`/api/stealth/captcha/config${verifyQuery}`, { timeoutMs: 8000 }),
         chrome.storage.local.get(null),
       ]);
@@ -1899,15 +1913,21 @@ async function resolveVaultAssistForTab({
   forceRefresh = false,
   sender = null,
 } = {}) {
-  const [planes, detectedProfile] = await Promise.all([
-    getStoredAuthPlanes({ refresh: true }),
-    resolveActiveStealthProfile(sender, { browserHint, probeNonce, force: Boolean(forceRefresh) }),
-  ]);
+  const detectedProfile = await resolveActiveStealthProfile(sender, {
+    browserHint,
+    probeNonce,
+    force: Boolean(forceRefresh || probeNonce),
+  });
+  const profileCode = normalizeProfileCode(detectedProfile?.code || "");
+  const planes = await getStoredAuthPlanes({
+    refresh: true,
+    sender,
+    knownProfileCode: profileCode,
+  });
   void checkAndHotReloadFromStealthConsole();
 
   const serviceSpec = (url ? detectServiceFromUrl(url) : null) || findServiceSpecByName(service || "Cursor");
   const canonicalService = serviceSpec?.service || String(service || "Vault");
-  const profileCode = normalizeProfileCode(detectedProfile?.code || "");
 
   if (!planes.sessionReady || !planes.dataAuth?.access_token) {
     return {
@@ -1959,7 +1979,7 @@ async function resolveVaultAssistForTab({
 
     // Query 1: All rows bound to the currently open P0003 profile (`browser` exact match, padded or unpadded)
     const profileVariants = profileCode
-      ? [...new Set([profileCode, String(Number(profileCode)), `#${profileCode}`])]
+      ? [...new Set([profileCode, String(Number(profileCode)), `#${profileCode}`, `#${Number(profileCode)}`])]
       : [];
     const profileInClause = profileVariants.map((v) => `"${v}"`).join(",");
 
@@ -2090,8 +2110,32 @@ async function resolveVaultAssistForTab({
       mapVaultRowToAssistAccount(r, { mailPwByEmail, gmailMasterOnProfile, serviceSpec }),
     );
 
+    const preferredServices = Array.isArray(serviceSpec?.preferredServices)
+      ? serviceSpec.preferredServices.map((s) => String(s || "").trim().toLowerCase()).filter(Boolean)
+      : [canonicalService.toLowerCase()];
+    const pickPreferredAccount = (rowsList) => {
+      if (!Array.isArray(rowsList) || rowsList.length === 0) return null;
+      for (const prefSvc of preferredServices) {
+        const hitActive = rowsList.find(
+          (a) => a.service.toLowerCase() === prefSvc && a.status === "active" && (a.password || a.hasTotp),
+        );
+        if (hitActive) return hitActive;
+        const hitAny = rowsList.find((a) => a.service.toLowerCase() === prefSvc);
+        if (hitAny) return hitAny;
+      }
+      return (
+        rowsList.find((a) => a.status === "active" && (a.password || a.hasTotp)) ||
+        rowsList[0]
+      );
+    };
+
+    const preferredProfileMatch = pickPreferredAccount(
+      matchedOnProfile.map((r) => ({ ...r, service: String(r?.service || "") })),
+    );
     const effectiveServiceName =
-      matchedOnProfile[0]?.service || (serviceSpec?.isKnownCatalog ? canonicalService : mappedAccounts[0]?.service || canonicalService);
+      preferredProfileMatch?.service ||
+      matchedOnProfile[0]?.service ||
+      (serviceSpec?.isKnownCatalog ? canonicalService : mappedAccounts[0]?.service || canonicalService);
 
     // Zero-Select Auto-Match Resolution Order:
     // 1. Explicit URL hint (`?e0002_email=...`)
@@ -2122,14 +2166,11 @@ async function resolveVaultAssistForTab({
         if (savedEntry?.accountId) {
           activeAccount = profileMatches.find((a) => a.id === savedEntry.accountId) || null;
         }
-        if (!activeAccount && savedEntry?.email) {
+        if (!activeAccount && savedEntry?.email && (!savedEntry.browser || savedEntry.browser === profileCode)) {
           activeAccount = profileMatches.find((a) => a.accountLower === savedEntry.email) || null;
         }
         if (!activeAccount) {
-          activeAccount =
-            profileMatches.find((a) => a.service.toLowerCase() === canonicalService.toLowerCase() && a.password) ||
-            profileMatches.find((a) => a.status === "active" && (a.password || a.hasTotp)) ||
-            profileMatches[0];
+          activeAccount = pickPreferredAccount(profileMatches);
         }
         autoMatchReason = "profile_exact";
       }
@@ -2185,14 +2226,16 @@ async function resolveVaultAssistForTab({
       activeAccount: activeAccountOut,
       accounts: safeList,
     };
-    vaultAssistSwrCache.set(swrKey, {
-      ts: Date.now(),
-      payload: payloadOut,
-      activeSecret: activeAccount?.secret || "",
-    });
-    if (vaultAssistSwrCache.size > 40) {
-      const oldestKey = vaultAssistSwrCache.keys().next().value;
-      if (oldestKey) vaultAssistSwrCache.delete(oldestKey);
+    if (profileCode && !detectedProfile?.stale && !detectedProfile?.ambiguous) {
+      vaultAssistSwrCache.set(swrKey, {
+        ts: Date.now(),
+        payload: payloadOut,
+        activeSecret: activeAccount?.secret || "",
+      });
+      if (vaultAssistSwrCache.size > 40) {
+        const oldestKey = vaultAssistSwrCache.keys().next().value;
+        if (oldestKey) vaultAssistSwrCache.delete(oldestKey);
+      }
     }
     return payloadOut;
   } catch (err) {
@@ -2691,9 +2734,9 @@ async function upsertVaultCredentialToDatabox(msg = {}) {
     }
 
     // Insert brand-new `(Service, Account, Profile #XXXX)` row for this signed-in user
+    // Note: `row_scope` & `stealth_status` are GENERATED ALWAYS columns in Postgres — never include them in INSERT/PATCH.
     const insertBody = {
       user_id: dataAuth.user_id,
-      row_scope: rowScope,
       service,
       account,
       password: password || "",
@@ -2863,10 +2906,11 @@ async function syncServiceSessionToDatabox(msg = {}) {
       }
     }
 
+    // Note: `stealth_status` & `row_scope` are GENERATED ALWAYS columns in `public.twofa_accounts` —
+    // update `stealth_snapshot.status` instead and never write generated columns directly.
     const patchBody = {
       ...(shouldUpdatePw ? { password: verifiedPw } : {}),
       status: quotaBuilt.accountDeactivated ? "disable" : "active",
-      stealth_status: quotaBuilt.accountDeactivated ? "challenged" : "logged_in",
       ...planFields,
       ...(quotaBuilt.hasQuotaTelemetry
         ? {
@@ -2888,7 +2932,13 @@ async function syncServiceSessionToDatabox(msg = {}) {
       { timeoutMs: 5000 },
     );
     if (!patchRes.ok) {
-      return { ok: false, error: `databox_patch_http_${patchRes.status}` };
+      const errDetail = patchRes.data?.message || patchRes.data?.hint || patchRes.data?.error || "";
+      return {
+        ok: false,
+        error: errDetail
+          ? `databox_patch_http_${patchRes.status}: ${errDetail}`
+          : `databox_patch_http_${patchRes.status}`,
+      };
     }
     return {
       ok: true,

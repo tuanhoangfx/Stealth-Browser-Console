@@ -1,5 +1,85 @@
 # Changelog
 
+## 2026-12-28 - Export maybeScheduleClosedSwAutoRepair + pack E0001 v1.2.95 & E0002 v0.1.72 ASAR
+
+- Version: `9.2.727`
+- Timestamp: 2026-12-28 18:48 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add cooldown unit test for maybeScheduleClosedSwAutoRepair, bundle E0001 v1.2.95 + E0002 v0.1.72 into ASAR, and build fresh P0003 NSIS installer
+
+### Verification
+
+- extension-sw-health.test.cjs 5/5 PASS + release-desktop.ps1
+
+---
+## 2026-12-28 - Periodic & health-check auto-repair for closed MV3 SWs
+
+- Version: `9.2.726`
+- Timestamp: 2026-12-28 18:12 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Auto-repair poisoned closed profile SWs on Desktop boot (45s/30m) and cooldown-gated inside getExtensionsStatus
+
+### Verification
+
+- extension-sw-health.test.cjs 4/4 PASS
+
+---
+## 2026-12-28 - Pass explicit versionReleaseNotesCode on StealthListChromeHeader
+
+- Version: `9.2.725`
+- Timestamp: 2026-12-28 18:12 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Defaulted versionReleaseNotesCode=P0003 on StealthListChromeHeader to pass hub-version-meta-gate across all 14 hub tools.
+
+### Verification
+
+- hub-version-meta-gate P0003 + verify-agent-docs-skills-ssot + tsc --noEmit + vitest 3/3
+
+---
+## 2026-12-28 - Switch release-notes.json import to virtual:hub-release-notes
+
+- Version: `9.2.724`
+- Timestamp: 2026-12-28 17:29 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Served public/release-notes.json through hubAppVersionPlugin virtual:hub-release-notes to eliminate Vite public-asset import warnings.
+
+### Verification
+
+- tsc --noEmit clean
+
+---
+## 2026-12-28 - Move Farm ticker to center header and drop Exe lag badge
+
+- Version: `9.2.723`
+- Timestamp: 2026-12-28 16:09 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Move StealthGlobalFarmTicker from StealthTabHeaderActions into StealthListChromeHeader center statusSlot beside CPU/RAM and suppress binaryVersionLag Exe badge on StealthStagedAsarChip.
+
+### Verification
+
+- vitest (58/58 files, 241 tests), typecheck, test:fast, lint, ui-render-smoke
+
+---
 ## 2026-12-26 - Lock live_wrong_password above restricted codes & cascade hot-reload
 
 - Version: `9.2.722`

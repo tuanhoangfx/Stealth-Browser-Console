@@ -68,7 +68,31 @@
   }
 
   function fieldHint(el) {
-    return `${el.name || ""} ${el.id || ""} ${el.placeholder || ""} ${el.autocomplete || ""} ${el.getAttribute("aria-label") || ""}`.toLowerCase();
+    if (!el) return "";
+    let labelText = "";
+    try {
+      if (el.id) {
+        const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+        if (lbl) labelText = lbl.textContent || "";
+      }
+      if (!labelText) {
+        const wrapLabel = el.closest?.("label");
+        if (wrapLabel) labelText = wrapLabel.textContent || "";
+      }
+      const labelledBy = el.getAttribute?.("aria-labelledby");
+      if (!labelText && labelledBy) {
+        labelText = labelledBy
+          .split(/\s+/)
+          .map((id) => document.getElementById(id)?.textContent || "")
+          .join(" ");
+      }
+    } catch {
+      /* ignore */
+    }
+    return `${el.name || ""} ${el.id || ""} ${el.placeholder || ""} ${el.autocomplete || ""} ${el.getAttribute?.("aria-label") || ""} ${el.getAttribute?.("data-testid") || ""} ${labelText}`
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
   }
 
   let kalodataTabSwitchKey = "";
@@ -154,10 +178,143 @@
     return { switched: false };
   }
 
+  const STRICT_NON_AUTH_FIELD_RE =
+    /(?:\b(?:search|query|filter|promo|coupon|code|otp|totp|verification|pin|invitee?|invited|invitation|recipient|collaborator|teammate|attendee|participant|assignee|cc|bcc|reply[-_\s]?to|newsletter|waitlist|unsubscribe|referral|payee|beneficiary|mời|người\s*nhận|chia\s*sẻ)\b|\b(?:invite|shared?[-_\s]?(?:with|to|email)|send[-_\s]?to|add[-_\s-]?(?:people|person|user|member|email|friend|family|collaborator|seat)|family[-_\s]?member)\b|người\s*được\s*mời|nhập\s*email\s*muốn\s*mời)/i;
+
+  const CONTEXTUAL_NON_AUTH_FIELD_RE =
+    /\b(?:member|family|guest|share|support|ticket|feedback|contact|subscribe|gift|transfer|seat|friend|owner|billing|invoice|notification|thành\s*viên|gia\s*đình|liên\s*hệ)\b/i;
+
+  const NON_AUTH_CONTAINER_RE =
+    /(?:\binvit(?:e|ing|ation|ed)\b|\bsend\s+invit(?:e|ation)s?\b|\badd\s+(?:a\s+)?(?:family\s+)?members?\b|\badd\s+people\b|\binvite\s+(?:people|members?|friends?|users?|team|family|to\s+your)\b|\bshare\s+(?:with|this|access|link)\b|\bcollaborators?\b|\bteammates?\b|\bfamily\s+group\b|\bremove\s+member\b|\btransfer\s+ownership\b|\bchange\s+(?:your\s+)?(?:recovery\s+)?email\b|\bupdate\s+(?:your\s+)?email\b|\badd\s+(?:a\s+)?(?:recovery\s+|secondary\s+|backup\s+)?email\b|\bcontact\s+(?:us|support)\b|\bsubmit\s+(?:a\s+)?ticket\b|\bsubscribe\s+to\b|\bnewsletter\b|\bwaitlist\b|\bunsubscribe\b|\byour\s+family\s+on\s+google\b|\bpersonal\s+info\b|\bmời\s+(?:thành\s*viên|người|tham\s*gia|bạn\s*bè|vào\s*nhóm|email)\b|\bgửi\s+lời\s+mời\b|\bthêm\s+(?:thành\s*viên|người)\b|\bnhóm\s+gia\s*đình\b|\bchia\s*sẻ\s+(?:với|quyền)\b|\bthông\s*tin\s+cá\s*nhân\b)/i;
+
+  const EXPLICIT_AUTH_CONTEXT_RE =
+    /\b(?:sign\s*in|log\s*in|sign\s*up|log\s*in\s+or\s+sign\s*up|create\s+(?:an?\s+)?account|welcome\s*back|get\s*started|continue\s+with\s+(?:google|microsoft|apple|email)|enter\s+your\s+email\s+to\s+(?:continue|sign\s*in|log\s*in)|đăng\s*nhập|đăng\s*ký)\b/i;
+
+  const NON_AUTH_SETTINGS_PATH_RE =
+    /\/(?:invite|invitations|family|families|members|people|team|settings|billing|personal-info|personal_info|support|contact|newsletter|share)(?:\/|$)/i;
+
+  function findSameContainerPassword(el) {
+    const scope = el?.closest?.('[role="dialog"], [aria-modal="true"], dialog, form');
+    if (scope) {
+      return Array.from(scope.querySelectorAll('input[type="password"]')).find(
+        (pw) => isVisible(pw) && !pw.disabled && !pw.readOnly && !pw.closest(`#${HUD_ID}`),
+      ) || null;
+    }
+    return findPasswordInput();
+  }
+
+  function isNonAuthContainerContext(el, { hasSiblingPassword = false } = {}) {
+    if (!el) return true;
+    const dialogOrForm =
+      el.closest?.('[role="dialog"], [aria-modal="true"], dialog') ||
+      el.closest?.("form") ||
+      null;
+    const section = dialogOrForm || el.closest?.("main, section, article") || null;
+    if (!section) return false;
+    const headingsText = Array.from(
+      section.querySelectorAll('h1, h2, h3, h4, [role="heading"], [data-testid*="title" i]'),
+    )
+      .map((h) => String(h.innerText || h.textContent || "").trim())
+      .join(" ");
+    const buttonsText = dialogOrForm
+      ? Array.from(dialogOrForm.querySelectorAll('button, [role="button"], input[type="submit"]'))
+          .map((b) => String(b.innerText || b.value || b.getAttribute?.("aria-label") || "").trim())
+          .join(" ")
+      : "";
+    const inspectText = dialogOrForm
+      ? `${headingsText} ${buttonsText} ${String(dialogOrForm.innerText || "").slice(0, 900)}`
+      : headingsText;
+    if (!NON_AUTH_CONTAINER_RE.test(inspectText)) return false;
+    // Allow explicit login-with-password gates (e.g. "Sign in to accept team invitation") unless button itself sends an invite
+    const isSendInviteAction =
+      /\b(?:send\s+invit(?:e|ation)|invite\s+member|add\s+member|share\s+(?:access|file|doc)|gửi\s+lời\s+mời|mời\s+thành\s*viên)\b/i.test(
+        `${headingsText} ${buttonsText}`,
+      );
+    if (isSendInviteAction) return true;
+    if (hasSiblingPassword && EXPLICIT_AUTH_CONTEXT_RE.test(`${headingsText} ${buttonsText}`)) {
+      return false;
+    }
+    return true;
+  }
+
+  function isNonAuthIdentifierField(el, { hasSiblingPassword = false } = {}) {
+    if (!el) return true;
+    const hint = fieldHint(el);
+    if (STRICT_NON_AUTH_FIELD_RE.test(hint)) return true;
+    if (!hasSiblingPassword && CONTEXTUAL_NON_AUTH_FIELD_RE.test(hint)) return true;
+    if (isNonAuthContainerContext(el, { hasSiblingPassword })) return true;
+    return false;
+  }
+
+  function canAutoFillIdentifierOnCurrentScreen(idInp, { pwInp = null } = {}) {
+    if (!idInp) return false;
+    if (host === "accounts.google.com") return true;
+    const scopedPw = pwInp || findSameContainerPassword(idInp);
+    const sameContainerPw = Boolean(
+      scopedPw &&
+        (() => {
+          const idScope = idInp.closest?.('[role="dialog"], [aria-modal="true"], dialog, form');
+          if (!idScope) return true;
+          return (
+            idScope.contains(scopedPw) ||
+            scopedPw.closest?.('[role="dialog"], [aria-modal="true"], dialog, form') === idScope
+          );
+        })(),
+    );
+    if (isNonAuthIdentifierField(idInp, { hasSiblingPassword: sameContainerPw })) return false;
+    if (sameContainerPw) return true;
+
+    const pathname = String(window.location.pathname || "/");
+    if (NON_AUTH_SETTINGS_PATH_RE.test(pathname) && !platform.isDedicatedAuthHost) {
+      const explicitAuthScope = idInp.closest?.('[role="dialog"], [aria-modal="true"], dialog, form');
+      const scopeText = explicitAuthScope ? String(explicitAuthScope.innerText || "").slice(0, 900) : "";
+      return Boolean(explicitAuthScope && EXPLICIT_AUTH_CONTEXT_RE.test(scopeText));
+    }
+    if (platform.isDedicatedAuthHost) return true;
+    if (
+      platform.isAuthRoute ||
+      /\/(?:login|sign-in|signin|sign-up|signup|register|auth|oauth|sso|verify|two-factor|two_step_verification|2fa|checkpoint|challenge)(?:\/|$)/i.test(
+        pathname,
+      )
+    ) {
+      return true;
+    }
+
+    const explicitScope = idInp.closest?.('[role="dialog"], [aria-modal="true"], dialog, form');
+    if (explicitScope) {
+      return EXPLICIT_AUTH_CONTEXT_RE.test(String(explicitScope.innerText || "").slice(0, 1000));
+    }
+    const isAuthed = Boolean(platform.isAuthedSurface?.(host, pathname));
+    if (isAuthed) return false;
+
+    const stage = idInp.closest?.("main, section");
+    return Boolean(stage && EXPLICIT_AUTH_CONTEXT_RE.test(String(stage.innerText || "").slice(0, 1000)));
+  }
+
+  function isAutoFillEligiblePasswordInput(pwInp) {
+    if (!pwInp) return false;
+    const pathname = String(window.location.pathname || "/");
+    const isAuthed = Boolean(platform.isAuthedSurface?.(host, pathname)) && !platform.isAuthRoute;
+    if (!isAuthed) return true;
+    const ac = String(pwInp.getAttribute?.("autocomplete") || "").toLowerCase();
+    const hint = fieldHint(pwInp);
+    // On authenticated settings screens, do not overwrite a "New password / Confirm password" field with the old password
+    if (
+      ac === "new-password" ||
+      /\b(?:new[-_\s]?password|confirm[-_\s]?(?:new[-_\s]?)?password|repeat[-_\s]?password|mật\s*khẩu\s*mới|nhập\s*lại\s*mật\s*khẩu)\b/i.test(
+        hint,
+      )
+    ) {
+      return false;
+    }
+    return !isNonAuthContainerContext(pwInp, { hasSiblingPassword: true });
+  }
+
   function findIdentifierInput() {
     const isKalodataEmailPref =
       platform.service === "Kalodata" &&
       String(activeAccount?.account || "").includes("@");
+    const hasPwOnPage = Boolean(findPasswordInput());
     const selectors = [
       'input[type="email"]',
       'input[name="email"]',
@@ -178,7 +335,7 @@
       );
       for (const el of candidates) {
         const hint = fieldHint(el);
-        if (/\b(?:search|query|filter|promo|coupon|code|otp|totp|verification|pin)\b/i.test(hint)) continue;
+        if (isNonAuthIdentifierField(el, { hasSiblingPassword: hasPwOnPage })) continue;
         if (isKalodataEmailPref && /\bphone\b/i.test(hint) && !/\bemail\b/i.test(hint)) continue;
         if (sel === 'input[type="text"]' || sel === "input:not([type])") {
           if (!/\b(?:email|mail|user|login|phone|account|identifier|uid)\b/i.test(hint)) continue;
@@ -199,12 +356,19 @@
     const all = Array.from(document.querySelectorAll("input")).filter(
       (el) => isVisible(el) && !el.disabled && !el.readOnly && !el.closest(`#${HUD_ID}`) && el.type !== "password" && el.type !== "hidden",
     );
-    const multi = all.filter(
-      (el) => Number(el.maxLength) === 1 || (el.getAttribute("inputmode") === "numeric" && el.clientWidth < 72),
-    );
+    const multi = all.filter((el) => {
+      const hint = fieldHint(el);
+      if (/\b(?:invite|member|seat|qty|quantity|amount|birthday|birth|card|cvc|cvv|postal|zip)\b/i.test(hint)) {
+        return false;
+      }
+      return Number(el.maxLength) === 1 || (el.getAttribute("inputmode") === "numeric" && el.clientWidth < 72);
+    });
     if (multi.length >= 6) return { mode: "multi", els: multi.slice(0, 6) };
     const single = all.find((el) => {
       const hint = fieldHint(el);
+      if (/\b(?:invite|member|seat|qty|quantity|amount|birthday|birth|card|cvc|cvv|postal|zip|promo|coupon|referral|country)\b/i.test(hint)) {
+        return false;
+      }
       return (
         el.autocomplete === "one-time-code" ||
         /^(?:approvals_code|totppin|app_otp|otp|otc)$/i.test(el.name || "") ||
@@ -216,16 +380,12 @@
   }
 
   function hasAuthDomForm() {
-    if (findPasswordInput() || findOtpInputs()) return true;
-    const p = String(window.location.pathname || "/");
-    if (/\/(?:login|sign-in|signin|sign-up|signup|auth|verify|two-factor|two_step_verification|2fa|checkpoint|challenge)/i.test(p)) {
-      return Boolean(findIdentifierInput());
-    }
+    const pwInp = findPasswordInput();
+    if (pwInp && isAutoFillEligiblePasswordInput(pwInp)) return true;
+    if (findOtpInputs()) return true;
     const idInp = findIdentifierInput();
     if (!idInp) return false;
-    const formOrCard = idInp.closest('form, [role="dialog"], main, section') || document.body;
-    const txt = String(formOrCard?.innerText || "").slice(0, 1200);
-    return /\b(?:sign\s*in|log\s*in|continue\s*with|đăng\s*nhập|verify|welcome\s*back)\b/i.test(txt);
+    return canAutoFillIdentifierOnCurrentScreen(idInp, { pwInp: null });
   }
 
   function resolveLocalPlatformSpec() {
@@ -280,13 +440,15 @@
     if (
       bodyText.includes("before continuing, we need to be sure you are human") ||
       bodyText.includes("verify you are human") ||
-      bodyText.includes("complete the verification challenge")
+      bodyText.includes("complete the verification challenge") ||
+      bodyText.includes("xác nhận bạn không phải là rô-bốt") ||
+      bodyText.includes("i'm not a robot")
     ) {
       return true;
     }
     return Boolean(
       document.querySelector(
-        'iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha.com"], iframe[src*="recaptcha"], iframe[src*="arkoselabs.com"], iframe[src*="funcaptcha.com"]',
+        'iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha.com"], iframe[src*="recaptcha"], iframe[src*="arkoselabs.com"], iframe[src*="funcaptcha.com"], .g-recaptcha',
       ),
     );
   }
@@ -397,6 +559,8 @@
   let lastVerifiedPwSource = "";
   let didAutoDashboardSync = false;
   let autoFillEnabled = true;
+  const STORAGE_AUTOFILL_PAUSE_UNTIL = "e0002_autofill_pause_until_v1";
+  const AUTOFILL_PAUSE_DURATION_MS = 5 * 60_000;
   let autoAdvancedEmailKey = "";
   let autoAdvancedPasswordKey = "";
   let autoTriedGoogleBackupPw = false;
@@ -406,6 +570,7 @@
   let autoSubmittedTotpKey = "";
   let autoFilledTotpKey = "";
   let autoPolledEmailOtpKey = "";
+  let waitingManualGoogleGate = false;
   let autoOtpRetryTimer = null;
   let refreshInFlight = false;
   let assistRetryCount = 0;
@@ -886,6 +1051,7 @@
             <div id="e0002-cur-status" class="e0002-v2-status" style="margin-top:0;flex:1;min-width:0;">
               Resolving active P0003 profile &amp; P0020 credentials...
             </div>
+            <button type="button" id="e0002-cur-pause-btn" class="e0002-btn e0002-btn--xs" style="height:27px;padding:0 7px;flex-shrink:0;white-space:nowrap;" aria-pressed="false" title="Pause E0002 auto-fill on this tab for 5 minutes">Pause 5m</button>
             <button type="button" id="e0002-cur-reload-tab-btn" class="e0002-btn e0002-btn--xs e0002-btn--amber" style="height:27px;padding:0 8px;flex-shrink:0;white-space:nowrap;" hidden title="Reload this tab to reconnect updated E0002 Extension">Reload Page</button>
           </div>
         </div>
@@ -1017,11 +1183,66 @@
       captureSaveBtn: qHud("#e0002-cur-capture-save"),
       captureDismissBtn: qHud("#e0002-cur-capture-dismiss"),
       status: qHud("#e0002-cur-status"),
+      pauseBtn: qHud("#e0002-cur-pause-btn"),
       reloadTabBtn: qHud("#e0002-cur-reload-tab-btn"),
     };
 
     wireHudEvents();
+    renderAutoFillPauseControl();
     syncHudCollapseAndGate();
+  }
+
+  function getAutoFillPauseRemainingMs() {
+    try {
+      const raw = Number(sessionStorage.getItem(STORAGE_AUTOFILL_PAUSE_UNTIL) || 0);
+      if (Number.isFinite(raw) && raw > Date.now()) {
+        return raw - Date.now();
+      }
+      if (raw) sessionStorage.removeItem(STORAGE_AUTOFILL_PAUSE_UNTIL);
+    } catch {
+      /* ignore */
+    }
+    return 0;
+  }
+
+  function isAutoFillPausedForTab() {
+    return !autoFillEnabled || getAutoFillPauseRemainingMs() > 0;
+  }
+
+  function renderAutoFillPauseControl() {
+    if (!els.pauseBtn) return;
+    const remMs = getAutoFillPauseRemainingMs();
+    const paused = !autoFillEnabled || remMs > 0;
+    const mins = remMs > 0 ? Math.max(1, Math.ceil(remMs / 60_000)) : 0;
+    els.pauseBtn.textContent = paused ? (mins > 0 ? `Paused ${mins}m` : "Paused") : "Pause 5m";
+    els.pauseBtn.classList.toggle("e0002-btn--amber", paused);
+    els.pauseBtn.setAttribute("aria-pressed", paused ? "true" : "false");
+    els.pauseBtn.title = paused
+      ? `Auto-fill paused on this tab (${mins > 0 ? `${mins}m left` : "manual"}) — click to resume`
+      : "Pause E0002 auto-fill on this tab for 5 minutes";
+  }
+
+  function toggleAutoFillPause5m() {
+    if (isAutoFillPausedForTab()) {
+      autoFillEnabled = true;
+      try {
+        sessionStorage.removeItem(STORAGE_AUTOFILL_PAUSE_UNTIL);
+      } catch {
+        /* ignore */
+      }
+      renderAutoFillPauseControl();
+      setStatus("Auto-fill resumed for this tab.", "ok");
+      autoAssistCurrentScreen();
+      return;
+    }
+    try {
+      sessionStorage.setItem(STORAGE_AUTOFILL_PAUSE_UNTIL, String(Date.now() + AUTOFILL_PAUSE_DURATION_MS));
+    } catch {
+      autoFillEnabled = false;
+    }
+    clearTimeout(autoOtpRetryTimer);
+    renderAutoFillPauseControl();
+    setStatus("Auto-fill paused for 5m on this tab — click Paused to resume.", "warn");
   }
 
   function setStatus(text, tone = "muted") {
@@ -1400,7 +1621,7 @@
     }
     const idInp = findIdentifierInput();
     if (!idInp) {
-      setStatus("Account/Email input is not visible on this screen.", "warn");
+      setStatus("No login account/email field detected (invite & non-login inputs are left blank).", "warn");
       return false;
     }
     setNativeInputValue(idInp, idValue);
@@ -1651,7 +1872,7 @@
     );
   }
 
-  function sendSessionSyncPayload(payload) {
+  function sendSessionSyncPayload(payload, { manual = false } = {}) {
     return new Promise((resolve) => {
       chrome.runtime.sendMessage(
         {
@@ -1675,7 +1896,10 @@
             return;
           }
           if (!resp?.ok) {
-            setStatus(resp?.error || "Failed to sync session to P0020.", "err");
+            setStatus(
+              resp?.error || "Failed to sync session to P0020.",
+              manual ? "err" : "warn",
+            );
             resolve(false);
             return;
           }
@@ -1714,7 +1938,7 @@
         return false;
       }
       setStatus(`Syncing ${liveEmail} (${usage.membershipType}) to P0020...`, "muted");
-      return sendSessionSyncPayload({ email: liveEmail, me, usage });
+      return sendSessionSyncPayload({ email: liveEmail, me, usage }, { manual });
     }
 
     if (svc === "Grok") {
@@ -1758,12 +1982,15 @@
         return false;
       }
       setStatus(`Syncing Grok ${liveEmail || activeAccount?.account} to P0020...`, "muted");
-      const ok = await sendSessionSyncPayload({
-        email: liveEmail,
-        subscriptions,
-        rateLimits,
-        domPlanHint,
-      });
+      const ok = await sendSessionSyncPayload(
+        {
+          email: liveEmail,
+          subscriptions,
+          rateLimits,
+          domPlanHint,
+        },
+        { manual },
+      );
       if (ok && !manual && !captureBarVisible && !checkoutDrawerOpen && !isCheckoutSurface() && platform.compactOnAuthedChat?.(host, window.location.pathname)) {
         setHudCollapsed(true);
       }
@@ -1789,11 +2016,14 @@
       }).catch(() => null);
       const accountsCheck = checkRes?.ok ? await checkRes.json().catch(() => null) : null;
       setStatus(`Syncing ChatGPT ${liveEmail || activeAccount?.account} Plan & Expiry to P0020...`, "muted");
-      const ok = await sendSessionSyncPayload({
-        email: liveEmail,
-        session: { user: session?.user || null },
-        accountsCheck,
-      });
+      const ok = await sendSessionSyncPayload(
+        {
+          email: liveEmail,
+          session: { user: session?.user || null },
+          accountsCheck,
+        },
+        { manual },
+      );
       if (ok && !manual && !captureBarVisible && !checkoutDrawerOpen && !isCheckoutSurface() && platform.compactOnAuthedChat?.(host, window.location.pathname)) {
         setHudCollapsed(true);
       }
@@ -1825,11 +2055,14 @@
         return false;
       }
       setStatus(`Syncing Claude ${liveEmail || activeAccount?.account} Plan & Tier to P0020...`, "muted");
-      const ok = await sendSessionSyncPayload({
-        email: liveEmail,
-        organizations,
-        bootstrap: bootstrap ? { account: { email_address: bootEmail } } : null,
-      });
+      const ok = await sendSessionSyncPayload(
+        {
+          email: liveEmail,
+          organizations,
+          bootstrap: bootstrap ? { account: { email_address: bootEmail } } : null,
+        },
+        { manual },
+      );
       if (ok && !manual && !captureBarVisible && !checkoutDrawerOpen && !isCheckoutSurface() && platform.compactOnAuthedChat?.(host, window.location.pathname)) {
         setHudCollapsed(true);
       }
@@ -1856,12 +2089,15 @@
       const liveEmail = String(fb.email || user?.email || activeAccount?.account || "").trim().toLowerCase();
       if (!liveEmail) return false;
       setStatus(`Syncing ElevenLabs ${liveEmail} (${subscription.tier || "free"}) to P0020...`, "muted");
-      return sendSessionSyncPayload({
-        email: liveEmail,
-        user,
-        subscription,
-        refreshToken: fb.refreshToken || "",
-      });
+      return sendSessionSyncPayload(
+        {
+          email: liveEmail,
+          user,
+          subscription,
+          refreshToken: fb.refreshToken || "",
+        },
+        { manual },
+      );
     }
 
     if (/^(?:CapCut|Canva|HeyGen|Runway|Kling|Suno|Perplexity)$/i.test(svc)) {
@@ -1877,10 +2113,13 @@
         return false;
       }
       setStatus(`Syncing ${svc} ${liveEmail || activeAccount?.account} Plan & Credits to P0020...`, "muted");
-      const ok = await sendSessionSyncPayload({
-        email: liveEmail,
-        mediaQuota: mediaProbe.mediaQuota,
-      });
+      const ok = await sendSessionSyncPayload(
+        {
+          email: liveEmail,
+          mediaQuota: mediaProbe.mediaQuota,
+        },
+        { manual },
+      );
       if (ok && !manual && !captureBarVisible && !checkoutDrawerOpen && !isCheckoutSurface() && platform.compactOnAuthedChat?.(host, window.location.pathname)) {
         setHudCollapsed(true);
       }
@@ -1892,7 +2131,7 @@
         if (manual) setStatus("Open myaccount.google.com or one.google.com after sign-in to sync P0020.", "warn");
         return false;
       }
-      if (platform.isAuthRoute) return false;
+      if (platform.isAuthRoute || findIdentifierInput() || findPasswordInput()) return false;
       const bodyTextSample = String(document.body?.innerText || "").slice(0, 3200);
       if (/\b(?:sign in|đăng nhập)\b/i.test(bodyTextSample.slice(0, 400)) && !bodyTextSample.toLowerCase().includes(activeAccount?.accountLower || "@gmail.com")) {
         if (manual) setStatus("Google session not authenticated yet.", "warn");
@@ -1905,11 +2144,14 @@
         return false;
       }
       setStatus(`Syncing Google ${liveEmail || activeAccount?.account} (${quotaMatch ? quotaMatch[1] : "Logged In"}) -> P0020...`, "muted");
-      return sendSessionSyncPayload({
-        email: liveEmail,
-        genericSessionSync: true,
-        ...(quotaMatch ? { domPlanHint: quotaMatch[1] } : {}),
-      });
+      return sendSessionSyncPayload(
+        {
+          email: liveEmail,
+          genericSessionSync: true,
+          ...(quotaMatch ? { domPlanHint: quotaMatch[1] } : {}),
+        },
+        { manual },
+      );
     }
 
     // Generic authenticated session + API/Graph/P0020 Quota-Probe (:5198) Plan & Health check
@@ -2542,11 +2784,21 @@
     if (host !== "accounts.google.com" || !activeAccount) return false;
     // Strict safety invariant: NEVER solve, click through, or automate CAPTCHA/Device/QR challenges.
     if (hasGoogleHumanVerificationGate()) {
+      waitingManualGoogleGate = true;
+      if (!railTabUserToggled && !hudCollapsed) {
+        setActiveRailTab("vault", { expand: true });
+      }
       setStatus(
-        "Human verification required (CAPTCHA/Device/QR) — complete manually in visible browser; E0002 will auto-sync after login.",
+        "Human verification required (CAPTCHA/Device/QR) — complete manually in visible browser; E0002 will resume Password/2FA after you finish.",
         "warn",
       );
       return true;
+    }
+    if (waitingManualGoogleGate) {
+      waitingManualGoogleGate = false;
+      autoAdvancedPasswordKey = "";
+      autoFilledTotpKey = "";
+      autoSubmittedTotpKey = "";
     }
 
     // 1. Account Chooser tile click
@@ -2684,7 +2936,8 @@
   }
 
   function autoAssistCurrentScreen() {
-    if (!hudMounted || authRequiredState || !autoFillEnabled) return;
+    if (!hudMounted || authRequiredState) return;
+    renderAutoFillPauseControl();
     // 0. Automatic Deactivated / Banned / Appeal / Past-Due Banner + API/Graph Cross-Check
     if (activeAccount?.id || activeAccount?.account) {
       const faultSnippet = detectVisibleFaultSnippetOnPage();
@@ -2700,6 +2953,13 @@
     // 4. Authenticated dashboard auto-sync (even when activeAccount is resolved by live session email)
     if (platform.isAuthedSurface(host, String(window.location.pathname || "/")) && !didAutoDashboardSync) {
       void syncCurrentDashboardSession({ manual: false });
+    }
+
+    if (isAutoFillPausedForTab()) {
+      const remMs = getAutoFillPauseRemainingMs();
+      const mins = remMs > 0 ? Math.max(1, Math.ceil(remMs / 60_000)) : 5;
+      setStatus(`Auto-fill paused (${mins}m left on this tab) — click Paused to resume.`, "warn");
+      return;
     }
 
     if (!activeAccount) {
@@ -2737,8 +2997,8 @@
     }
 
     // 1. Both Identifier + Password visible on 1-step login page (Facebook, GitHub, Discord, ElevenLabs, TikTok, etc.)
-    if (pwInp) {
-      if (idInp && !String(idInp.value || "").trim()) {
+    if (pwInp && isAutoFillEligiblePasswordInput(pwInp)) {
+      if (idInp && !String(idInp.value || "").trim() && canAutoFillIdentifierOnCurrentScreen(idInp, { pwInp })) {
         applyFillIdentifier(false);
       }
       if (!String(pwInp.value || "").trim() && activeAccount.password) {
@@ -2749,8 +3009,8 @@
       return;
     }
 
-    // 2. 2-step Identifier-first screen (Grok accounts.x.ai, Cursor, Google, Microsoft, ChatGPT, Claude, etc.)
-    if (idInp) {
+    // 2. 2-step Identifier-first screen (ONLY on verified login/signup/auth forms — never invite/share/settings modals)
+    if (idInp && canAutoFillIdentifierOnCurrentScreen(idInp, { pwInp: null })) {
       if (!String(idInp.value || "").trim()) {
         applyFillIdentifier(true);
       }
@@ -2769,7 +3029,10 @@
           }
           return;
         }
-        if (autoPolledEmailOtpKey !== stepKey) {
+        const canPollEmailOtpHere = Boolean(
+          platform.isDedicatedAuthHost || platform.isAuthRoute || isLikelyEmailOtpPrompt(),
+        );
+        if (canPollEmailOtpHere && autoPolledEmailOtpKey !== stepKey) {
           autoPolledEmailOtpKey = stepKey;
           clearTimeout(autoOtpRetryTimer);
           setStatus("Verification code step detected — polling P0020 mailbox OTP...", "muted");
@@ -3224,19 +3487,6 @@
             if (codeVal) fillCodeIntoOtpInputs(codeVal);
           });
         }
-        const retryMountIfMissing = () => {
-    if ((!hudMounted || !detectedProfileCode) && !refreshInFlight) {
-      assistRetryCount = Math.min(assistRetryCount, 1);
-      void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
-    }
-  };
-  window.addEventListener("focus", retryMountIfMissing);
-  window.addEventListener("pageshow", retryMountIfMissing);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") retryMountIfMissing();
-  });
-
-  void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
       },
     );
   }
@@ -3392,6 +3642,11 @@
     els.minBtn?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       setHudCollapsed(!hudCollapsed);
+    });
+
+    els.pauseBtn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      toggleAutoFillPause5m();
     });
 
     els.reloadTabBtn?.addEventListener("click", (ev) => {
@@ -3986,7 +4241,7 @@
     if (refreshInFlight) return;
     const wantMountNow = shouldMountNow();
     const curHref = window.location.href;
-    if (!wantMountNow && lastDynamicProbeHref === curHref) {
+    if (!wantMountNow && lastDynamicProbeHref === curHref && detectedProfileCode && !authRequiredState) {
       return;
     }
     refreshInFlight = true;
@@ -4005,6 +4260,7 @@
         probeNonce = buildZeroWidthNonce();
         origTitle = document.title;
         document.title = `${origTitle}${probeNonce}`;
+        await new Promise((r) => setTimeout(r, 90));
       }
 
       let resp = await requestAssistWithOptionalNonce(probeNonce, { forceRefresh: forceProfileDetect });
@@ -4012,14 +4268,21 @@
         document.title = origTitle;
       }
 
-      // Automatic zero-width title nonce tie-breaker if 2 open P0003 profiles share identical tab URLs
-      if (resp && !resp.profileCode && resp.detectedProfile?.ambiguous) {
+      // Automatic zero-width title nonce tie-breaker when profile detection is empty, ambiguous, or stale
+      const needsTieBreak =
+        resp &&
+        !resp.__contextInvalidated &&
+        (!resp.profileCode || resp.detectedProfile?.ambiguous || resp.detectedProfile?.stale);
+      if (needsTieBreak && !forceProfileDetect) {
         const tieNonce = buildZeroWidthNonce();
         const prevT = document.title;
         document.title = `${prevT}${tieNonce}`;
-        await new Promise((r) => setTimeout(r, 25));
-        resp = await requestAssistWithOptionalNonce(tieNonce);
+        await new Promise((r) => setTimeout(r, 90));
+        const tiedResp = await requestAssistWithOptionalNonce(tieNonce, { forceRefresh: true });
         document.title = prevT;
+        if (tiedResp && !tiedResp.__contextInvalidated) {
+          resp = tiedResp;
+        }
       }
 
       if (resp?.__contextInvalidated || extensionContextInvalidated) {
@@ -4138,9 +4401,11 @@
     }
   }
 
-  // Keep TOTP countdown fresh & rotate deterministically on every 30s epoch rollover
+  // Keep TOTP countdown + tab Pause 5m timer fresh
   totpTickerId = setInterval(() => {
-    if (!hudMounted || authRequiredState || !activeAccount?.hasTotp) return;
+    if (!hudMounted) return;
+    renderAutoFillPauseControl();
+    if (authRequiredState || !activeAccount?.hasTotp) return;
     const nowSec = Math.floor(Date.now() / 1000);
     const curEpoch = Math.floor(nowSec / 30);
     const rem = 30 - (nowSec % 30);
@@ -4389,9 +4654,9 @@
   );
 
   const retryMountIfMissing = () => {
-    if ((!hudMounted || !detectedProfileCode) && !refreshInFlight) {
+    if ((!hudMounted || !detectedProfileCode || authRequiredState) && !refreshInFlight) {
       assistRetryCount = Math.min(assistRetryCount, 1);
-      void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
+      void loadVaultAssistAndAutoFill({ forceProfileDetect: !detectedProfileCode });
     }
   };
   window.addEventListener("focus", retryMountIfMissing);

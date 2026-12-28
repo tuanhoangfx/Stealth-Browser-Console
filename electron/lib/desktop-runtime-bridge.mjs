@@ -91,16 +91,36 @@ export function readValidJsonState(stateFile, validateFn = null) {
 export function writeJsonStateAtomic(stateFile, payload) {
   fs.mkdirSync(path.dirname(stateFile), { recursive: true });
   const tmpFile = `${stateFile}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  const text = `${JSON.stringify(payload, null, 2)}\n`;
   try {
-    fs.renameSync(tmpFile, stateFile);
-  } catch {
-    fs.copyFileSync(tmpFile, stateFile);
+    const fd = fs.openSync(tmpFile, "w");
     try {
-      fs.unlinkSync(tmpFile);
+      fs.writeFileSync(fd, text, "utf8");
+      try {
+        fs.fsyncSync(fd);
+      } catch {
+        /* ignore filesystems without fsync */
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    try {
+      fs.renameSync(tmpFile, stateFile);
+    } catch {
+      fs.copyFileSync(tmpFile, stateFile);
+      try {
+        fs.unlinkSync(tmpFile);
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
     } catch {
       /* ignore */
     }
+    throw err;
   }
 }
 

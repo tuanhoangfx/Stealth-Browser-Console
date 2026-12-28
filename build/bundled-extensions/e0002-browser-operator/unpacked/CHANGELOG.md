@@ -1,5 +1,103 @@
 # Changelog
 
+## 2026-12-28 - Post-CAPTCHA Password/TOTP resume UX (zero widget interaction)
+
+- Version: `0.1.72`
+- Timestamp: 2026-12-28 18:14 (UTC+7)
+- Type: Patch
+- Status: Verified
+- Release: https://github.com/tuanhoangfx/E0002-browser-operator/releases/tag/v0.1.72
+
+### Changes
+
+- Surface clear manual CAPTCHA pause banner on Vault HUD and automatically resume Password/2FA autofill once user completes challenge
+
+### Verification
+
+- package-store.ps1 + ship-product.ps1 Release E0002
+
+---
+## 2026-12-28 - Sync Checkout Pause 5m & Release v0.1.71
+
+- Version: `0.1.71`
+- Timestamp: 2026-12-28 16:24 (UTC+7)
+- Type: Patch
+- Status: Verified
+- Release: https://github.com/tuanhoangfx/E0002-browser-operator/releases/tag/v0.1.71
+
+### Changes
+
+- Sync content-checkout Stage A/B auto-fill guard with HUD Pause 5m flag, verify regression + live 9xxx smoke, and ship GitHub Release v0.1.71
+
+### Verification
+
+- run-tests.mjs + ship-product.ps1 + cws-auto-submit-all.mjs
+
+---
+## 2026-12-28 - Airwallex Pause 5m, resilient P0003 E2E & CWS v0.1.70 publish
+
+- Version: `0.1.70`
+- Timestamp: 2026-12-28 16:18 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Sync Pause 5m tab toggle to Airwallex HUD, auto-heal transient background missingSw in live E2E smoke, and publish CWS v0.1.70
+
+### Verification
+
+- package-store.ps1 + publish-chrome-store-api.mjs
+
+---
+## 2026-12-28 - HUD Pause 5m tab toggle & CWS store package
+
+- Version: `0.1.69`
+- Timestamp: 2026-12-28 16:12 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add 1-click Pause 5m auto-fill toggle in E0002 HUD status bar, sweep closed P0003 profile SWs, and build validated store-clean ZIP v0.1.69
+
+### Verification
+
+- Extension/E0002-browser-operator/scripts/package-store.ps1
+
+---
+## 2026-12-28 - Login-only autofill guard & live 9xxx smoke
+
+- Version: `0.1.68`
+- Timestamp: 2026-12-28 16:05 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Block E0002 auto-fill on Invite/Share/Settings/Personal-Info modals unless explicit Login/Auth form, add families.google.com spec, and verify P0003 live 9xxx headless smoke
+
+### Verification
+
+- E0002 regression + generated-cols + live 9xxx P0003 smoke
+
+---
+## 2026-12-28 - Fix databox_patch_http_400 & profile data loading
+
+- Version: `0.1.67`
+- Timestamp: 2026-12-28 15:45 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Drop GENERATED ALWAYS stealth_status/row_scope writes causing HTTP 400, harden multi-profile whoami/nonce detection & Google ecosystem service matching
+
+### Verification
+
+- run-tests.mjs + hub-stealth-profile-detect.test.mjs + p0003-extension-sso-broker.test.cjs
+
+---
 ## 2026-12-25 - Advance Prefilled Google Identifier Step
 
 - Version: `0.1.66`

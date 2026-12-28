@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Puzzle } from "lucide-react";
-import { HubListChromeHeader, type TabHeaderStatItem } from "@tool-workspace/hub-ui";
+import type { TabHeaderStatItem } from "@tool-workspace/hub-ui";
+import { StealthListChromeHeader } from "../../components/StealthListChromeHeader";
 import { useStealthVersionMetaItems } from "../../hooks/useStealthVersionMetaItems";
 
 export function SystemExtensionsChromeHeader({
@@ -12,7 +13,7 @@ export function SystemExtensionsChromeHeader({
 }) {
   const { metaItems } = useStealthVersionMetaItems();
   return (
-    <HubListChromeHeader
+    <StealthListChromeHeader
       ariaLabel="Extension header"
       titleIcon={Puzzle}
       titleIconClass="text-cyan-300"

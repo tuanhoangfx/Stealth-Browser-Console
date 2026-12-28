@@ -184,9 +184,9 @@
     "visibilityUpdatedAt": "2026-07-08T00:13:51.000Z",
     "toggleVisibility": "node scripts/toggle-stealth-repo-visibility.mjs"
   },
-  "manifestUpdatedAt": "2026-12-26T12:05:19.172Z",
+  "manifestUpdatedAt": "2026-12-28T11:48:29.337Z",
   "release": {
-    "version": "9.2.722",
+    "version": "9.2.727",
     "updatedAt": "2026-07-17",
     "desktopAutoUpdate": "GitHub Releases. Public repo: /releases/latest/download/latest.yml. Private repo: STEALTH_UPDATER_GH_TOKEN baked at build (write-updater-auth.mjs). NSIS auto-download + install on quit.",
     "latestPublished": {
@@ -277,7 +277,7 @@
     }
   },
   "versions": {
-    "current": "9.2.722",
+    "current": "9.2.727",
     "latestPublished": "9.2.673"
   }
 }

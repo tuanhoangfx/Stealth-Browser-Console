@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Archive } from "lucide-react";
-import { HubListChromeHeader, type TabHeaderStatItem } from "@tool-workspace/hub-ui";
+import type { TabHeaderStatItem } from "@tool-workspace/hub-ui";
+import { StealthListChromeHeader } from "../../components/StealthListChromeHeader";
 import { useStealthVersionMetaItems } from "../../hooks/useStealthVersionMetaItems";
 
 export function SystemBackupChromeHeader({
@@ -12,7 +13,7 @@ export function SystemBackupChromeHeader({
 }) {
   const { metaItems } = useStealthVersionMetaItems();
   return (
-    <HubListChromeHeader
+    <StealthListChromeHeader
       ariaLabel="Backup header"
       titleIcon={Archive}
       titleIconClass="text-amber-300"

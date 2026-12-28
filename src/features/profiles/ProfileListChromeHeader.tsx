@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
 import { Database } from "lucide-react";
-import { HubListChromeHeader, type TabHeaderStatItem } from "@tool-workspace/hub-ui";
+import type { TabHeaderStatItem } from "@tool-workspace/hub-ui";
+import { StealthListChromeHeader } from "../../components/StealthListChromeHeader";
 import { useStealthVersionMetaItems } from "../../hooks/useStealthVersionMetaItems";
 
 export function ProfileListChromeHeader({
   centerStats,
   centerContent,
+  statusSlot,
   actions,
 }: {
   centerStats?: TabHeaderStatItem[];
@@ -16,7 +18,7 @@ export function ProfileListChromeHeader({
   const { metaItems } = useStealthVersionMetaItems();
 
   return (
-    <HubListChromeHeader
+    <StealthListChromeHeader
       ariaLabel="Profile header"
       titleIcon={Database}
       titleIconClass="text-emerald-300"
@@ -25,6 +27,7 @@ export function ProfileListChromeHeader({
       versionReleaseNotesCode="P0003"
       centerStats={centerStats ?? []}
       centerContent={centerContent}
+      statusSlot={statusSlot}
       actions={actions}
     />
   );

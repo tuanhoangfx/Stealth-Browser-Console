@@ -17,7 +17,6 @@ import {
 import {
   HUB_VIRTUAL_ROW_THRESHOLD,
   HubBulkActionButton,
-  HubListChromeHeader,
   HubResultCount,
   HubSearchField,
   HubSegmentToggle,
@@ -27,6 +26,7 @@ import {
   useHubVirtualRows,
   type KpiTileData,
 } from "@tool-workspace/hub-ui";
+import { StealthListChromeHeader } from "../components/StealthListChromeHeader";
 import { useAppToast } from "../components/toast";
 import { useHostHeaderStats } from "../hooks/useHostHeaderStats";
 import { useStealthVersionMetaItems } from "../hooks/useStealthVersionMetaItems";
@@ -1715,13 +1715,14 @@ export const MobileFarmView = memo(function MobileFarmView({
 
   return (
     <div className="hub-tab-chrome-stack flex min-h-0 flex-1 flex-col overflow-hidden">
-      <HubListChromeHeader
+      <StealthListChromeHeader
         ariaLabel="Mobile Farm header"
         titleIcon={MonitorSmartphone}
         titleIconClass="text-emerald-300"
         title="Mobile Farm"
         metaItems={metaItems}
         versionReleaseNotesCode="P0003"
+        showFarmTicker={false}
         centerStats={centerStats ?? []}
         actions={headerActions}
       />

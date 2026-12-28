@@ -210,6 +210,11 @@ function getExtensionsStatus(userDataRoot, options = {}) {
     });
     if (cookieBridge && fleetSw?.e0001) cookieBridge.swHealth = fleetSw.e0001;
     if (operatorExtension && fleetSw?.e0002) operatorExtension.swHealth = fleetSw.e0002;
+    const expectedVersions = {
+      e0001:
+        cookieBridge?.stageVersion || cookieBridge?.manifestVersion || cookieBridge?.workspaceVersion || "",
+      e0002: operatorExtension?.stageVersion || operatorExtension?.manifestVersion || "",
+    };
     const needsFleetHeal =
       (fleetSw?.e0001?.missingSwCount || 0) >= 2 ||
       (fleetSw?.e0002?.missingSwCount || 0) >= 2 ||
@@ -221,16 +226,17 @@ function getExtensionsStatus(userDataRoot, options = {}) {
         void healRunningProfilesDeadServiceWorkers({
           userDataRoot: root,
           sessionManager: globalThis.__p0003SessionManager,
-          expectedVersions: {
-            e0001:
-              cookieBridge?.stageVersion || cookieBridge?.manifestVersion || cookieBridge?.workspaceVersion || "",
-            e0002: operatorExtension?.stageVersion || operatorExtension?.manifestVersion || "",
-          },
+          expectedVersions,
         }).catch(() => {});
       } catch {
         /* non-blocking auto-heal */
       }
     }
+    maybeScheduleClosedSwAutoRepair({
+      userDataRoot: root,
+      fleetSw,
+      expectedVersions,
+    });
   } catch {
     /* best-effort */
   }
@@ -282,9 +288,62 @@ function getExtensionsStatus(userDataRoot, options = {}) {
   return payload;
 }
 
+const CLOSED_SW_AUTO_REPAIR_COOLDOWN_MS = 10 * 60 * 1000;
+
+function maybeScheduleClosedSwAutoRepair({
+  userDataRoot,
+  fleetSw = null,
+  expectedVersions = {},
+  nowMs = Date.now(),
+  skipInTestContext = Boolean(process.env.NODE_TEST_CONTEXT),
+  repairFn = null,
+  invalidateFn = null,
+  scheduleFn = setImmediate,
+} = {}) {
+  const hasMissingClosedSw =
+    Number(fleetSw?.e0001?.missingSwCount || 0) > 0 ||
+    Number(fleetSw?.e0002?.missingSwCount || 0) > 0;
+  if (!hasMissingClosedSw || skipInTestContext) {
+    return { scheduled: false, reason: hasMissingClosedSw ? "test_context" : "healthy" };
+  }
+  const lastAt = Number(globalThis.__p0003LastClosedSwRepairAt || 0);
+  if (lastAt > 0 && nowMs - lastAt <= CLOSED_SW_AUTO_REPAIR_COOLDOWN_MS) {
+    return {
+      scheduled: false,
+      reason: "cooldown",
+      remainingMs: CLOSED_SW_AUTO_REPAIR_COOLDOWN_MS - (nowMs - lastAt),
+    };
+  }
+  globalThis.__p0003LastClosedSwRepairAt = nowMs;
+  scheduleFn(() => {
+    try {
+      const repair =
+        typeof repairFn === "function"
+          ? repairFn
+          : require("./extension-sw-healer.cjs").repairClosedProfilesSwPrefs;
+      const invalidate =
+        typeof invalidateFn === "function"
+          ? invalidateFn
+          : require("./extension-sw-health.cjs").invalidateExtensionSwHealthCache;
+      const out = repair({
+        userDataRoot,
+        profileService: globalThis.__p0003ProfileService || null,
+        expectedVersions,
+        offset: 0,
+        limit: 400,
+      });
+      if (out?.repaired > 0) invalidate();
+    } catch {
+      /* non-blocking closed SW auto-repair */
+    }
+  });
+  return { scheduled: true };
+}
+
 module.exports = {
   getExtensionsStatus,
   invalidateExtensionsStatusCache,
+  maybeScheduleClosedSwAutoRepair,
   triggerOpenProfilesExtensionReload,
   installStoreExtension,
   installUnpackedExtension,

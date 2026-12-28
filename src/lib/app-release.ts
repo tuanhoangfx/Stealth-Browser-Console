@@ -8,7 +8,7 @@ import {
   type AppVersionReleaseMeta,
   type ToolManifestReleaseSlice,
 } from "@tool-workspace/hub-ui";
-import releaseNotesJson from "../../public/release-notes.json";
+import releaseNotesJson from "virtual:hub-release-notes";
 import { APP_VERSION, STEALTH_PRODUCT } from "./app-meta";
 import toolManifest from "../../tool.manifest.json";
 

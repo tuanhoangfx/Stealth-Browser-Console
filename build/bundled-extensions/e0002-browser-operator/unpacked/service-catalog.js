@@ -132,10 +132,13 @@ export const SERVICE_CATALOG = Object.freeze([
       "myaccount.google.com",
       "mail.google.com",
       "one.google.com",
+      "families.google.com",
       "flow.google.com",
       "labs.google",
       "aistudio.google.com",
       "gemini.google.com",
+      "console.cloud.google.com",
+      "cloud.google.com",
       "docs.google.com",
       "drive.google.com",
       "calendar.google.com",
@@ -146,6 +149,16 @@ export const SERVICE_CATALOG = Object.freeze([
       "www.youtube.com",
       "studio.youtube.com",
     ],
+    preferredServiceByHost: (h) => {
+      if (h === "one.google.com" || h === "families.google.com") return ["Google One", "Gmail"];
+      if (h === "youtube.com" || h === "www.youtube.com" || h === "studio.youtube.com") {
+        return ["YouTube", "Gmail"];
+      }
+      if (h === "flow.google.com" || h === "labs.google") return ["Google Flow", "Google One", "Gmail"];
+      if (h === "console.cloud.google.com" || h === "cloud.google.com") return ["Google Cloud", "Gmail"];
+      if (h === "mail.google.com" || h === "accounts.google.com") return ["Gmail", "Acc Gmail", "Google One"];
+      return ["Gmail", "Acc Gmail", "Google One"];
+    },
     authHosts: ["accounts.google.com"],
     authPathRe: /^\/(?:v3\/signin|signin|ServiceLogin|AccountChooser|challenge)/i,
     alwaysMount: (h) => h === "accounts.google.com",
@@ -637,8 +650,13 @@ export function detectServiceFromUrl(rawUrl = "") {
     const isDedicatedAuthHost = (entry.authHosts || []).some((ah) => host === ah || host.endsWith(`.${ah}`));
     const isAuthRoute = isDedicatedAuthHost || Boolean(entry.authPathRe?.test(pathname));
     const isAuthedDashboard = typeof entry.authedSurface === "function" ? entry.authedSurface(host, pathname) : false;
+    const preferredServices =
+      typeof entry.preferredServiceByHost === "function"
+        ? entry.preferredServiceByHost(host, pathname)
+        : [entry.service];
     return {
       ...entry,
+      preferredServices,
       host,
       pathname,
       isDedicatedAuthHost,
