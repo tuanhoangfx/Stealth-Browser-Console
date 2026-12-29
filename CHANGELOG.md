@@ -1,11 +1,76 @@
 # Changelog
 
+## 2026-12-29 - Guard Muse CCV checkpoint and Hacked Appeal rows against disk cookie scan overwrite
+
+- Version: `9.2.731`
+- Timestamp: 2026-12-29 23:27 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added muse_ccv_checkpoint_required and recovery_appeal_submitted to NON_OVERRIDABLE_RESTRICTED_RESULT_CODES and shouldPreserveChallengedState in p0020-snapshot-builder.cjs & stealth-multiplatform-sync.cjs
+
+### Verification
+
+- p0020-snapshot-builder.test.cjs + Muse tests pass, verify-js-undeclared-identifiers P0003 OK (85 files)
+
+---
+## 2026-12-29 - Replace retired 9Router model IDs with live models
+
+- Version: `9.2.730`
+- Timestamp: 2026-12-29 23:17 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Replace retired cx/gpt-5.6-*, ag/gemini-3.8-flash*, and ag/claude-sonnet-5-5* model references with live 9Router models/combos
+
+### Verification
+
+- Syntax/ESLint/TSC checks pass cleanly
+
+---
+## 2026-12-29 - Suppress no-op P0020 twofa_accounts sync PATCHes
+
+- Version: `9.2.729`
+- Timestamp: 2026-12-29 19:49 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Strip unchanged mail_forward/status/browser/note, skip no-op stealth heartbeats for 4h via shouldSkipStealthP0020Patch, and cap stale CDP healer concurrency
+
+### Verification
+
+- node --test p0020-snapshot-builder & google-session-detect (48), verify-js-undeclared-identifiers
+
+---
+## 2026-12-29 - Suppress no-op P0020 twofa_accounts sync PATCHes
+
+- Version: `9.2.728`
+- Timestamp: 2026-12-29 19:48 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Strip unchanged mail_forward/status/browser/note, skip no-op stealth heartbeats for 4h via shouldSkipStealthP0020Patch, and cap stale CDP healer concurrency
+
+### Verification
+
+- node --test p0020-snapshot-builder & google-session-detect (48), verify-js-undeclared-identifiers
+
+---
 ## 2026-12-28 - Export maybeScheduleClosedSwAutoRepair + pack E0001 v1.2.95 & E0002 v0.1.72 ASAR
 
 - Version: `9.2.727`
 - Timestamp: 2026-12-28 18:48 (UTC+7)
 - Type: Patch
 - Status: Verified
+- Release: https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/tag/v9.2.727
 
 ### Changes
 

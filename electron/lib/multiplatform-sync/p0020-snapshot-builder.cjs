@@ -6,6 +6,7 @@ const {
   resolveP0002VaultDir,
   resolveServiceMatcher,
   buildMailCookieTelemetryMetadata,
+  areComparableEmailsEqual,
 } = require("./service-cookie-matchers.cjs");
 const {
   sanitizePlaywrightCookieForVault,
@@ -62,6 +63,8 @@ const NON_OVERRIDABLE_RESTRICTED_RESULT_CODES = new Set([
   "unconfirmed_caa_reg",
   "reg_unconfirmed",
   "mobile_phone_not_detached",
+  "muse_ccv_checkpoint_required",
+  "recovery_appeal_submitted",
 ]);
 
 let _checkpointFilesCache = null;
@@ -297,7 +300,23 @@ function shouldPreserveChallengedState(
     }
     return true;
   }
-  if (rowStatus === "appeal" && (svcLower === "claude" || svcLower === "facebook")) return true;
+  if (
+    rowStatus === "appeal" &&
+    (svcLower === "claude" ||
+      svcLower === "facebook" ||
+      (svcLower === "muse" &&
+        (curResCode === "muse_ccv_checkpoint_required" ||
+          curResCode === "recovery_appeal_submitted" ||
+          /ccv checkpoint|checkpointrequired/i.test(`${row?.plan_issue || ""} ${curSnap?.upstream_reason || ""}`))))
+  ) {
+    return true;
+  }
+  if (
+    svcLower === "muse" &&
+    (curResCode === "muse_ccv_checkpoint_required" || curResCode === "recovery_appeal_submitted")
+  ) {
+    return true;
+  }
   if (isFacebookRowInCheckpointOrDisabled(row)) return true;
 
   // Google leaves stale SID/SAPISID/LSID cookies on disk even when signed out or challenged on accounts.google.com.
@@ -586,8 +605,15 @@ function buildP0020RowSnapshotAndPatch({
         if (svcLower === "elevenlabs" && verifiedElevenLabsOnboarding === true) {
           nextSnap.is_onboarding_completed = true;
         }
-        if (svcLower === "elevenlabs" && match.firebaseRefreshToken) {
+        if (
+          svcLower === "elevenlabs" &&
+          match.firebaseRefreshToken &&
+          (!match.accountEmail || !row?.account || areComparableEmailsEqual(match.accountEmail, row.account))
+        ) {
           nextSnap.firebase_refresh_token = match.firebaseRefreshToken;
+        } else if (svcLower === "elevenlabs" && match.accountEmail && row?.account && !areComparableEmailsEqual(match.accountEmail, row.account)) {
+          delete nextSnap.firebase_refresh_token;
+          delete nextSnap.elevenlabs_email_verified;
         }
       }
       if (svcLower === "capcut" && Number.isFinite(verifiedCapcutConnectsCount)) {
@@ -726,6 +752,10 @@ function buildP0020RowSnapshotAndPatch({
     } else {
       nextSnap.logged_in = false;
       nextSnap.session_status = targetStatus;
+      if (match.resultCode === "account_mismatch" && svcLower === "elevenlabs") {
+        delete nextSnap.firebase_refresh_token;
+        delete nextSnap.elevenlabs_email_verified;
+      }
       nextSnap.auth_state =
         fbForcedOverride?.banned || match.resultCode === "account_disabled_banned"
           ? "disabled"

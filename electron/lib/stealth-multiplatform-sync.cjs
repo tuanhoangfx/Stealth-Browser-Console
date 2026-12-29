@@ -1298,6 +1298,10 @@ async function syncProfilePlatformsToP0020IfChanged({
       (rowStatusLower === "appeal" &&
         (svcLower === "claude" ||
           svcLower === "facebook" ||
+          (svcLower === "muse" &&
+            (rowResCodeLower === "muse_ccv_checkpoint_required" ||
+              rowResCodeLower === "recovery_appeal_submitted" ||
+              /ccv checkpoint|checkpointrequired/i.test(`${String(row?.plan_issue || "")} ${String(row?.stealth_snapshot?.upstream_reason || "")}`))) ||
           (isGoogleFamilyService(svcLower) &&
             rowRestrictionAppliesToService &&
             !hasVerifiedGoogleLiveTab &&
@@ -1710,7 +1714,7 @@ async function syncProfilePlatformsToP0020IfChanged({
       let latestRowForPatch = null;
       if (patchBody && typeof patchBody.stealth_snapshot === "object" && patchBody.stealth_snapshot) {
         const latestRes = await fetch(
-          `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&select=account,status,stealth_status,updated_at,stealth_snapshot,mail_forward&limit=1`,
+          `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&select=account,status,browser,note,stealth_status,updated_at,stealth_checked_at,stealth_snapshot,mail_forward,stealth_cookies&limit=1`,
           { headers, signal: AbortSignal.timeout(3500) },
         ).catch(() => null);
         if (latestRes?.ok) {
@@ -1775,47 +1779,12 @@ async function syncProfilePlatformsToP0020IfChanged({
           }
         }
       }
-      if (!shouldSkipStaleNotLoggedInPatch && latestRowForPatch?.stealth_snapshot) {
-        const volatileKeys = new Set([
-          "checked_at",
-          "last_synced_at",
-          "source",
-          "evidence",
-          "note",
-          "probed_at",
-          "updated_at",
-          "heartbeat_at",
-          "debug_port",
-        ]);
-        const canonicalNoVolatile = (snapObj) => {
-          if (!snapObj || typeof snapObj !== "object" || Array.isArray(snapObj)) return "";
-          const out = {};
-          for (const k of Object.keys(snapObj).sort()) {
-            if (!volatileKeys.has(k)) out[k] = snapObj[k];
-          }
-          return JSON.stringify(out);
-        };
-        const latestUpdatedAtMs = Date.parse(String(latestRowForPatch.updated_at || "")) || 0;
-        const isPureVolatileHeartbeat =
-          !patchBody.stealth_cookies &&
-          !shouldWriteSessionLog &&
-          !Object.prototype.hasOwnProperty.call(patchBody, "note") &&
-          !Object.prototype.hasOwnProperty.call(patchBody, "status") &&
-          !Object.prototype.hasOwnProperty.call(patchBody, "browser") &&
-          !Object.prototype.hasOwnProperty.call(patchBody, "mail_forward") &&
-          Object.keys(patchBody).every(
-            (k) => k === "stealth_snapshot" || k === "stealth_checked_at" || k === "stealth_status",
-          ) &&
-          latestUpdatedAtMs > 0 &&
-          Date.now() - latestUpdatedAtMs < 30 * 60_000 &&
-          String(latestRowForPatch.stealth_status || "") ===
-            String(patchBody.stealth_status || latestRowForPatch.stealth_status || "") &&
-          canonicalNoVolatile(patchBody.stealth_snapshot) ===
-            canonicalNoVolatile(latestRowForPatch.stealth_snapshot);
-        if (isPureVolatileHeartbeat) {
-          resolvedRows.push({ ...row, ...latestRowForPatch });
-          continue;
-        }
+      if (
+        !shouldSkipStaleNotLoggedInPatch &&
+        shouldSkipStealthP0020Patch(latestRowForPatch, patchBody, { shouldWriteSessionLog })
+      ) {
+        resolvedRows.push({ ...row, ...latestRowForPatch });
+        continue;
       }
       if (shouldSkipStaleNotLoggedInPatch) {
         continue;
@@ -2047,6 +2016,122 @@ function buildProfileMicrosoftAliasEmails(msFamilyRows, verifiedBrowserEmail = "
   return profileMicrosoftAliasEmails;
 }
 
+const STEALTH_SNAPSHOT_VOLATILE_KEYS = new Set([
+  "checked_at",
+  "checkedAt",
+  "last_synced_at",
+  "lastSyncedAt",
+  "source",
+  "evidence",
+  "note",
+  "probed_at",
+  "probedAt",
+  "updated_at",
+  "updatedAt",
+  "heartbeat_at",
+  "synced_at",
+  "syncedAt",
+  "plan_checked_at",
+  "api_key_checked_at",
+  "quota_checked_at",
+  "lastCheckedAt",
+  "last_silent_refreshed_at",
+  "debug_port",
+]);
+
+function canonicalStealthSnapshotNoVolatile(snapObj) {
+  if (!snapObj || typeof snapObj !== "object" || Array.isArray(snapObj)) return "";
+  const out = {};
+  for (const k of Object.keys(snapObj).sort()) {
+    if (!STEALTH_SNAPSHOT_VOLATILE_KEYS.has(k) && snapObj[k] !== undefined) {
+      out[k] = snapObj[k];
+    }
+  }
+  return JSON.stringify(out);
+}
+
+function canonicalStealthCookiesSignature(cookies) {
+  if (!Array.isArray(cookies)) return null;
+  return JSON.stringify(
+    cookies
+      .filter((c) => c && typeof c === "object" && c.name)
+      .map((c) => ({
+        domain: String(c.domain || c.host_key || "").toLowerCase(),
+        name: String(c.name || ""),
+        value: String(c.value || ""),
+        path: String(c.path || "/"),
+      }))
+      .sort((a, b) =>
+        `${a.domain}:${a.name}:${a.path}`.localeCompare(`${b.domain}:${b.name}:${b.path}`),
+      ),
+  );
+}
+
+/**
+ * Strips unchanged redundant scalar columns from `patchBody` against `latestRow` and
+ * returns true when only volatile snapshot/cookie heartbeat timestamps remain within
+ * `forceHeartbeatMs` (4h default), preventing `UPDATE public.twofa_accounts` lock queues.
+ */
+function shouldSkipStealthP0020Patch(
+  latestRow,
+  patchBody,
+  { shouldWriteSessionLog = false, forceHeartbeatMs = 4 * 3600_000, nowMs = Date.now() } = {},
+) {
+  if (!latestRow || !latestRow.stealth_snapshot || !patchBody || typeof patchBody !== "object") {
+    return false;
+  }
+
+  for (const scalarCol of ["mail_forward", "status", "browser", "note"]) {
+    if (Object.prototype.hasOwnProperty.call(patchBody, scalarCol)) {
+      const nextVal = patchBody[scalarCol] == null ? "" : String(patchBody[scalarCol]);
+      const prevVal = latestRow[scalarCol] == null ? "" : String(latestRow[scalarCol]);
+      if (nextVal === prevVal) {
+        delete patchBody[scalarCol];
+      }
+    }
+  }
+
+  if (shouldWriteSessionLog) return false;
+
+  const allowedHeartbeatKeys = new Set([
+    "stealth_snapshot",
+    "stealth_checked_at",
+    "stealth_status",
+    "stealth_cookies",
+  ]);
+  for (const k of Object.keys(patchBody)) {
+    if (!allowedHeartbeatKeys.has(k)) return false;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(patchBody, "stealth_cookies")) {
+    const prevCk = canonicalStealthCookiesSignature(latestRow.stealth_cookies);
+    const nextCk = canonicalStealthCookiesSignature(patchBody.stealth_cookies);
+    if (prevCk !== nextCk) return false;
+  }
+
+  const nextStealthStatus = String(patchBody.stealth_status ?? latestRow.stealth_status ?? "");
+  const prevStealthStatus = String(latestRow.stealth_status ?? "");
+  if (nextStealthStatus !== prevStealthStatus) return false;
+
+  if (
+    canonicalStealthSnapshotNoVolatile(patchBody.stealth_snapshot) !==
+    canonicalStealthSnapshotNoVolatile(latestRow.stealth_snapshot)
+  ) {
+    return false;
+  }
+
+  const latestTsMs = Math.max(
+    Date.parse(String(latestRow.stealth_checked_at || "")) || 0,
+    Date.parse(String(latestRow.updated_at || "")) || 0,
+    Date.parse(String(latestRow.stealth_snapshot?.checked_at || "")) || 0,
+  );
+  if (!latestTsMs || nowMs - latestTsMs >= forceHeartbeatMs) {
+    return false;
+  }
+
+  return true;
+}
+
 module.exports = {
   buildProfileMicrosoftAliasEmails,
   buildMailCookieTelemetryMetadata,
@@ -2116,6 +2201,7 @@ module.exports = {
   healStaleChallengedAndErrorP0020Rows,
   startStaleRunningP0020Healer,
   hydrateProfileCookiesFromP0020Vault,
+  shouldSkipStealthP0020Patch,
   onStealthLiveSyncEvent,
   emitStealthLiveSyncEvent,
 };

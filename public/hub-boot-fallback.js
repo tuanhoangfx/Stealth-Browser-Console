@@ -15,6 +15,7 @@
   var SERVER_PROBE_GAP_MS = 1500;
   var PREBUNDLE_HINT_MS = 28000;
   var FINAL_TIMEOUT_MS = 120000;
+  var PROD_TIMEOUT_MS = 45000;
   var DEP_PROBE_INTERVAL_MS = 15000;
   var DEP_PROBE_TIMEOUT_MS = 10000;
   var DEP_PROBE_FAIL_LIMIT = 2;
@@ -26,6 +27,98 @@
   var DEV_AUTO_RELOAD_STORAGE_KEY = "hub-boot-auto-reload-count";
   var DEV_AUTO_RELOAD_MAX = 6;
   var DEV_AUTO_RELOAD_PROBE_MS = 2000;
+  var PROD_SW_RECOVER_KEY = "hub-boot-sw-recover-v1";
+  var PROD_MIRROR_FAILOVER_KEY = "hub-boot-mirror-failover-v1";
+
+  var KNOWN_MIRROR_SUBDOMAINS = {
+    hub: 1,
+    store: 1,
+    ldp: 1,
+    crm: 1,
+    databox: 1,
+    studio: 1,
+    social: 1,
+    map: 1,
+    enzy: 1,
+    performance: 1,
+    youtube: 1,
+    mie: 1,
+    chathub: 1,
+    p0021: 1,
+  };
+
+  function resolveProdMirrorUrl() {
+    try {
+      var loc = window.location || {};
+      var h = String(loc.hostname || "").trim().toLowerCase();
+      if (!h || h.slice(-12) === ".workers.dev") return null;
+      var sub = null;
+      if (h === "infi28.com" || h === "infi28.net" || h === "www.infi28.com" || h === "www.infi28.net") {
+        sub = "hub";
+      } else {
+        var m = h.match(/^([a-z0-9-]+)\.(?:infi28\.com|infi28\.net|infi\.io\.vn)$/);
+        if (m && m[1] && KNOWN_MIRROR_SUBDOMAINS[m[1]]) {
+          sub = m[1];
+        }
+      }
+      if (!sub) return null;
+      return "https://" + sub + ".czpgo.workers.dev" + (loc.pathname || "/") + (loc.search || "") + (loc.hash || "");
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function tryResetStaleServiceWorkerAndReload() {
+    if (IS_DEV_HOST) return false;
+    try {
+      if (window.sessionStorage && window.sessionStorage.getItem(PROD_SW_RECOVER_KEY)) return false;
+      var nav = typeof navigator !== "undefined" ? navigator : null;
+      if (!nav || !nav.serviceWorker || !nav.serviceWorker.controller) return false;
+      if (window.sessionStorage) window.sessionStorage.setItem(PROD_SW_RECOVER_KEY, "1");
+      nav.serviceWorker.getRegistrations().then(function (regs) {
+        var work = regs.map(function (r) {
+          return r.unregister();
+        });
+        if (typeof caches !== "undefined" && caches.keys) {
+          work.push(
+            caches.keys().then(function (keys) {
+              return Promise.all(
+                keys.map(function (k) {
+                  return caches.delete(k);
+                }),
+              );
+            }),
+          );
+        }
+        Promise.all(work).finally(function () {
+          window.location.reload();
+        });
+      }).catch(function () {
+        window.location.reload();
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function tryProdMirrorFailoverOnce() {
+    if (IS_DEV_HOST) return false;
+    try {
+      var nav = typeof navigator !== "undefined" ? navigator : null;
+      if (nav && nav.onLine === false) return false;
+      var mirror = resolveProdMirrorUrl();
+      if (!mirror) return false;
+      if (window.sessionStorage) {
+        if (window.sessionStorage.getItem(PROD_MIRROR_FAILOVER_KEY) === mirror) return false;
+        window.sessionStorage.setItem(PROD_MIRROR_FAILOVER_KEY, mirror);
+      }
+      window.location.replace(mirror);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
 
   function clearDevAutoReloadCount() {
     try {
@@ -94,6 +187,7 @@
   function showBootError(message, detail) {
     var el = getLoaderEl();
     if (!el) return;
+    var mirrorUrl = !IS_DEV_HOST ? resolveProdMirrorUrl() : null;
     el.classList.remove("hub-boot-loader--pane");
     el.style.pointerEvents = "auto";
     el.setAttribute("role", "alert");
@@ -109,8 +203,17 @@
           detail +
           "</pre>"
         : "") +
-      '<p style="margin:0 0 1rem;font-size:0.7rem;color:#64748b">Try hard refresh <kbd style="padding:0.1rem 0.35rem;border-radius:0.25rem;background:rgba(99,102,241,0.2);color:#a5b4fc">Ctrl+Shift+R</kbd> or restart dev server.</p>' +
+      (IS_DEV_HOST
+        ? '<p style="margin:0 0 1rem;font-size:0.7rem;color:#64748b">Try hard refresh <kbd style="padding:0.1rem 0.35rem;border-radius:0.25rem;background:rgba(99,102,241,0.2);color:#a5b4fc">Ctrl+Shift+R</kbd> or restart dev server.</p>'
+        : '<p style="margin:0 0 1rem;font-size:0.7rem;color:#64748b">Tap Reload or switch to the backup mirror if cellular DNS/network is unstable.</p>') +
+      '<div style="display:inline-flex;flex-wrap:wrap;gap:0.5rem;justify-content:center">' +
       '<button type="button" onclick="location.reload()" style="cursor:pointer;border:1px solid rgba(129,140,248,0.4);border-radius:0.5rem;background:rgba(99,102,241,0.15);color:#c7d2fe;padding:0.45rem 1rem;font-size:0.75rem">Reload</button>' +
+      (mirrorUrl
+        ? '<a href="' +
+          mirrorUrl.replace(/"/g, "&quot;") +
+          '" style="display:inline-flex;align-items:center;text-decoration:none;border:1px solid rgba(56,189,248,0.4);border-radius:0.5rem;background:rgba(14,165,233,0.14);color:#bae6fd;padding:0.45rem 1rem;font-size:0.75rem">Open Backup Mirror</a>'
+        : "") +
+      "</div>" +
       "</div>";
     scheduleDevBootErrorAutoReload();
   }
@@ -354,6 +457,28 @@
     showBootError(msg, detail);
   });
 
+  // Capture-phase resource load failures (<script type="module">, modulepreload, stylesheet)
+  // never bubble to window.onerror. Catch them early so mobile/5G users never wait 45-120s blind.
+  window.addEventListener(
+    "error",
+    function (event) {
+      var target = event && event.target;
+      if (!target || target === window || !target.tagName) return;
+      var tag = String(target.tagName).toUpperCase();
+      if (tag !== "SCRIPT" && tag !== "LINK") return;
+      var src = target.src || target.href || "";
+      if (!src || bootSettled()) return;
+      var msg = "Failed to load asset: " + src;
+      rememberRenderError(msg, "");
+      if (!IS_DEV_HOST) {
+        if (tryResetStaleServiceWorkerAndReload()) return;
+        if (tryProdMirrorFailoverOnce()) return;
+      }
+      showBootError("Failed to load app module over current network.", src);
+    },
+    true,
+  );
+
   window.addEventListener("unhandledrejection", function (event) {
     var reason = event.reason;
     var msg = reason && reason.message ? reason.message : String(reason || "Unhandled promise rejection");
@@ -411,12 +536,18 @@
   window.setTimeout(function () {
     if (bootSettled() || hungShown) return;
     if (!IS_DEV_HOST) {
+      if (tryResetStaleServiceWorkerAndReload()) return;
+      if (tryProdMirrorFailoverOnce()) return;
       showBootError(
         "The app did not finish loading.",
-        "Reload the page. If it keeps failing, check your connection or try again shortly.",
+        "Reload the page. If it keeps failing on cellular data, tap Open Backup Mirror.",
       );
       return;
     }
+  }, IS_DEV_HOST ? FINAL_TIMEOUT_MS : PROD_TIMEOUT_MS);
+
+  window.setTimeout(function () {
+    if (bootSettled() || hungShown || !IS_DEV_HOST) return;
     var port = window.location.port || "PORT";
     showBootError(
       "JavaScript did not start in time.",

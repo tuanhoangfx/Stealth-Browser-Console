@@ -188,3 +188,27 @@ test("getVaultCookiePairsForProfileCode caches Vault JSON by (mtimeMs, size), fi
     fs.rmSync(tmpVaultDir, { recursive: true, force: true });
   }
 });
+
+test("matchServiceSpaStorage extracts ElevenLabs accountEmail from LocalStorage firebase:authUser and IndexedDB @elixcard.com", () => {
+  const { matchServiceSpaStorage } = require("./service-cookie-matchers.cjs");
+  const lsRes = matchServiceSpaStorage("ElevenLabs", {
+    localStorageText:
+      '_https://elevenlabs.io\x01firebase:authUser:AIzaSyBSsRE_1Os04:[DEFAULT] {"uid":"FaIS61Ic6jPvky5kbT8ZaaeQ67y1","email":"hannelorecleveland98@gmail.com","emailVerified":true}',
+    indexedDbFolders: [],
+    idbTextByHost: {},
+  });
+  assert.equal(lsRes.matched, true);
+  assert.equal(lsRes.evidence, "LocalStorage:elevenlabs.io");
+  assert.equal(lsRes.accountEmail, "hannelorecleveland98@gmail.com");
+
+  const idbRes = matchServiceSpaStorage("ElevenLabs", {
+    localStorageText: "",
+    indexedDbFolders: ["https_elevenlabs.io_0.indexeddb.leveldb"],
+    idbTextByHost: {
+      "https_elevenlabs.io_0.indexeddb.leveldb":
+        'AIzaSyBSsRE_1Os04 p166@elixcard.com stsTokenManager refreshToken AMf-' + "A".repeat(70),
+    },
+  });
+  assert.equal(idbRes.matched, true);
+  assert.equal(idbRes.accountEmail, "p166@elixcard.com");
+});

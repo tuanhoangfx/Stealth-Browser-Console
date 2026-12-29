@@ -940,12 +940,18 @@ function matchServiceSpaStorage(serviceName, spaSummary) {
     ) {
       const emailMatch =
         elIdbText.match(/"email"\s*:\s*"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})"/i) ||
-        elIdbText.match(/\b([a-zA-Z0-9._%+-]+@(?:gmail|googlemail|outlook|hotmail|live|icloud|yahoo|infi28|cloudaimail)\.[a-zA-Z]{2,})\b/i);
+        elIdbText.match(/\b([a-zA-Z0-9._%+-]+@(?:gmail|googlemail|outlook|hotmail|live|icloud|yahoo|infi28|elixcard|cloudaimail)\.[a-zA-Z]{2,})\b/i);
       const accountEmail = emailMatch ? normalizeComparableEmail(emailMatch[1]) : "";
       return { matched: true, evidence: "IndexedDB:firebaseLocalStorage", accountEmail, firebaseRefreshToken };
     }
-    if (/_https:\/\/(?:[a-z0-9-]+\.)?elevenlabs\.io[\x01][^\x01\n]*firebase:authUser/i.test(ls)) {
-      return { matched: true, evidence: "LocalStorage:elevenlabs.io", firebaseRefreshToken };
+    const lsAuthMatch = ls.match(/_https:\/\/(?:[a-z0-9-]+\.)?elevenlabs\.io[\x01][^\x01\n]*firebase:authUser([^\n]{0,1600})/i);
+    if (lsAuthMatch) {
+      const lsWindow = lsAuthMatch[0] || "";
+      const lsEmailMatch =
+        lsWindow.match(/"email"\s*:\s*"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})"/i) ||
+        lsWindow.match(/\b([a-zA-Z0-9._%+-]+@(?:gmail|googlemail|outlook|hotmail|live|icloud|yahoo|infi28|elixcard|cloudaimail)\.[a-zA-Z]{2,})\b/i);
+      const accountEmail = lsEmailMatch ? normalizeComparableEmail(lsEmailMatch[1]) : "";
+      return { matched: true, evidence: "LocalStorage:elevenlabs.io", accountEmail, firebaseRefreshToken };
     }
   } else if (s === "mage.space" || s === "mage") {
     const idbKey = idbFolders.find((f) => f.includes("mage.space"));

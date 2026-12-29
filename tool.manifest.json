@@ -184,22 +184,22 @@
     "visibilityUpdatedAt": "2026-07-08T00:13:51.000Z",
     "toggleVisibility": "node scripts/toggle-stealth-repo-visibility.mjs"
   },
-  "manifestUpdatedAt": "2026-12-28T11:48:29.335Z",
+  "manifestUpdatedAt": "2026-12-29T16:27:10.112Z",
   "release": {
-    "version": "9.2.727",
+    "version": "9.2.731",
     "updatedAt": "2026-07-17",
     "desktopAutoUpdate": "GitHub Releases. Public repo: /releases/latest/download/latest.yml. Private repo: STEALTH_UPDATER_GH_TOKEN baked at build (write-updater-auth.mjs). NSIS auto-download + install on quit.",
     "latestPublished": {
-      "tag": "v9.2.673",
-      "url": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/tag/v9.2.673",
-      "publishedAt": "2026-12-14T16:21:01Z",
+      "tag": "v9.2.727",
+      "url": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/tag/v9.2.727",
+      "publishedAt": "2026-12-29T10:15:15Z",
       "asset": {
-        "name": "Stealth-Browser-Console-Setup-9.2.673.exe",
-        "downloadUrl": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/download/v9.2.673/Stealth-Browser-Console-Setup-9.2.673.exe",
-        "size": 118698423,
-        "sha256": "2c7e44cfc49babf7e34e748961a4d5fae9b6d25b9d90327aae551d837a5f7adf",
-        "sha512": "6o2RT+5v6NDlt2Hdo19TD907L7+SRPmUf6jIcTp3a8jVOk/tEXW6EXvj0gQA2TL+vrga5/s2M1Efe+ewOmfwww==",
-        "feedUrl": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/download/v9.2.673/latest.yml"
+        "name": "Stealth-Browser-Console-Setup-9.2.727.exe",
+        "downloadUrl": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/download/v9.2.727/Stealth-Browser-Console-Setup-9.2.727.exe",
+        "size": 107439726,
+        "sha256": "3036eaf4e209e9e994c310ecefdb094db6cc0b42e61630d60e3088a0c988feaa",
+        "sha512": "p5C+/89YlV9QNw5UoUJND0q/cSoAh6dQgnxKlBic5XDzU0dWAzyNHGxP9myEam7uW+EBAnM3zKZTjrNgXGE60Q==",
+        "feedUrl": "https://github.com/tuanhoangfx/Stealth-Browser-Console/releases/download/v9.2.727/latest.yml"
       }
     }
   },
@@ -277,7 +277,7 @@
     }
   },
   "versions": {
-    "current": "9.2.727",
-    "latestPublished": "9.2.673"
+    "current": "9.2.731",
+    "latestPublished": "9.2.727"
   }
 }

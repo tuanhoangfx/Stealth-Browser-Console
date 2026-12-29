@@ -150,6 +150,14 @@ async function healStaleRunningP0020Rows({
           : `${svc}:not_logged_in (healed stale running) on #${code}`,
     };
 
+    if (
+      String(curSnap.status || "").toLowerCase() === String(targetStatus || "").toLowerCase() &&
+      String(curSnap.result_code || "") === String(resultCode || "") &&
+      !Object.prototype.hasOwnProperty.call(curSnap, "live_cdp")
+    ) {
+      continue;
+    }
+
     try {
       const patchRes = await fetch(
         `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&user_id=eq.${encodeURIComponent(userId)}`,
@@ -555,14 +563,15 @@ async function healStaleChallengedAndErrorP0020Rows({
       const c = String(r.browser || "").trim().padStart(4, "0");
       return !runningCodes.has(c);
     });
-    const concurrency = 25;
+    const concurrency = 4;
     let idx = 0;
     await Promise.all(
       Array.from({ length: concurrency }, async () => {
         while (idx < staleRows.length) {
           const row = staleRows[idx++];
           if (!row) break;
-          const nextSnap = { ...(row.stealth_snapshot || {}) };
+          const prevSnap = row.stealth_snapshot || {};
+          const nextSnap = { ...prevSnap };
           delete nextSnap.live_cdp;
           delete nextSnap.debug_port;
           if (typeof nextSnap.note === "string") {
@@ -570,6 +579,9 @@ async function healStaleChallengedAndErrorP0020Rows({
               /\s*\(Live Window\s*·\s*Port\s*\d+\)/gi,
               " (live session synced)",
             );
+          }
+          if (JSON.stringify(nextSnap) === JSON.stringify(prevSnap)) {
+            continue;
           }
           try {
             const pRes = await fetch(

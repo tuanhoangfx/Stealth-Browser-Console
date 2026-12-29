@@ -523,6 +523,7 @@ function matchServiceCookiePairs(serviceName, pairs = [], spaSummary = null, opt
       loggedIn: true,
       resultCode: matcher.resultCode,
       matchedNames: [...matchedNames],
+      ...(spa?.accountEmail ? { accountEmail: spa.accountEmail } : {}),
       ...(spa?.firebaseRefreshToken ? { firebaseRefreshToken: spa.firebaseRefreshToken } : {}),
     };
   }
@@ -532,6 +533,7 @@ function matchServiceCookiePairs(serviceName, pairs = [], spaSummary = null, opt
       loggedIn: true,
       resultCode: matcher.resultCode,
       matchedNames: [spa.evidence],
+      ...(spa?.accountEmail ? { accountEmail: spa.accountEmail } : {}),
       ...(spa?.firebaseRefreshToken ? { firebaseRefreshToken: spa.firebaseRefreshToken } : {}),
     };
   }

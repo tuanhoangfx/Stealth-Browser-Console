@@ -7,7 +7,7 @@
  * Key capabilities:
  *  1. `Page.getFrameTree` + `Page.createIsolatedWorld` cross-origin iframe inspection & interaction
  *     (works even when Chromium co-locates `recaptcha/api2/anchor` & `bframe` in the parent target).
- *  2. Multimodal Vision (`ag/gemini-3.8-flash-low` via `9router.infi.io.vn/v1/chat/completions`)
+ *  2. Multimodal Vision (`ag/gemini-3-flash` via `https://9router.infi28.com/v1/chat/completions`)
  *     supporting both SSE (`data: {...}`) and JSON responses for 3x3 (1..9) and 4x4 (1..16) grids.
  *  3. Playwright adapter (`solveGoogleRecaptchaOnPlaywrightPage`) for `script-steps.cjs` & `P0002`,
  *     plus raw CDP adapter (`solveGoogleRecaptchaViaCdp`) for direct WebSocket CDP runners.
@@ -219,18 +219,12 @@ async function askVisionForRecaptchaTiles(
   const baseModels = [
     "ag/gemini-3-flash",
     "ag/gemini-2.5-flash",
-    "ag/gemini-3.8-flash",
-    "cx/gpt-5.6-luna-review",
-    "cx/gpt-5.6-sol-review",
-    "cx/gpt-5.6-terra-review",
-    "cx/gpt-6-luna",
-    "cx/gpt-5.6-luna",
+    "cx/gpt-6.2-sol",
+    "cx/gpt-6-sol",
     "cx/gpt-6.1-sol",
     "cx/gpt-6-astra",
-    "cx/gpt-5.6-terra",
-    "cx/gpt-6-sol",
-    "cx/gpt-5.6-sol",
-    "ag/claude-sonnet-4-6",
+    "cx/gpt-6-luna",
+    "chat-default",
   ];
   const nowMs = Date.now();
   const codexInCooldown =
@@ -1927,7 +1921,7 @@ function findUniversalCaptchaFramesInTree(frameTree) {
 }
 
 /**
- * Calls the Vision API (`ag/gemini-3.8-flash-low`) to solve Outlook/Hotmail Arkose FunCaptcha
+ * Calls the Vision API (`ag/gemini-3-flash`) to solve Outlook/Hotmail Arkose FunCaptcha
  * (`arkose_tile` 6-tile grid or `arkose_arrows` rotation stepper) or Facebook/Microsoft `text_captcha`.
  */
 async function askVisionForArkoseOrTextCaptcha(

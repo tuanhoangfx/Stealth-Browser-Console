@@ -1298,3 +1298,175 @@ test("shouldPreserveChallengedState & syncProfilePlatformsToP0020IfChanged never
     else process.env.DATABOX_SUPABASE_SERVICE_ROLE = prevKey;
   }
 });
+
+test("shouldSkipStealthP0020Patch strips unchanged mail_forward/status and suppresses redundant heartbeat within 4h", () => {
+  const { shouldSkipStealthP0020Patch } = require("../stealth-multiplatform-sync.cjs");
+  const nowMs = Date.parse("2026-12-29T12:00:00.000Z");
+  const latestRow = {
+    status: "active",
+    browser: "0022",
+    note: "",
+    mail_forward: "c22@infi28.com",
+    stealth_status: "logged_in",
+    stealth_checked_at: "2026-12-29T10:30:00.000Z",
+    updated_at: "2026-12-29T10:30:00.000Z",
+    stealth_cookies: [
+      { domain: ".google.com", name: "SID", value: "abc", path: "/" },
+      { domain: ".google.com", name: "LSID", value: "def", path: "/" },
+    ],
+    stealth_snapshot: {
+      v: 1,
+      status: "logged_in",
+      result_code: "authenticated_session",
+      checked_at: "2026-12-29T10:30:00.000Z",
+    },
+  };
+
+  const patchSame = {
+    status: "active",
+    browser: "0022",
+    mail_forward: "c22@infi28.com",
+    stealth_status: "logged_in",
+    stealth_checked_at: "2026-12-29T12:00:00.000Z",
+    stealth_cookies: [
+      { domain: ".google.com", name: "LSID", value: "def", path: "/" },
+      { domain: ".google.com", name: "SID", value: "abc", path: "/" },
+    ],
+    stealth_snapshot: {
+      v: 1,
+      status: "logged_in",
+      result_code: "authenticated_session",
+      checked_at: "2026-12-29T12:00:00.000Z",
+      evidence: "live refresh",
+    },
+  };
+  assert.equal(shouldSkipStealthP0020Patch(latestRow, patchSame, { nowMs }), true);
+  assert.equal("mail_forward" in patchSame, false);
+
+  const patchChangedFwd = {
+    ...patchSame,
+    mail_forward: "c99@infi28.com",
+  };
+  assert.equal(shouldSkipStealthP0020Patch(latestRow, patchChangedFwd, { nowMs }), false);
+  assert.equal(patchChangedFwd.mail_forward, "c99@infi28.com");
+
+  const staleNowMs = Date.parse("2026-12-29T15:00:00.000Z");
+  assert.equal(shouldSkipStealthP0020Patch(latestRow, { ...patchSame, mail_forward: "c22@infi28.com" }, { nowMs: staleNowMs }), false);
+});
+
+test("buildP0020RowSnapshotAndPatch purges stale firebase_refresh_token on ElevenLabs account_mismatch and rejects cross-email tokens", () => {
+  const { nextSnap: mismatchSnap } = buildP0020RowSnapshotAndPatch({
+    svc: "ElevenLabs",
+    svcLower: "elevenlabs",
+    match: {
+      loggedIn: false,
+      resultCode: "account_mismatch",
+      actualAccount: "hannelorecleveland98@gmail.com",
+    },
+    row: {
+      id: "row-el-0166",
+      service: "ElevenLabs",
+      account: "p166@elixcard.com",
+      status: "active",
+      stealth_snapshot: {
+        status: "logged_in",
+        firebase_refresh_token: "AMf-stale-foreign-token-0138",
+        elevenlabs_email_verified: true,
+      },
+    },
+    curSnap: {
+      status: "logged_in",
+      firebase_refresh_token: "AMf-stale-foreign-token-0138",
+      elevenlabs_email_verified: true,
+    },
+    targetStatus: "not_logged_in",
+    rowStatusLower: "active",
+    pairs: [],
+    vaultEntryCookies: [],
+    code: "0166",
+    profileId: "c636b61f-d0f5-4643-89a8-9bb798651723",
+    source: "p0003_window_close_sync:elevenlabs",
+    nowIso: "2026-12-29T13:10:00.000Z",
+    needsRowStatusPromotion: false,
+    hasStaleChallengeNoteWhenLoggedIn: false,
+    existingRowNote: "",
+    hasFreshDecryptedPairs: false,
+    needsBrowserAssignmentUpdate: false,
+  });
+  assert.equal(mismatchSnap.firebase_refresh_token, undefined);
+  assert.equal(mismatchSnap.elevenlabs_email_verified, undefined);
+
+  const { nextSnap: foreignTokSnap } = buildP0020RowSnapshotAndPatch({
+    svc: "ElevenLabs",
+    svcLower: "elevenlabs",
+    aiUidSpec: { key: "xi_user_id", method: "elevenlabs_v1_user_api" },
+    match: {
+      loggedIn: true,
+      resultCode: "elevenlabs_session",
+      matchedNames: ["LocalStorage:elevenlabs.io"],
+      accountEmail: "hannelorecleveland98@gmail.com",
+      firebaseRefreshToken: "AMf-wrong-email-rt",
+    },
+    row: {
+      id: "row-el-0166",
+      service: "ElevenLabs",
+      account: "p166@elixcard.com",
+      status: "active",
+      stealth_snapshot: { status: "logged_in", xi_user_id: "user_166" },
+    },
+    curSnap: { status: "logged_in", xi_user_id: "user_166" },
+    targetStatus: "logged_in",
+    rowStatusLower: "active",
+    pairs: [],
+    vaultEntryCookies: [],
+    code: "0166",
+    profileId: "c636b61f-d0f5-4643-89a8-9bb798651723",
+    source: "p0003_window_close_sync:elevenlabs",
+    nowIso: "2026-12-29T13:10:00.000Z",
+    needsRowStatusPromotion: false,
+    hasStaleChallengeNoteWhenLoggedIn: false,
+    existingRowNote: "",
+    hasFreshDecryptedPairs: false,
+    needsBrowserAssignmentUpdate: false,
+  });
+  assert.equal(foreignTokSnap.firebase_refresh_token, undefined);
+});
+
+test("shouldPreserveChallengedState protects Muse CCV checkpoint and Hacked Appeal rows from disk cookie scan demotion/promotion", () => {
+  const { shouldPreserveChallengedState } = require("./p0020-snapshot-builder.cjs");
+  const ccvRow = {
+    id: "muse-0271",
+    service: "Muse",
+    browser: "0271",
+    status: "appeal",
+    plan_status: "Appeal",
+    plan_issue: "CCV Checkpoint (checkpointRequired)",
+    stealth_snapshot: {
+      status: "appeal",
+      logged_in: false,
+      result_code: "muse_ccv_checkpoint_required",
+      upstream_reason: "checkpointRequired",
+    },
+  };
+  assert.equal(shouldPreserveChallengedState(ccvRow, true, {}), true);
+  assert.equal(shouldPreserveChallengedState(ccvRow, false, {}), true);
+  assert.equal(
+    shouldPreserveChallengedState({ ...ccvRow, status: "check_mail" }, false, {}),
+    true,
+  );
+  assert.equal(
+    shouldPreserveChallengedState(
+      {
+        id: "muse-0346-appeal",
+        service: "Muse",
+        status: "appeal",
+        plan_status: "Appeal",
+        plan_issue: "Hacked Appeal",
+        stealth_snapshot: { result_code: "recovery_appeal_submitted" },
+      },
+      true,
+      {},
+    ),
+    true,
+  );
+});
