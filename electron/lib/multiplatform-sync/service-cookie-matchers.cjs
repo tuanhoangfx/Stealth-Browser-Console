@@ -944,7 +944,9 @@ function matchServiceSpaStorage(serviceName, spaSummary) {
       const accountEmail = emailMatch ? normalizeComparableEmail(emailMatch[1]) : "";
       return { matched: true, evidence: "IndexedDB:firebaseLocalStorage", accountEmail, firebaseRefreshToken };
     }
-    const lsAuthMatch = ls.match(/_https:\/\/(?:[a-z0-9-]+\.)?elevenlabs\.io[\x01][^\x01\n]*firebase:authUser([^\n]{0,1600})/i);
+    const lsAuthMatch =
+      ls.match(/_https:\/\/(?:[a-z0-9-]+\.)?elevenlabs\.io[\x01][^\x01\n]*firebase:authUser([^\n]{0,1600})/i) ||
+      ls.match(/firebase:authUser:AIzaSyBSsRE_1Os04(?:-bxpd5JTLIniy3UK4OqKys)?:\[DEFAULT\]([^\n]{0,1600})/i);
     if (lsAuthMatch) {
       const lsWindow = lsAuthMatch[0] || "";
       const lsEmailMatch =

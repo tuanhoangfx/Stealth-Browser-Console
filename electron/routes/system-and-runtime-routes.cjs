@@ -397,6 +397,7 @@ function buildSystemAndRuntimeRoutes(deps) {
                 ck.endsWith("profile-backup-meta.cjs") ||
                 ck.endsWith("webstore-extension.cjs") ||
                 ck.endsWith("native-session-backup.cjs") ||
+                ck.endsWith("agent-personal-mirror-100xx.cjs") ||
                 ck.endsWith("profile-cookie-guard.cjs") ||
                 ck.endsWith("profile-chrome-preferences.cjs") ||
                 ck.endsWith("native-extension-load.cjs") ||
@@ -532,10 +533,10 @@ function buildSystemAndRuntimeRoutes(deps) {
               }
             });
             ipcMain.removeHandler("extension:reloadOpenProfiles");
-            ipcMain.handle("extension:reloadOpenProfiles", async () => {
+            ipcMain.handle("extension:reloadOpenProfiles", async (_event, payload = {}) => {
               const { triggerOpenProfilesExtensionReload } = require("../lib/extensions-status.cjs");
               const root = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot || screenshotsRoot();
-              return triggerOpenProfilesExtensionReload(root);
+              return triggerOpenProfilesExtensionReload(root, { target: payload?.target || "all" });
             });
             ipcMain.removeHandler("extension:status");
             ipcMain.handle("extension:status", () => {
@@ -1584,7 +1585,15 @@ function buildSystemAndRuntimeRoutes(deps) {
           const body = ctx.body || {};
           const codes = Array.isArray(body.codes) ? body.codes : null;
           const force = Boolean(body.force);
-          const preserveGoogleAuth = Boolean(body.preserveGoogleAuth);
+          const preserveGoogleAuth =
+            body.preserveGoogleAuth === undefined ? undefined : Boolean(body.preserveGoogleAuth);
+          const preserveWorkspaceAuth =
+            body.preserveWorkspaceAuth === undefined ? undefined : Boolean(body.preserveWorkspaceAuth);
+          const cloneSessionAndExtensions =
+            body.cloneSessionAndExtensions === undefined ? undefined : Boolean(body.cloneSessionAndExtensions);
+          const independentMirror =
+            body.independentMirror === undefined ? undefined : Boolean(body.independentMirror);
+          const allowBackupWhenSourceLocked = Boolean(body.allowBackupWhenSourceLocked);
           const { syncAllPersonalMirrors10001To10020 } = require("../lib/agent-personal-mirror-100xx.cjs");
           const resolvedRoot = typeof userDataRoot === "function" ? userDataRoot() : userDataRoot;
           const res = syncAllPersonalMirrors10001To10020({
@@ -1592,6 +1601,10 @@ function buildSystemAndRuntimeRoutes(deps) {
             userDataRoot: resolvedRoot,
             force,
             preserveGoogleAuth,
+            preserveWorkspaceAuth,
+            cloneSessionAndExtensions,
+            independentMirror,
+            allowBackupWhenSourceLocked,
             codes,
           });
           return send.json(ctx.res, 200, res);

@@ -34,10 +34,10 @@
   },
   "health": {
     "status": "Active",
-    "note": "CWS published v0.1.72 — bpccbocjndlkbdfddfclmpgabcomlech"
+    "note": "CWS in_review v0.1.94 (live v0.1.72) — bpccbocjndlkbdfddfclmpgabcomlech"
   },
   "release": {
-    "version": "0.1.72",
+    "version": "0.1.124",
     "readiness": [
       "manifest-v3",
       "operator-cdp-contract",
@@ -49,10 +49,10 @@
       "url": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/tag/v0.1.72",
       "publishedAt": "2026-12-28T11:19:35.032Z",
       "asset": {
-        "name": "E0002-browser-operator-v0.1.72.zip",
-        "downloadUrl": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/download/v0.1.72/E0002-browser-operator-v0.1.72.zip",
-        "size": 446144,
-        "sha256": "79e0e297336faba9aec1654e7cf605b43fb9a6d85058e10fedc1428934b8451c"
+        "name": "E0002-browser-operator-v0.1.115.zip",
+        "downloadUrl": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/download/v0.1.115/E0002-browser-operator-v0.1.115.zip",
+        "size": 500669,
+        "sha256": "acc62bfd50e8682f083c0a35a9dcfd025f5941a14b3ca6652405760f699e65b6"
       }
     }
   },
@@ -65,9 +65,9 @@
     "chromeWebStorePublisherId": "2a7913fe-ce44-44df-817f-c62be3f9cef2",
     "privacyPolicy": "https://databox.infi28.com/e0002-privacy.html"
   },
-  "manifestUpdatedAt": "2026-12-30T05:17:04.045Z",
+  "manifestUpdatedAt": "2026-12-30T19:51:44.662Z",
   "versions": {
-    "current": "0.1.72",
+    "current": "0.1.124",
     "latestPublished": "0.1.72"
   },
   "ship": {
@@ -86,12 +86,13 @@
     "syncedAt": "2026-10-28T14:11:22.665Z"
   },
   "chromeWebStore": {
-    "listingStatus": "published",
+    "listingStatus": "in_review",
     "visibility": "public",
-    "submittedAt": "2026-12-28",
-    "lastStatusAt": "2026-12-30T05:17:04.045Z",
-    "submittedVersion": "0.1.72",
+    "submittedAt": "2026-12-30",
+    "lastStatusAt": "2026-12-30T19:47:33.705Z",
+    "submittedVersion": "0.1.94",
     "submittedState": "PENDING_REVIEW",
-    "publishedVersion": "0.1.72"
+    "publishedVersion": "0.1.72",
+    "queuedVersion": "0.1.121"
   }
 }

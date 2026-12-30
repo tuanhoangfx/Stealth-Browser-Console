@@ -4,7 +4,7 @@
  * Usage: node scripts/smoke-packaged-auth.mjs [dist/index.html]
  *
  * Fails ship if the UI bundle still embeds the retired *.supabase.co Hub host
- * or omits hub-api.infi.io.vn (see P0003 packaged "No access" false deny).
+ * or omits hub-api.infi28.com / *.infi28.net (see P0003 packaged "No access" false deny).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -22,14 +22,19 @@ const indexPath = path.isAbsolute(arg) ? arg : path.join(root, arg);
 const url = `file:///${indexPath.replace(/\\/g, "/")}`;
 
 const LEGACY_HUB_HOST = "fmnrafpzctuhxjaaomzt.supabase.co";
-const HUB_API_HOSTS = ["hub-api.infi28.com", "hub-api.infi.io.vn"];
+const HUB_API_HOSTS = ["hub-api.infi28.com", "hub-api.infi28.net"];
 const HUB_API_HOST = HUB_API_HOSTS[0];
 
 const policy = packagedContentSecurityPolicy();
 const cspHubApiOk = HUB_API_HOSTS.some((h) => new RegExp(`https://${h.replace(/\./g, "\\.")}`).test(policy));
+const cspInfiNetOk = /https:\/\/\*\.infi28\.net/.test(policy);
 const cspSupabaseOk = /https:\/\/\*\.supabase\.co/.test(policy);
 if (!cspHubApiOk) {
   console.error(`smoke-packaged-auth: CSP missing https://${HUB_API_HOST} in connect-src`);
+  process.exit(1);
+}
+if (!cspInfiNetOk) {
+  console.error("smoke-packaged-auth: CSP missing https://*.infi28.net in connect-src");
   process.exit(1);
 }
 if (!cspSupabaseOk) {

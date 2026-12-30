@@ -823,7 +823,7 @@ function shouldRefreshNativeBackupSlot(userDataDir, ckPath, profileCode) {
     const manifestPath = path.join(backupRoot, "slot-latest", "manifest.json");
     const ckStat = fs.existsSync(ckPath) ? fs.statSync(ckPath) : null;
     if (!ckStat || ckStat.size <= 20480) return false;
-    const isPriorityRange = /^(?:0\d{3}|\d{5,})$/.test(cleanCode);
+    const isPriorityRange = /^(?:0\d{3}|1000|\d{5,})$/.test(cleanCode);
     if (!fs.existsSync(manifestPath)) {
       return isPriorityRange;
     }

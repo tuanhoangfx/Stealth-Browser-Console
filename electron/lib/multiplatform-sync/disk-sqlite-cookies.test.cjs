@@ -211,4 +211,14 @@ test("matchServiceSpaStorage extracts ElevenLabs accountEmail from LocalStorage 
   });
   assert.equal(idbRes.matched, true);
   assert.equal(idbRes.accountEmail, "p166@elixcard.com");
+
+  // Chromium LevelDB compaction strips adjacent `_https://elevenlabs.io\x01` prefix before `firebase:authUser`
+  const compactedLdb = matchServiceSpaStorage("ElevenLabs", {
+    localStorageText:
+      'random\rfirebase:authUser:AIzaSyBSsRE_1Os04-bxpd5JTLIniy3UK4OqKys:[DEFAULT]\x01\x0c\r{"uid":"NSvr1","email":"p2265@elixcard \x11Verified":true}',
+    indexedDbFolders: [],
+    idbTextByHost: {},
+  });
+  assert.equal(compactedLdb.matched, true);
+  assert.equal(compactedLdb.evidence, "LocalStorage:elevenlabs.io");
 });

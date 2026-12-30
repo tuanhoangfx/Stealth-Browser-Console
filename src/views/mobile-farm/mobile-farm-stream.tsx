@@ -316,6 +316,9 @@ export type MobileFarmDeviceEvaluation = {
   proxyIp?: string | null;
   proxyCaptive?: boolean;
   proxyOutcome?: string | null;
+  activeCarrier?: string | null;
+  eligibleSims?: string[];
+  simFallbackActive?: boolean;
   earlyVbusLossActive?: boolean;
   weakPowerPathActive?: boolean;
   autoAction: string;
@@ -344,6 +347,18 @@ export type MobileFarmOrchestratorSummary = {
     sentThisSession?: number;
     lastCommentOutcome?: string | null;
   } | null;
+  cellularSimsState?: Record<
+    string,
+    {
+      activeCarrier?: string | null;
+      activeSubId?: number | null;
+      eligibleSims?: string[];
+      fallbackActive?: boolean;
+      fallbackMode?: string | null;
+      proxyIp?: string | null;
+      updatedAt?: string | null;
+    }
+  > | null;
   goalBacklog: MobileFarmOrchestratorGoal[];
   deviceAssignments: MobileFarmOrchestratorAssignment[];
   totals?: {

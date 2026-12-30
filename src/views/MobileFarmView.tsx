@@ -22,7 +22,8 @@ import {
   HubSegmentToggle,
   KpiStrip,
   compactIconSize,
-  searchTextIncludes,
+  normalizeDirectorySearchHaystack,
+  searchNormalizedTextIncludes,
   useHubVirtualRows,
   type KpiTileData,
 } from "@tool-workspace/hub-ui";
@@ -43,6 +44,55 @@ import {
   type PhysicalWallDevice,
 } from "./mobile-farm/MobileFarmFiveDeviceWall";
 import { MobileFarmPhoneCard } from "./mobile-farm/MobileFarmPhoneCard";
+
+const MOBILE_CARD_HAYSTACK_CACHE = new WeakMap<object, string>();
+const PHYSICAL_DEVICE_HAYSTACK_CACHE = new WeakMap<object, string>();
+
+function getMobileCardSearchHaystack(c: {
+  titleCode?: string | null;
+  modelLabel?: string | null;
+  endpointLabel?: string | null;
+  subMetaLabel?: string | null;
+  badgeTopLeft?: string | null;
+  c_user?: string | null;
+  fbAccountLabel?: string | null;
+}): string {
+  const cached = MOBILE_CARD_HAYSTACK_CACHE.get(c);
+  if (cached !== undefined) return cached;
+  const normalized = normalizeDirectorySearchHaystack([
+    c.titleCode,
+    c.modelLabel,
+    c.endpointLabel,
+    c.subMetaLabel,
+    c.badgeTopLeft,
+    c.c_user,
+    c.fbAccountLabel,
+  ]);
+  MOBILE_CARD_HAYSTACK_CACHE.set(c, normalized);
+  return normalized;
+}
+
+function getPhysicalDeviceSearchHaystack(d: {
+  name?: string | null;
+  ip?: string | null;
+  serial?: string | null;
+  proxyLabel?: string | null;
+  activeTaskTitle?: string | null;
+  os?: string | null;
+}): string {
+  const cached = PHYSICAL_DEVICE_HAYSTACK_CACHE.get(d);
+  if (cached !== undefined) return cached;
+  const normalized = normalizeDirectorySearchHaystack([
+    d.name,
+    d.ip,
+    d.serial,
+    d.proxyLabel,
+    d.activeTaskTitle,
+    d.os,
+  ]);
+  PHYSICAL_DEVICE_HAYSTACK_CACHE.set(d, normalized);
+  return normalized;
+}
 import { MobileFarmTheaterOverlay } from "./mobile-farm/MobileFarmTheaterOverlay";
 import {
   FARM_PREFS_STORAGE_KEY,
@@ -781,8 +831,7 @@ export const MobileFarmView = memo(function MobileFarmView({
       if (groupFilter === "samsung" && !/samsung|sm-/i.test(`${c.manufacturer} ${c.modelLabel}`)) return false;
 
       if (q) {
-        const hay = `${c.titleCode} ${c.modelLabel} ${c.endpointLabel} ${c.subMetaLabel} ${c.badgeTopLeft} ${c.c_user || ""} ${c.fbAccountLabel || ""}`;
-        if (!searchTextIncludes(hay, q)) return false;
+        if (!searchNormalizedTextIncludes(getMobileCardSearchHaystack(c), q, true)) return false;
       }
       return true;
     });
@@ -1066,10 +1115,7 @@ export const MobileFarmView = memo(function MobileFarmView({
       if (wallSegment === "physical_android" && d.os !== "android") return false;
       if (wallSegment === "physical_ios" && d.os !== "ios") return false;
       if (!q) return true;
-      return searchTextIncludes(
-        `${d.name} ${d.ip} ${d.serial} ${d.proxyLabel} ${d.activeTaskTitle} ${d.os}`,
-        q,
-      );
+      return searchNormalizedTextIncludes(getPhysicalDeviceSearchHaystack(d), q, true);
     });
   }, [fivePhysicalDevices, searchQuery, wallSegment]);
 

@@ -310,6 +310,21 @@ export const MobileFarmExecutionBoard = memo(function MobileFarmExecutionBoard({
                       {powerPath.text}
                     </div>
                   ) : null}
+                  {ev?.activeCarrier ? (
+                    <div
+                      className={`truncate border-t border-white/5 pt-1 font-mono text-[9px] ${
+                        ev.simFallbackActive ? "text-amber-300" : "text-emerald-300/90"
+                      }`}
+                      title={`Active SIM: ${ev.activeCarrier}${ev.eligibleSims?.length ? ` · Backup: ${ev.eligibleSims.join(", ")}` : ""}`}
+                    >
+                      SIM: {ev.activeCarrier}
+                      {ev.simFallbackActive
+                        ? " · TopProxy 45"
+                        : ev.eligibleSims?.length
+                          ? ` · Backup: ${ev.eligibleSims.join(", ")}`
+                          : ""}
+                    </div>
+                  ) : null}
                   {ev?.autoAction ? (
                     <div
                       className={`truncate border-t border-white/5 pt-1 font-mono text-[9px] ${

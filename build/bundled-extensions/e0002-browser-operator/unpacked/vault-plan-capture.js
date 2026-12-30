@@ -100,7 +100,12 @@ export function generateStandardVaultPassword(service = "") {
   }
   const c1 = String.fromCharCode(65 + (bytes[0] % 26));
   const c2 = String.fromCharCode(65 + (bytes[1] % 26));
-  const suffix = /^(?:chatgpt|openai)$/i.test(String(service || "").trim()) ? "@22222" : "@2";
+  const svc = String(service || "").trim();
+  const suffix = /^(?:chatgpt|openai)$/i.test(svc)
+    ? "@22222"
+    : /^(?:u-?next)$/i.test(svc)
+      ? "A2"
+      : "@2";
   return `open${c1}${c2}${suffix}`;
 }
 
@@ -127,13 +132,14 @@ const MAGIC_LINK_QUERY_SIGNAL_RE =
   /[?&](?:token|magic_token|login_token|auth_token|verification_token|code|ticket|magic|st|ott|oobCode|hash|key|email_token)=[^&\s]{8,}/i;
 
 const TRUSTED_CLICK_OR_AUTH_DOMAIN_RE =
-  /(?:claude\.ai|anthropic\.com|cursor\.sh|cursor\.com|perplexity\.ai|medium\.com|suno\.com|suno\.ai|openai\.com|chatgpt\.com|x\.ai|grok\.com|heygen\.com|runwayml\.com|klingai\.com|canva\.com|capcut\.com|airwallex\.com|sendgrid\.net|awstrack\.me|customeriomail\.com|mailgun\.org|postmarkapp\.com|clerk\.accounts\.dev|stytch\.com|workos\.com|supabase\.co|auth0\.com)$/i;
+  /(?:sheerid\.com|claude\.ai|anthropic\.com|cursor\.sh|cursor\.com|perplexity\.ai|medium\.com|suno\.com|suno\.ai|openai\.com|chatgpt\.com|x\.ai|grok\.com|heygen\.com|runwayml\.com|klingai\.com|canva\.com|capcut\.com|airwallex\.com|unext\.jp|meitu\.com|nordaccount\.com|nordvpn\.com|surfshark\.com|expressvpn\.com|figma\.com|deepseek\.com|spotify\.com|zoom\.us|grammarly\.com|sendgrid\.net|awstrack\.me|customeriomail\.com|mailgun\.org|postmarkapp\.com|clerk\.accounts\.dev|stytch\.com|workos\.com|supabase\.co|auth0\.com)$/i;
 
 function unescapeHtmlAmp(rawUrl = "") {
   return String(rawUrl || "")
     .trim()
     .replace(/&amp;/gi, "&")
     .replace(/&#x3D;/gi, "=")
+    .replace(/&#61;/gi, "=")
     .replace(/[).,;'"\]>]+$/, "");
 }
 
@@ -143,6 +149,13 @@ export function extractMagicLinkFromMailContent({
   serviceUrl = "",
   serviceName = "",
 } = {}) {
+  if (/sheerid/i.test(String(serviceName || "")) || /sheerid\.com/i.test(String(serviceUrl || ""))) {
+    const sheerCombined = unescapeHtmlAmp(`${html || ""}\n${text || ""}`);
+    const sheerMatch = sheerCombined.match(
+      /https:\/\/(?:services|my)\.sheerid\.com\/verify\/[^\s"'<>]*?(?:emailToken|verificationId)=[^\s"'<>]+/i,
+    );
+    if (sheerMatch?.[0]) return unescapeHtmlAmp(sheerMatch[0]);
+  }
   let targetRootDomain = "";
   if (serviceUrl) {
     try {
@@ -608,13 +621,16 @@ export function buildServiceQuotaPayload(service, msg = {}, nowIso = new Date().
     };
   }
 
-  /* ── 6. Video & Media AI Suite (`CapCut`, `Canva`, `HeyGen`, `Runway`, `Kling`, `Suno`, `Perplexity`) ── */
-  if (/^(?:capcut|canva|heygen|runway|kling|suno|perplexity)$/i.test(svc)) {
+  /* ── 6. Video, Design, VPN & Productivity Suite ── */
+  if (/^(?:capcut|canva|heygen|runway|kling|suno|perplexity|u-next|unext|figma|deepseek|grammarly|meitu|nordvpn|surfshark|expressvpn|spotify|zoom)$/i.test(svc)) {
     const media = (msg.mediaQuota && typeof msg.mediaQuota === "object" ? msg.mediaQuota : msg) || {};
-    const keyLow = svc.toLowerCase();
+    const keyLow = svc.toLowerCase() === "unext" ? "u-next" : svc.toLowerCase();
     const rawTier = String(media.planType || media.plan || media.tier || media.domPlanHint || "Free").trim();
     const roleLow = String(media.workspaceRole || media.teamRole || media.role || "").trim().toLowerCase();
-    const isTeamFlag = Boolean(media.isTeam || /\b(?:team|teams|enterprise|education|edu|nonprofit|workspace)\b/i.test(rawTier));
+    const isTeamFlag = Boolean(
+      media.isTeam ||
+        /\b(?:team|teams|business|organization|org|enterprise|education|edu|nonprofit|workspace|family)\b/i.test(rawTier),
+    );
     const isTeamOwner = !isTeamFlag || /^(?:owner|primary_owner|primary-owner|admin|creator|teacher)$/.test(roleLow);
 
     const creditsRem = Number(media.creditsRemaining ?? media.remainingCredits ?? media.remainPoints ?? media.creditsLeft);
@@ -622,6 +638,28 @@ export function buildServiceQuotaPayload(service, msg = {}, nowIso = new Date().
     const hasCreditsRem = Number.isFinite(creditsRem) && creditsRem >= 0;
     const hasCreditsLim = Number.isFinite(creditsLim) && creditsLim > 0;
     const planExpiresAt = toValidIsoOrNull(media.expiresAt || media.renewsAt || media.renewsOn || media.periodEnd);
+
+    if (keyLow === "deepseek" && !/\b(?:pro|plus|enterprise|funded|topped|paid|api)\b/i.test(rawTier) && !(hasCreditsRem && creditsRem > 0)) {
+      if (/logged\s*in|active|chat/i.test(rawTier)) {
+        return {
+          hasQuotaTelemetry: Boolean(hasCreditsRem),
+          canWritePersonalPlan: false,
+          isPaidPersonalPlan: false,
+          planLabel: "DeepSeek Active",
+          tierLabel: "Normal",
+          planStatus: "Active",
+          planExpiresAt,
+          quotaStatus: "ok",
+          wsExtra: {
+            plan: "Free",
+            rawTier,
+            subscriptionStatus: "free",
+            source: "e0002_deepseek_session_sync",
+          },
+          quotaSnapshot: null,
+        };
+      }
+    }
 
     let planLabel = "Free";
     if (keyLow === "capcut") {
@@ -653,21 +691,81 @@ export function buildServiceQuotaPayload(service, msg = {}, nowIso = new Date().
     } else if (keyLow === "perplexity") {
       if (/enterprise/i.test(rawTier)) planLabel = "Perplexity Enterprise Pro";
       else if (/\bpro\b|max/i.test(rawTier)) planLabel = "Perplexity Pro";
+    } else if (keyLow === "u-next") {
+      if (/trial|無料トライアル|31日間/i.test(rawTier)) planLabel = "U-NEXT Trial 31d";
+      else if (/monthly|月額プラン|見放題|active|paid|\bpro\b/i.test(rawTier) || (hasCreditsRem && creditsRem >= 500)) {
+        planLabel = "U-NEXT Monthly";
+      }
+    } else if (keyLow === "figma") {
+      if (/education|\bedu\b|student/i.test(rawTier)) planLabel = "Figma Education";
+      else if (/enterprise/i.test(rawTier)) planLabel = "Figma Enterprise";
+      else if (/organization|\borg\b/i.test(rawTier)) planLabel = "Figma Organization";
+      else if (/professional|\bpro\b|paid/i.test(rawTier)) planLabel = "Figma Professional";
+    } else if (keyLow === "deepseek") {
+      if (/\b(?:pro|plus|enterprise)\b/i.test(rawTier)) planLabel = "DeepSeek Pro";
+      else if (/funded|topped|paid|api/i.test(rawTier) || (hasCreditsRem && creditsRem > 0)) {
+        planLabel = "DeepSeek API Funded";
+      }
+    } else if (keyLow === "grammarly") {
+      if (/enterprise/i.test(rawTier)) planLabel = "Grammarly Enterprise";
+      else if (/business|\bteam\b/i.test(rawTier)) planLabel = "Grammarly Business";
+      else if (/education|\bedu\b/i.test(rawTier)) planLabel = "Grammarly Education";
+      else if (/\bpro\b|premium|paid/i.test(rawTier) || Boolean(media.isPro)) planLabel = "Grammarly Pro";
+    } else if (keyLow === "meitu") {
+      if (media.xiuxiuVip === 3 || /\bexpired\b|已过期/i.test(rawTier)) planLabel = "Free";
+      else if (/vip\+|svip|super\s*vip/i.test(rawTier)) planLabel = "Meitu VIP+";
+      else if (media.xiuxiuVip === 1 || /\bvip\b|\bpro\b|active|paid/i.test(rawTier)) planLabel = "Meitu VIP";
+    } else if (keyLow === "nordvpn") {
+      if (/ultra/i.test(rawTier)) planLabel = "NordVPN Ultra";
+      else if (/complete/i.test(rawTier)) planLabel = "NordVPN Complete";
+      else if (/plus|prime/i.test(rawTier)) planLabel = "NordVPN Plus";
+      else if (/standard|basic|active|paid|vpn/i.test(rawTier) || Boolean(media.isPro)) planLabel = "NordVPN Active";
+    } else if (keyLow === "surfshark") {
+      if (/one\+|one\s*plus/i.test(rawTier)) planLabel = "Surfshark One+";
+      else if (/\bone\b/i.test(rawTier)) planLabel = "Surfshark One";
+      else if (/starter|active|paid|vpn/i.test(rawTier) || Boolean(media.isPro)) planLabel = "Surfshark Active";
+    } else if (keyLow === "expressvpn") {
+      if (/\bpro\b/i.test(rawTier)) planLabel = "ExpressVPN Pro";
+      else if (/advanced/i.test(rawTier)) planLabel = "ExpressVPN Advanced";
+      else if (/active|paid|basic|vpn|subscription/i.test(rawTier) || Boolean(media.isPro)) {
+        planLabel = "ExpressVPN Active";
+      }
+    } else if (keyLow === "spotify") {
+      if (/family/i.test(rawTier)) planLabel = "Spotify Family";
+      else if (/duo/i.test(rawTier)) planLabel = "Spotify Duo";
+      else if (/student/i.test(rawTier)) planLabel = "Spotify Student";
+      else if (/premium|individual|paid|\bpro\b/i.test(rawTier) || Boolean(media.isPro)) {
+        planLabel = "Spotify Premium";
+      }
+    } else if (keyLow === "zoom") {
+      if (/enterprise/i.test(rawTier)) planLabel = "Zoom Enterprise";
+      else if (/business/i.test(rawTier)) planLabel = "Zoom Business";
+      else if (/education|\bedu\b/i.test(rawTier)) planLabel = "Zoom Education";
+      else if (/\bpro\b|workplace\s*pro|licensed|paid/i.test(rawTier) || Boolean(media.isPro)) {
+        planLabel = "Zoom Pro";
+      }
     }
 
     const isFree = planLabel === "Free";
     const hasTelemetry = Boolean(
-      media.planType || media.plan || media.tier || media.domPlanHint || hasCreditsRem || media.isPro !== undefined,
+      media.planType ||
+        media.plan ||
+        media.tier ||
+        media.domPlanHint ||
+        hasCreditsRem ||
+        media.isPro !== undefined ||
+        media.xiuxiuVip !== undefined,
     );
-    // Mục 5 (`account-ops-sop.md`): Team/Edu members keep personal `plan_package` untouched
+    // Mục 5 (`account-ops-sop.md`): Team/Edu/Org/Business members keep personal `plan_package` untouched
     const canWritePersonalPlan = hasTelemetry && (!isTeamFlag || isTeamOwner);
     const displayPlanLabel = !isFree && isTeamFlag && !isTeamOwner ? `${planLabel} (Member)` : planLabel;
     const quotaStatus = !isFree && hasCreditsRem && hasCreditsLim && creditsRem <= 0 ? "exhausted" : "ok";
+    const metricLabel = keyLow === "u-next" ? "Points" : keyLow === "deepseek" ? "Balance" : "Credits";
 
     const metrics = hasCreditsRem
       ? [
           {
-            label: "Credits",
+            label: metricLabel,
             used: hasCreditsLim ? Math.max(0, creditsLim - creditsRem) : 0,
             limit: hasCreditsLim ? creditsLim : creditsRem,
             remaining: creditsRem,
@@ -843,6 +941,15 @@ export function classifyAccountFaultSignal({
   }
 
   // 2. URL & Visible DOM Banner fault signals
+  // Standing Order §9: Google QR / Phone identity challenge (`/challenge/iap`)
+  if (/accounts\.google\.com\/.*\/challenge\/iap(?:\/|$|\?)/i.test(cleanUrl)) {
+    return {
+      hasFault: true,
+      faultKind: "checkpoint_qr",
+      reasonCode: "checkpoint_qr",
+      summary: "Google QR / Phone Identity Checkpoint (/challenge/iap)",
+    };
+  }
   if (/checkpoint\/1501092823525282/i.test(cleanUrl)) {
     return {
       hasFault: true,
@@ -956,6 +1063,28 @@ export function buildAccountFaultVaultPatch({
   const todayDdMmYy = formatPlanDateDdMmYy(now);
   const hasPersonalPlanPkg = !isTeamMemberOnly && Boolean(String(row?.plan_package || "").trim());
   const reasonCode = String(fault.reasonCode || fault.faultKind);
+
+  if (fault.faultKind === "checkpoint_qr") {
+    return {
+      skipDbWrite: false,
+      patchBody: {
+        status: "checkpoint_qr",
+        stealth_snapshot: {
+          ...prevSnap,
+          status: "quarantined_sms",
+          logged_in: false,
+          result_code: "checkpoint_qr",
+          specific_label: "checkpoint_qr",
+          sms_quarantined: true,
+          auto_unlock_exhausted: true,
+          fault_detected_via: "e0002_unified_api_dom_probe",
+          checked_at: nowIso,
+        },
+        stealth_checked_at: nowIso,
+        updated_at: nowIso,
+      },
+    };
+  }
 
   if (fault.faultKind === "ms_graph_invalid_grant") {
     return {

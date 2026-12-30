@@ -749,11 +749,13 @@ export async function reloadOperatorExtension(): Promise<OperatorExtensionStatus
   throw new Error("Failed to reload E0002 Browser Operator");
 }
 
-export async function reloadOpenProfilesExtensions(): Promise<import("./types").ReloadOpenProfilesExtensionsResult> {
+export async function reloadOpenProfilesExtensions(
+  target: "all" | "e0001" | "e0002" = "all",
+): Promise<import("./types").ReloadOpenProfilesExtensionsResult> {
   const bridge = api();
   if (typeof bridge.reloadOpenProfilesExtensions === "function") {
     try {
-      const data = await bridge.reloadOpenProfilesExtensions();
+      const data = await bridge.reloadOpenProfilesExtensions({ target });
       if (data?.ok) return data;
     } catch {
       // fallback to HTTP
@@ -761,7 +763,11 @@ export async function reloadOpenProfilesExtensions(): Promise<import("./types").
   }
   for (const base of ["http://127.0.0.1:6003", "http://127.0.0.1:6004"]) {
     try {
-      const res = await fetch(`${base}/api/extensions/reload-open`, { method: "POST" });
+      const res = await fetch(`${base}/api/extensions/reload-open`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target }),
+      });
       if (!res.ok) continue;
       const data = (await res.json()) as import("./types").ReloadOpenProfilesExtensionsResult & { error?: string };
       if (data?.ok) return data;

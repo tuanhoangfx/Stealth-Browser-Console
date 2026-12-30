@@ -668,7 +668,10 @@ export type ExtensionsStatus = {
 
 export type ReloadOpenProfilesExtensionsResult = {
   ok: boolean;
+  target?: "all" | "e0001" | "e0002";
   reloadNonce: number;
+  e0001ReloadNonce?: number;
+  e0002ReloadNonce?: number;
   reloadTriggeredAt: string | null;
   e0001Synced: boolean;
   maintained?: {
@@ -1034,7 +1037,7 @@ declare global {
       setCookieBridgeSource: (payload: { mode: "store" | "workspace" }) => Promise<{ ok: boolean; status?: CookieBridgeStatus; error?: string }>;
       fetchOperatorExtensionStatus?: () => Promise<{ ok: boolean; status?: OperatorExtensionStatus; error?: string }>;
       reloadOperatorExtension?: () => Promise<{ ok: boolean; status?: OperatorExtensionStatus; error?: string }>;
-      reloadOpenProfilesExtensions?: () => Promise<ReloadOpenProfilesExtensionsResult & { error?: string }>;
+      reloadOpenProfilesExtensions?: (payload?: { target?: "all" | "e0001" | "e0002" }) => Promise<ReloadOpenProfilesExtensionsResult & { error?: string }>;
       purgeBrokenExtensionPrefs: () => Promise<{ ok: boolean; profiles?: number; removed?: number; prefsCleaned?: number; error?: string }>;
       fetchExtensionsStatus: () => Promise<{ ok: boolean; status: ExtensionsStatus }>;
       fetchExtensionIcon: (payload: { storeId: string; size?: number }) => Promise<{ ok: boolean; storeId: string; iconDataUri?: string | null }>;

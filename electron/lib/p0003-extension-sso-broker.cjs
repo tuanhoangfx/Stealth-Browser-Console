@@ -94,7 +94,9 @@ function isCustomer8xxxProfileCode(rawCode) {
 
 function normalizeEmailCandidate(raw) {
   const s = String(raw || "").trim().toLowerCase();
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return "";
+  if (vaultUserScope.isBlockedPlaceholderVaultEmail?.(s)) return "";
+  return s;
 }
 
 function formatSupabaseVerifySession(verifyBody, { canonicalUrl, anonKey, fallbackEmail = "" } = {}) {

@@ -21,6 +21,39 @@
     /(?:^|\.)(?:airwallex\.com|arkoselabs\.com|funcaptcha\.com|recaptcha\.net|hcaptcha\.com|challenges\.cloudflare\.com)$/i;
 
   const SERVICE_CATALOG_SSOT = globalThis.__E0002_SERVICE_CATALOG__ || null;
+  const HUD_SSOT = globalThis.__HUB_HUD_SSOT__ || null;
+  let passSignalCache = typeof WeakMap === "function" ? new WeakMap() : null;
+
+  function readFastBodyText(rootEl = document.body, maxChars = 4200) {
+    if (!rootEl) return "";
+    if (HUD_SSOT?.readBoundedTextFast) return HUD_SSOT.readBoundedTextFast(rootEl, maxChars);
+    return String(rootEl.textContent || "").slice(0, maxChars);
+  }
+
+  function queryDeep(selectors) {
+    if (HUD_SSOT?.queryAllDeep) {
+      return HUD_SSOT.queryAllDeep(selectors, document, { excludeSelector: `#${HUD_ID}, [data-hub-hud]` });
+    }
+    const sel = Array.isArray(selectors) ? selectors.join(", ") : String(selectors || "");
+    try {
+      return Array.from(document.querySelectorAll(sel));
+    } catch {
+      return [];
+    }
+  }
+
+  function clickReliable(el) {
+    if (!el) return false;
+    if (HUD_SSOT?.clickElementReliableSsot) {
+      return HUD_SSOT.clickElementReliableSsot(el, { highlight: true });
+    }
+    try {
+      el.click();
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   const host = String(window.location.hostname || "").toLowerCase();
   if (!host || INTERNAL_OR_EXCLUDED_HOST_RE.test(host) || DEDICATED_OTHER_HUD_HOST_RE.test(host)) return;
@@ -61,6 +94,9 @@
   }
 
   function isVisible(el) {
+    if (HUD_SSOT?.isVisibleHudTarget) {
+      return HUD_SSOT.isVisibleHudTarget(el, { minWidth: 12, minHeight: 12 });
+    }
     if (!el || typeof el.getBoundingClientRect !== "function") return false;
     const st = getComputedStyle(el);
     const r = el.getBoundingClientRect();
@@ -69,6 +105,9 @@
 
   function fieldHint(el) {
     if (!el) return "";
+    if (HUD_SSOT?.extractElementSignals) {
+      return HUD_SSOT.extractElementSignals(el, passSignalCache);
+    }
     let labelText = "";
     try {
       if (el.id) {
@@ -310,50 +349,62 @@
     return !isNonAuthContainerContext(pwInp, { hasSiblingPassword: true });
   }
 
-  function findIdentifierInput() {
+  function findIdentifierInput(cachedPwInput = undefined) {
     const isKalodataEmailPref =
       platform.service === "Kalodata" &&
       String(activeAccount?.account || "").includes("@");
-    const hasPwOnPage = Boolean(findPasswordInput());
-    const selectors = [
-      'input[type="email"]',
-      'input[name="email"]',
-      'input[id*="email" i]',
-      'input[placeholder*="email" i]',
-      'input[name="identifier"]',
-      'input[name="loginfmt"]',
-      'input[name="login"]',
-      'input[name="username"]',
-      'input[autocomplete="username"]',
-      'input[autocomplete="email"]',
-      'input[type="text"]',
-      "input:not([type])",
-    ];
-    for (const sel of selectors) {
-      const candidates = Array.from(document.querySelectorAll(sel)).filter(
-        (el) => isVisible(el) && !el.disabled && !el.readOnly && !el.closest(`#${HUD_ID}`),
-      );
-      for (const el of candidates) {
-        const hint = fieldHint(el);
-        if (isNonAuthIdentifierField(el, { hasSiblingPassword: hasPwOnPage })) continue;
-        if (isKalodataEmailPref && /\bphone\b/i.test(hint) && !/\bemail\b/i.test(hint)) continue;
-        if (sel === 'input[type="text"]' || sel === "input:not([type])") {
-          if (!/\b(?:email|mail|user|login|phone|account|identifier|uid)\b/i.test(hint)) continue;
-        }
-        return el;
-      }
+    const hasPwOnPage = Boolean(cachedPwInput !== undefined ? cachedPwInput : findPasswordInput());
+    // Single-pass DOM query (eliminates 12x full-DOM scans) with exact 12-tier precedence ranking
+    const rawInputs = queryDeep(
+      'input:not([type="hidden"]):not([type="password"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="file"])',
+    );
+    let bestEl = null;
+    let bestTier = 99;
+    const AUTH_HINT_RE = /\b(?:email|mail|user|login|phone|account|identifier|uid)\b/i;
+
+    for (const el of rawInputs) {
+      if (!isVisible(el) || el.disabled || el.readOnly || el.closest(`#${HUD_ID}`)) continue;
+      const typeAttr = String(el.getAttribute("type") || "").trim().toLowerCase();
+      const nameAttr = String(el.getAttribute("name") || "").trim().toLowerCase();
+      const idAttr = String(el.getAttribute("id") || "");
+      const placeholderAttr = String(el.getAttribute("placeholder") || "");
+      const acAttr = String(el.getAttribute("autocomplete") || "").trim().toLowerCase();
+
+      let tier = 99;
+      if (typeAttr === "email") tier = 0;
+      else if (nameAttr === "email") tier = 1;
+      else if (/email/i.test(idAttr)) tier = 2;
+      else if (/email/i.test(placeholderAttr)) tier = 3;
+      else if (nameAttr === "identifier") tier = 4;
+      else if (nameAttr === "loginfmt") tier = 5;
+      else if (nameAttr === "login") tier = 6;
+      else if (nameAttr === "username") tier = 7;
+      else if (acAttr === "username") tier = 8;
+      else if (acAttr === "email") tier = 9;
+      else if (typeAttr === "text") tier = 10;
+      else if (!typeAttr) tier = 11;
+
+      if (tier >= bestTier) continue;
+      const hint = fieldHint(el);
+      if (isNonAuthIdentifierField(el, { hasSiblingPassword: hasPwOnPage })) continue;
+      if (isKalodataEmailPref && /\bphone\b/i.test(hint) && !/\bemail\b/i.test(hint)) continue;
+      if (tier >= 10 && !AUTH_HINT_RE.test(hint)) continue;
+
+      bestEl = el;
+      bestTier = tier;
+      if (bestTier === 0) break;
     }
-    return null;
+    return bestEl;
   }
 
   function findPasswordInput() {
-    return Array.from(document.querySelectorAll('input[type="password"]')).find(
+    return queryDeep('input[type="password"]').find(
       (el) => isVisible(el) && !el.disabled && !el.readOnly && !el.closest(`#${HUD_ID}`),
     );
   }
 
   function findOtpInputs() {
-    const all = Array.from(document.querySelectorAll("input")).filter(
+    const all = queryDeep("input").filter(
       (el) => isVisible(el) && !el.disabled && !el.readOnly && !el.closest(`#${HUD_ID}`) && el.type !== "password" && el.type !== "hidden",
     );
     const multi = all.filter((el) => {
@@ -380,12 +431,12 @@
   }
 
   function hasAuthDomForm() {
-    const pwInp = findPasswordInput();
+    const pwInp = findPasswordInput() || null;
     if (pwInp && isAutoFillEligiblePasswordInput(pwInp)) return true;
     if (findOtpInputs()) return true;
-    const idInp = findIdentifierInput();
+    const idInp = findIdentifierInput(pwInp);
     if (!idInp) return false;
-    return canAutoFillIdentifierOnCurrentScreen(idInp, { pwInp: null });
+    return canAutoFillIdentifierOnCurrentScreen(idInp, { pwInp });
   }
 
   function resolveLocalPlatformSpec() {
@@ -416,6 +467,9 @@
 
   function setNativeInputValue(el, value) {
     if (!el || value === undefined || value === null) return false;
+    if (HUD_SSOT?.setNativeInputValueSsot) {
+      return HUD_SSOT.setNativeInputValueSsot(el, value, { blur: false, highlight: true });
+    }
     const str = String(value);
     const proto =
       el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -436,7 +490,7 @@
   }
 
   function hasHumanTurnstileGate() {
-    const bodyText = String(document.body?.innerText || "").toLowerCase();
+    const bodyText = readFastBodyText(document.body, 3200).toLowerCase();
     if (
       bodyText.includes("before continuing, we need to be sure you are human") ||
       bodyText.includes("verify you are human") ||
@@ -459,25 +513,23 @@
         .map((sel) => document.querySelector(sel))
         .find((el) => el && isVisible(el) && !el.disabled && !el.closest(`#${HUD_ID}`));
       if (gBtn) {
-        gBtn.click();
-        return true;
+        return clickReliable(gBtn);
       }
     }
-    const btns = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"]')).filter(
+    const btns = queryDeep('button, [role="button"], input[type="submit"]').filter(
       (el) => isVisible(el) && !el.disabled && !el.closest(`#${HUD_ID}`),
     );
     const hit = btns.find((el) =>
       /^(?:continue(?:\s+with\s+email)?|next|sign\s+in\s+with\s+email|tiếp(?:\s+tục)?)$/i.test(
-        String(el.innerText || el.value || "").trim(),
+        String(el.textContent || el.value || "").trim(),
       ),
     );
     if (!hit) return false;
-    hit.click();
-    return true;
+    return clickReliable(hit);
   }
 
   function isLikelyEmailOtpPrompt() {
-    const txt = String(document.body?.innerText || "").slice(0, 2600).toLowerCase();
+    const txt = readFastBodyText(document.body, 2600).toLowerCase();
     if (/\b(?:authenticator\s*app|google\s*authenticator|two-factor\s*authentication\s*app|totp)\b/i.test(txt)) {
       return false;
     }
@@ -585,7 +637,6 @@
   let ddOpen = false;
   let ddSearchQuery = "";
   let lastExtractedMagicLink = "";
-  const HUD_SSOT = globalThis.__HUB_HUD_SSOT__ || null;
   const HUD_ICONS = HUD_SSOT?.HUB_HUD_ICONS || {};
   const formatHudShortcut = (combo) =>
     HUD_SSOT?.formatHubShortcutCombo ? HUD_SSOT.formatHubShortcutCombo(combo) : combo;
@@ -596,6 +647,13 @@
   let hudCollapsed = false;
   let mountedHud = null;
   let webDrawerOpen = false;
+  let actionDrawerOpen = false;
+  let selectedP0020ActionId = "reauth_session_sso";
+  let p0020ActionRunning = false;
+  let actDdOpen = false;
+  let actDdQuery = "";
+  let lastActResultCopyText = "";
+  const optimisticActionLastRunsByAccount = new Map();
   let webSheetRows = [];
   let webSheetQuery = "";
   let webSheetLoaded = false;
@@ -671,7 +729,12 @@
     }
     const c1 = String.fromCharCode(65 + (bytes[0] % 26));
     const c2 = String.fromCharCode(65 + (bytes[1] % 26));
-    const suffix = /^(?:chatgpt|openai)$/i.test(String(serviceName || "").trim()) ? "@22222" : "@2";
+    const svc = String(serviceName || "").trim();
+    const suffix = /^(?:chatgpt|openai)$/i.test(svc)
+      ? "@22222"
+      : /^(?:u-?next)$/i.test(svc)
+        ? "A2"
+        : "@2";
     return `open${c1}${c2}${suffix}`;
   }
 
@@ -755,7 +818,7 @@
     }
     const keepCollapsed = Boolean(options.keepCollapsed || hudCollapsed);
     setActiveRailTab(nextTab, { expand: !keepCollapsed });
-    if (nextTab === "web" && !webSheetLoaded && !authRequiredState) {
+    if (nextTab === "web" && !keepCollapsed && !document.hidden && !webSheetLoaded && !authRequiredState) {
       loadHudWebSheetDirectory(false);
     }
     return nextTab;
@@ -796,13 +859,19 @@
 
   function setActiveRailTab(nextTab = "vault", { expand = true } = {}) {
     const tab =
-      nextTab === "pay" || nextTab === "web" || nextTab === "capture" ? nextTab : "vault";
+      nextTab === "pay" || nextTab === "web" || nextTab === "capture" || nextTab === "action"
+        ? nextTab
+        : "vault";
     activeRailTab = tab;
     checkoutDrawerOpen = tab === "pay";
     webDrawerOpen = tab === "web";
     captureBarVisible = tab === "capture";
+    actionDrawerOpen = tab === "action";
     if (!checkoutDrawerOpen) {
       setUnifiedCheckoutDdOpen(false);
+    }
+    if (!actionDrawerOpen) {
+      setP0020ActionDdOpen(false);
     }
     if (tab !== "vault") {
       setCustomDropdownOpen(false);
@@ -817,6 +886,7 @@
       ["pay", els.checkoutBtn, els.checkoutDrawer],
       ["web", els.webBtn, els.webDrawer],
       ["capture", els.captureOpenBtn, els.captureBar],
+      ["action", els.actionTabBtn, els.actionPanel],
     ];
     for (const [id, btn, panel] of railMap) {
       const isOn = id === tab;
@@ -827,6 +897,9 @@
       if (panel) {
         panel.style.display = isOn ? "flex" : "none";
       }
+    }
+    if (tab === "action") {
+      renderP0020ActionUi();
     }
     syncHudCollapseAndGate();
   }
@@ -843,7 +916,11 @@
       });
     }
 
-    const genLabel = /^(?:chatgpt|openai)$/i.test(platform.service) ? "Gen openXX@22222" : "Gen openXX@2";
+    const genLabel = /^(?:chatgpt|openai)$/i.test(platform.service)
+      ? "Gen openXX@22222"
+      : /^(?:u-?next)$/i.test(platform.service)
+        ? "Gen openXXA2"
+        : "Gen openXX@2";
     const monogram = escapeHudHtml(String(platform.service || "V").trim().slice(0, 1).toUpperCase() || "V");
 
     const hudMarkup = `
@@ -860,7 +937,10 @@
             ${HUD_ICONS.globe || "W"}
             <span id="e0002-cur-web-count" class="e0002-v2-rail-badge" hidden>0</span>
           </button>
-          <button type="button" id="e0002-cur-capture-open" class="e0002-v2-rail-btn" data-rail-tab="capture" data-tone="amber" title="Save / Rotate Credential -> P0020 (${formatHudShortcut("Alt+4")})" aria-label="Save or Rotate Credential" aria-pressed="false">
+          <button type="button" id="e0002-cur-action-tab-btn" class="e0002-v2-rail-btn" data-rail-tab="action" data-tone="emerald" title="P0020 Action Workflows (${formatHudShortcut("Alt+4")})" aria-label="P0020 Action Workflows" aria-pressed="false">
+            ${HUD_ICONS.zap || "A"}
+          </button>
+          <button type="button" id="e0002-cur-capture-open" class="e0002-v2-rail-btn" data-rail-tab="capture" data-tone="amber" title="Save / Rotate Credential -> P0020 (${formatHudShortcut("Alt+5")})" aria-label="Save or Rotate Credential" aria-pressed="false">
             ${HUD_ICONS.plusCircle || "+"}
           </button>
         </div>
@@ -1047,6 +1127,39 @@
             </div>
           </div>
 
+          <div id="e0002-cur-action-panel" class="e0002-v2-panel" style="display:none;padding:8px 9px;border-radius:10px;background:#1a2140;border:1px solid rgba(52,211,153,0.34);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:#a7f3d0;">${HUD_ICONS.zap || ""}<span>P0020 Actions</span></span>
+              <span style="display:inline-flex;align-items:center;gap:5px;">
+                <button type="button" id="e0002-cur-act-copy-btn" class="e0002-btn e0002-btn--xs" style="height:20px;padding:0 6px;font-size:9.5px;" hidden title="Copy last action secret or result summary">Copy</button>
+                <span id="e0002-cur-act-slot" style="font-size:9.5px;padding:1px 6px;border-radius:999px;background:rgba(16,185,129,0.16);color:#6ee7b7;font-weight:600;">#----</span>
+              </span>
+            </div>
+            <div id="e0002-cur-act-dd-wrap" style="position:relative;display:flex;align-items:center;gap:5px;">
+              <button type="button" id="e0002-cur-act-dd-trigger" class="e0002-dd-trigger" aria-haspopup="listbox" aria-expanded="false" style="flex:1;min-width:0;">
+                <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1;">
+                  <span id="e0002-cur-act-dd-icon" style="display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;color:#38bdf8;">${HUD_ICONS.refresh || ""}</span>
+                  <span id="e0002-cur-act-dd-label" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Login &amp; Check</span>
+                </span>
+                ${HUD_ICONS.chevronDown || '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8a93b2" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>'}
+              </button>
+              <button type="button" id="e0002-cur-act-run-btn" class="e0002-btn e0002-btn--emerald" style="height:31px;padding:0 11px;flex-shrink:0;">Run</button>
+              <div id="e0002-cur-act-dd-panel" class="e0002-dd-panel" role="listbox">
+                <div style="position:relative;display:flex;align-items:center;">
+                  <input id="e0002-cur-act-dd-search" class="e0002-field" type="text" placeholder="Search action..." autocomplete="off" style="height:28px;padding-right:24px;font-size:11px;" />
+                  <button type="button" id="e0002-cur-act-dd-clear" title="Clear search" style="position:absolute;right:5px;background:transparent;border:none;color:#8a93b2;cursor:pointer;font-size:13px;line-height:1;padding:2px 4px;" hidden>×</button>
+                </div>
+                <div id="e0002-cur-act-dd-list" class="e0002-dd-list" style="max-height:256px;"></div>
+              </div>
+            </div>
+            <div id="e0002-cur-act-hint" style="font-size:10.5px;color:#cbd5e1;line-height:1.38;background:#0b1020;border:1px solid #2a3158;border-radius:8px;padding:6px 8px;">
+              Select a P0020 workflow and click Run to execute via Stealth Console (:6003) or live page probe.
+            </div>
+            <div id="e0002-cur-act-result" style="font-size:10.5px;color:#94a3b8;line-height:1.35;background:#0b1020;border:1px solid #232a4b;border-radius:8px;padding:6px 8px;min-height:46px;max-height:92px;overflow:auto;white-space:pre-wrap;word-break:break-word;">
+              Ready.
+            </div>
+          </div>
+
           <div id="e0002-cur-status-bar" style="margin-top:auto;display:flex;align-items:center;gap:6px;flex-shrink:0;">
             <div id="e0002-cur-status" class="e0002-v2-status" style="margin-top:0;flex:1;min-width:0;">
               Resolving active P0003 profile &amp; P0020 credentials...
@@ -1182,6 +1295,21 @@
       captureScanQrBtn: qHud("#e0002-cur-capture-scan-qr"),
       captureSaveBtn: qHud("#e0002-cur-capture-save"),
       captureDismissBtn: qHud("#e0002-cur-capture-dismiss"),
+      actionTabBtn: qHud("#e0002-cur-action-tab-btn"),
+      actionPanel: qHud("#e0002-cur-action-panel"),
+      actSlot: qHud("#e0002-cur-act-slot"),
+      actCopyBtn: qHud("#e0002-cur-act-copy-btn"),
+      actDdWrap: qHud("#e0002-cur-act-dd-wrap"),
+      actDdTrigger: qHud("#e0002-cur-act-dd-trigger"),
+      actDdIcon: qHud("#e0002-cur-act-dd-icon"),
+      actDdLabel: qHud("#e0002-cur-act-dd-label"),
+      actDdPanel: qHud("#e0002-cur-act-dd-panel"),
+      actDdSearch: qHud("#e0002-cur-act-dd-search"),
+      actDdClear: qHud("#e0002-cur-act-dd-clear"),
+      actDdList: qHud("#e0002-cur-act-dd-list"),
+      actRunBtn: qHud("#e0002-cur-act-run-btn"),
+      actHint: qHud("#e0002-cur-act-hint"),
+      actResult: qHud("#e0002-cur-act-result"),
       status: qHud("#e0002-cur-status"),
       pauseBtn: qHud("#e0002-cur-pause-btn"),
       reloadTabBtn: qHud("#e0002-cur-reload-tab-btn"),
@@ -1209,12 +1337,16 @@
     return !autoFillEnabled || getAutoFillPauseRemainingMs() > 0;
   }
 
+  let lastPauseBtnRenderedText = "";
   function renderAutoFillPauseControl() {
     if (!els.pauseBtn) return;
     const remMs = getAutoFillPauseRemainingMs();
     const paused = !autoFillEnabled || remMs > 0;
     const mins = remMs > 0 ? Math.max(1, Math.ceil(remMs / 60_000)) : 0;
-    els.pauseBtn.textContent = paused ? (mins > 0 ? `Paused ${mins}m` : "Paused") : "Pause 5m";
+    const nextText = paused ? (mins > 0 ? `Paused ${mins}m` : "Paused") : "Pause 5m";
+    if (nextText === lastPauseBtnRenderedText) return;
+    lastPauseBtnRenderedText = nextText;
+    els.pauseBtn.textContent = nextText;
     els.pauseBtn.classList.toggle("e0002-btn--amber", paused);
     els.pauseBtn.setAttribute("aria-pressed", paused ? "true" : "false");
     els.pauseBtn.title = paused
@@ -1399,6 +1531,7 @@
       els.backupPwBtn.hidden = !hasBackup;
       els.backupPwBtn.disabled = !hasBackup;
     }
+    renderP0020ActionUi();
     if (els.googleOAuthBtn) {
       const linkedGoogle = resolveLinkedGoogleEmail(activeAccount);
       const showGoogleBtn = Boolean(linkedGoogle) && (Boolean(activeAccount.mailGoogle) || Boolean(platform.supportsGoogleOAuth));
@@ -1468,8 +1601,8 @@
     }
     const cleanEmail = String(pending.email).trim().toLowerCase();
 
-    // 1. On accounts.google.com chooser / email step: pick matching linked Google email
-    if (host === "accounts.google.com") {
+    // 1. On accounts.google.com chooser / email step: pick matching linked Google email (never on /challenge/*)
+    if (host === "accounts.google.com" && !/\/challenge\//i.test(String(window.location.pathname || "/"))) {
       const accountTile = Array.from(
         document.querySelectorAll('[data-identifier], [data-email], li[role="link"], div[role="link"]'),
       ).find((el) => {
@@ -1679,6 +1812,9 @@
     const otpTarget = findOtpInputs();
     if (!otpTarget) return false;
     if (otpTarget.mode === "multi") {
+      if (HUD_SSOT?.fillOtpInputsSsot) {
+        return HUD_SSOT.fillOtpInputsSsot(otpTarget.els, clean, { highlight: true });
+      }
       const digits = clean.replace(/\D/g, "");
       if (digits.length >= 6) {
         otpTarget.els.forEach((el, idx) => setNativeInputValue(el, digits[idx] || ""));
@@ -1966,7 +2102,7 @@
       }
       const subscriptions = subRes?.ok ? await subRes.json().catch(() => ({})) : null;
       const rateLimits = rlRes?.ok ? await rlRes.json().catch(() => null) : null;
-      const bodyTextSample = String(document.body?.innerText || "").slice(0, 1200);
+      const bodyTextSample = readFastBodyText(document.body, 1200);
       const domPlanHint = /supergrok\s*heavy/i.test(bodyTextSample)
         ? "SuperGrok Heavy"
         : /supergrok/i.test(bodyTextSample)
@@ -2100,7 +2236,7 @@
       );
     }
 
-    if (/^(?:CapCut|Canva|HeyGen|Runway|Kling|Suno|Perplexity)$/i.test(svc)) {
+    if (/^(?:CapCut|Canva|HeyGen|Runway|Kling|Suno|Perplexity|U-NEXT|Figma|DeepSeek|Grammarly|Meitu|NordVPN|Surfshark|ExpressVPN|Spotify|Zoom)$/i.test(svc)) {
       const mediaProbe = await probeMediaAiDashboardQuota(svc);
       const liveEmail = String(mediaProbe?.email || activeAccount?.account || "").trim().toLowerCase();
       if (!mediaProbe?.hasSignal && !manual) return false;
@@ -2132,7 +2268,7 @@
         return false;
       }
       if (platform.isAuthRoute || findIdentifierInput() || findPasswordInput()) return false;
-      const bodyTextSample = String(document.body?.innerText || "").slice(0, 3200);
+      const bodyTextSample = readFastBodyText(document.body, 3200);
       if (/\b(?:sign in|đăng nhập)\b/i.test(bodyTextSample.slice(0, 400)) && !bodyTextSample.toLowerCase().includes(activeAccount?.accountLower || "@gmail.com")) {
         if (manual) setStatus("Google session not authenticated yet.", "warn");
         return false;
@@ -2162,8 +2298,9 @@
   }
 
   function detectVisibleFaultSnippetOnPage() {
-    const bodyTxt = String(document.body?.innerText || "").slice(0, 4200);
+    const bodyTxt = readFastBodyText(document.body, 4200);
     const urlStr = String(window.location.href || "");
+    if (/accounts\.google\.com\/.*\/challenge\/iap(?:\/|$|\?)/i.test(urlStr)) return "checkpoint_qr";
     if (/checkpoint\/1501092823525282/i.test(urlStr)) return "checkpoint_282";
     if (/login\.live\.com/i.test(urlStr) && /\b(?:Abuse|Lockout)\b/i.test(urlStr)) return "microsoft_abuse_lockout";
     const m = bodyTxt.match(
@@ -2206,7 +2343,7 @@
       );
     }
     const apiPayload = await probeInPageFaultApiSignals();
-    const bodyText = bodySnippet || String(document.body?.innerText || "").slice(0, 4200);
+    const bodyText = bodySnippet || readFastBodyText(document.body, 4200);
     return new Promise((resolve) => {
       chrome.runtime.sendMessage(
         {
@@ -2349,6 +2486,438 @@
         `;
       })
       .join("");
+  }
+
+  const P0020_APPEAL_SUPPORTED_SERVICES =
+    HUD_SSOT?.P0020_APPEAL_SUPPORTED_SERVICES ||
+    new Set([
+      "chatgpt",
+      "claude",
+      "anthropic",
+      "elevenlabs",
+      "cursor",
+      "grok",
+      "higgsfield",
+      "suno",
+      "gmail",
+      "gmail edu",
+      "outlook",
+      "hotmail",
+    ]);
+  const P0020_NO_2FA_SERVICES =
+    HUD_SSOT?.P0020_NO_2FA_SERVICES ||
+    new Set([
+      "elevenlabs",
+      "claude",
+      "anthropic",
+      "perplexity",
+      "suno",
+      "higgsfield",
+      "sync.so",
+      "canva",
+      "capcut",
+      "heygen",
+      "runway",
+      "leonardo ai",
+      "topview",
+      "kling",
+      "freepik",
+      "sora",
+      "sora openai",
+      "runninghub",
+      "vidiq",
+      "netflix",
+    ]);
+  const P0020_NO_API_KEY_HARVEST_SERVICES =
+    HUD_SSOT?.P0020_NO_API_KEY_HARVEST_SERVICES ||
+    new Set([
+      "google one",
+      "google flow",
+      "microsoft office",
+      "microsoft 365",
+      "office 365",
+      "microsoft office 365",
+      "m365",
+      "o365",
+      "youtube",
+      "capcut",
+      "canva",
+      "netflix",
+      "discord",
+      "midjourney",
+      "adobe",
+      "freepik",
+      "topview",
+    ]);
+
+  function formatActionLastRunMeta(rec) {
+    if (HUD_SSOT?.formatP0020ActionLastRunMeta) {
+      return HUD_SSOT.formatP0020ActionLastRunMeta(rec);
+    }
+    if (!rec || typeof rec !== "object" || !rec.at) return null;
+    const d = new Date(rec.at);
+    if (Number.isNaN(d.getTime())) return null;
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const stamp = `${pad2(d.getHours())}:${pad2(d.getMinutes())} ${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${String(d.getFullYear()).slice(-2)}`;
+    const ok = rec.ok !== false;
+    return {
+      stamp,
+      ok,
+      badge: ok ? "OK" : "ERR",
+      summary: String(rec.summary || "").trim(),
+      text: `${stamp} · ${ok ? "OK" : "ERR"}`,
+    };
+  }
+
+  function formatActionScheduleMeta(rawSpec) {
+    if (HUD_SSOT?.formatP0020ActionScheduleMeta) {
+      return HUD_SSOT.formatP0020ActionScheduleMeta(rawSpec);
+    }
+    const raw = String(rawSpec || "").trim();
+    if (!raw) return null;
+    const recMatch = raw.match(/^every_(\d+)h\|(.+)$/i);
+    const recurring = Boolean(recMatch);
+    const intervalHours = recMatch ? Math.max(1, Number(recMatch[1]) || 24) : 0;
+    const nextIso = recMatch ? recMatch[2].trim() : raw;
+    const d = new Date(nextIso);
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const dateShort = Number.isNaN(d.getTime())
+      ? nextIso.slice(0, 10)
+      : `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    const freqLabel = intervalHours === 168 ? "7d" : `${intervalHours}h`;
+    return {
+      raw,
+      recurring,
+      intervalHours,
+      badge: recurring ? `Auto ${freqLabel}` : dateShort,
+      summary: recurring ? `Recurring every ${freqLabel} · Next: ${dateShort}` : `Scheduled: ${dateShort}`,
+    };
+  }
+
+  function getP0020ActionCatalog() {
+    if (HUD_SSOT?.resolveE0002P0020ActionCatalog) {
+      return HUD_SSOT.resolveE0002P0020ActionCatalog({
+        activeAccount,
+        fallbackService: platform?.service || "",
+        fallbackProfileCode: detectedProfileCode || "----",
+        icons: HUD_ICONS,
+      });
+    }
+    const acc = activeAccount;
+    const isAppealed = String(acc?.status || "").trim().toLowerCase() === "appeal";
+    const hasPw = Boolean(acc?.hasPassword || acc?.password);
+    const rawSvc = String(acc?.service || platform?.service || "").trim();
+    const svcLower = rawSvc.toLowerCase();
+    const svc = rawSvc || "Service";
+    const codeBadge = `#${acc?.browser || detectedProfileCode || "----"}`;
+    const lastRuns = acc?.autoTaskLastRuns && typeof acc.autoTaskLastRuns === "object" ? acc.autoTaskLastRuns : {};
+    const schedules = acc?.autoTaskSchedules && typeof acc.autoTaskSchedules === "object" ? acc.autoTaskSchedules : {};
+    const supports2fa = !svcLower || !P0020_NO_2FA_SERVICES.has(svcLower);
+    const supportsApiHarvest = !svcLower || !P0020_NO_API_KEY_HARVEST_SERVICES.has(svcLower);
+    const supportsAppeal = !svcLower || P0020_APPEAL_SUPPORTED_SERVICES.has(svcLower);
+    const attachMeta = (item) => ({
+      ...item,
+      lastRun: formatActionLastRunMeta(lastRuns[item.id]),
+      schedule: formatActionScheduleMeta(schedules[item.id]),
+    });
+    return [
+      {
+        id: "reauth_session_sso",
+        label: "Login & Check",
+        iconSvg: HUD_ICONS.refresh || "↻",
+        iconColor: "#38bdf8",
+        hint: `Auto-login ${svc} via SSO / credentials on Stealth profile ${codeBadge}.`,
+        disabled: false,
+        disabledBadge: "",
+      },
+      {
+        id: "rotate_password_logout_sessions",
+        label: "Rotate Pass & Logout",
+        iconSvg: HUD_ICONS.lock || "🔐",
+        iconColor: "#fbbf24",
+        hint: `Rotate ${svc} / linked Mail password to a fresh open<XX>@2 standard and sign out foreign sessions on ${codeBadge}.`,
+        disabled: false,
+        disabledBadge: "",
+      },
+      {
+        id: "link_standalone_password",
+        label: hasPw ? "Sync Password" : "Link Password",
+        iconSvg: HUD_ICONS.keyRound || "🔑",
+        iconColor: "#fcd34d",
+        hint: `Link or reset standalone ${svc} password via IdP / Mail OTP and sync back to P0020.`,
+        disabled: false,
+        disabledBadge: "",
+      },
+      {
+        id: "enroll_2fa_totp",
+        label: "Enroll / Sync 2FA",
+        iconSvg: HUD_ICONS.shieldCheck || HUD_ICONS.shield || "🛡️",
+        iconColor: "#34d399",
+        hint: supports2fa
+          ? "Register or synchronize independent TOTP secret on account security page."
+          : `${svc} does not support automated TOTP 2FA enrollment in P0020.`,
+        disabled: !supports2fa,
+        disabledBadge: supports2fa ? "" : "Unsupported",
+      },
+      {
+        id: "probe_quota",
+        label: "Probe Plan & Quota",
+        iconSvg: HUD_ICONS.barChart || HUD_ICONS.activity || "📊",
+        iconColor: "#22d3ee",
+        hint: "Sync live subscription tier, credits, storage, and renewal date from active session.",
+        disabled: false,
+        disabledBadge: "",
+      },
+      {
+        id: "harvest_api_key",
+        label: "Harvest Key & Session",
+        iconSvg: HUD_ICONS.key || HUD_ICONS.keyRound || "🔑",
+        iconColor: "#fb923c",
+        hint: supportsApiHarvest
+          ? "Extract or mint API key, session token, and live quota from active Stealth session."
+          : `${svc} does not support API key harvesting in P0020.`,
+        disabled: !supportsApiHarvest,
+        disabledBadge: supportsApiHarvest ? "" : "Unsupported",
+      },
+      {
+        id: "submit_appeal",
+        label: "Submit Appeal",
+        iconSvg: HUD_ICONS.scale || "⚖️",
+        iconColor: "#a78bfa",
+        hint: supportsAppeal
+          ? `Submit an automated ${svc} deactivation/lock appeal via isolated Stealth pool 9xxx and sync dossier.`
+          : `${svc} does not have an automated appeal workflow in P0020.`,
+        disabled: !supportsAppeal,
+        disabledBadge: supportsAppeal ? "" : "Unsupported",
+      },
+      {
+        id: "recheck_appeals",
+        label: "Recheck Appealed",
+        iconSvg: HUD_ICONS.search || "🔎",
+        iconColor: "#60a5fa",
+        hint: isAppealed
+          ? `Probe live session / quota / InfiMail decision for appealed ${svc} account.`
+          : "Only available when account status is Appeal.",
+        disabled: !isAppealed,
+        disabledBadge: isAppealed ? "" : "Blocked",
+      },
+    ].map(attachMeta);
+  }
+
+  function setP0020ActionDdOpen(nextOpen) {
+    actDdOpen = Boolean(nextOpen);
+    if (els.actDdTrigger) {
+      els.actDdTrigger.setAttribute("aria-expanded", actDdOpen ? "true" : "false");
+    }
+    if (els.actDdPanel) {
+      els.actDdPanel.classList.toggle("is-open", actDdOpen);
+    }
+    if (actDdOpen) {
+      renderP0020ActionList();
+      if (els.actDdSearch) {
+        els.actDdSearch.value = actDdQuery;
+        setTimeout(() => els.actDdSearch?.focus(), 0);
+      }
+    }
+  }
+
+  function renderP0020ActionList() {
+    if (!els.actDdList) return;
+    const q = String(actDdQuery || "").trim().toLowerCase();
+    if (els.actDdClear) els.actDdClear.hidden = !q;
+    const items = getP0020ActionCatalog().filter(
+      (it) => !q || it.label.toLowerCase().includes(q) || it.id.toLowerCase().includes(q),
+    );
+    els.actDdList.innerHTML = items.length
+      ? items
+          .map((it) => {
+            const active = it.id === selectedP0020ActionId;
+            const metaParts = [];
+            if (it.disabledBadge) {
+              metaParts.push(`<span style="font-size:9px;padding:1px 5px;border-radius:999px;background:rgba(148,163,184,0.14);color:#94a3b8;font-weight:600;flex-shrink:0;">${escapeHudHtml(it.disabledBadge)}</span>`);
+            }
+            if (it.schedule) {
+              metaParts.push(
+                `<span style="font-size:9px;padding:1px 5px;border-radius:999px;background:rgba(56,189,248,0.14);color:#7dd3fc;font-weight:600;flex-shrink:0;" title="${escapeHudHtml(it.schedule.summary)}">${escapeHudHtml(it.schedule.badge)}</span>`,
+              );
+            }
+            if (it.lastRun) {
+              const dotColor = it.lastRun.ok ? "#34d399" : "#f87171";
+              const textColor = it.lastRun.ok ? "#6ee7b7" : "#fca5a5";
+              metaParts.push(
+                `<span style="display:inline-flex;align-items:center;gap:4px;font-size:9.5px;color:#94a3b8;flex-shrink:0;"><span>${escapeHudHtml(it.lastRun.stamp)}</span><span style="width:5px;height:5px;border-radius:999px;background:${dotColor};display:inline-block;"></span><span style="color:${textColor};font-weight:700;">${escapeHudHtml(it.lastRun.badge)}</span></span>`,
+              );
+            }
+            return `<button type="button" class="e0002-dd-opt${active ? " is-active" : ""}" data-act-id="${escapeHudHtml(it.id)}"${it.disabled ? ' disabled aria-disabled="true" style="opacity:0.5;cursor:not-allowed;"' : ""}><span class="e0002-dd-circle">${active ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>' : ""}</span><span class="e0002-act-row-icon" style="display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;color:${escapeHudHtml(it.iconColor || "#94a3b8")};">${it.iconSvg || ""}</span><span style="flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:6px;"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHudHtml(it.label)}</span><span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">${metaParts.join("")}</span></span></button>`;
+          })
+          .join("")
+      : `<div style="padding:8px;font-size:11px;color:#8a93b2;text-align:center;">No matching actions</div>`;
+    for (const btn of els.actDdList.querySelectorAll(".e0002-dd-opt")) {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (btn.hasAttribute("disabled")) return;
+        const nextId = btn.getAttribute("data-act-id") || "";
+        if (!nextId) return;
+        selectedP0020ActionId = nextId;
+        setP0020ActionDdOpen(false);
+        renderP0020ActionUi();
+      });
+    }
+  }
+
+  function renderP0020ActionUi() {
+    const items = getP0020ActionCatalog();
+    let active = items.find((x) => x.id === selectedP0020ActionId) || items[0];
+    if (active.disabled) {
+      active = items.find((x) => !x.disabled) || items[0];
+      selectedP0020ActionId = active.id;
+    }
+    if (els.actSlot) els.actSlot.textContent = `#${activeAccount?.browser || detectedProfileCode || "----"}`;
+    if (els.actDdIcon) {
+      els.actDdIcon.innerHTML = active.iconSvg || "";
+      els.actDdIcon.style.color = active.iconColor || "#94a3b8";
+    }
+    if (els.actDdLabel) {
+      const labelSuffix = [active.schedule?.badge, active.lastRun?.text].filter(Boolean).join(" · ");
+      els.actDdLabel.textContent = labelSuffix ? `${active.label} · ${labelSuffix}` : active.label;
+    }
+    if (els.actHint) {
+      els.actHint.textContent = active.schedule ? `${active.hint}\n${active.schedule.summary}` : active.hint;
+    }
+    if (els.actCopyBtn) {
+      els.actCopyBtn.hidden = !lastActResultCopyText;
+    }
+    if (!p0020ActionRunning && els.actResult && active.lastRun && (!els.actResult.textContent || els.actResult.textContent.trim() === "Ready." || els.actResult.dataset.mode === "last-run")) {
+      els.actResult.dataset.mode = "last-run";
+      els.actResult.style.color = active.lastRun.ok ? "#6ee7b7" : "#fca5a5";
+      els.actResult.textContent = `Last run: ${active.lastRun.text}${active.lastRun.summary ? `\n${active.lastRun.summary}` : ""}`;
+    }
+    if (els.actRunBtn) {
+      els.actRunBtn.disabled = p0020ActionRunning || active.disabled;
+      els.actRunBtn.textContent = p0020ActionRunning ? "Running..." : "Run";
+    }
+    if (actDdOpen) {
+      renderP0020ActionList();
+    }
+  }
+
+  function getAccountOptimisticKey(acc) {
+    return String(acc?.id || acc?.accountLower || acc?.account || acc?.browser || "").trim().toLowerCase();
+  }
+
+  function mergeOptimisticActionLastRuns(acc) {
+    if (!acc || typeof acc !== "object") return acc;
+    const key = getAccountOptimisticKey(acc);
+    if (!key) return acc;
+    const localMap = optimisticActionLastRunsByAccount.get(key);
+    if (!localMap || typeof localMap !== "object") return acc;
+    const serverMap = acc.autoTaskLastRuns && typeof acc.autoTaskLastRuns === "object" ? acc.autoTaskLastRuns : {};
+    const merged = { ...serverMap };
+    for (const [actId, localRec] of Object.entries(localMap)) {
+      if (!localRec?.at) continue;
+      const serverTs = Date.parse(serverMap[actId]?.at || "") || 0;
+      const localTs = Date.parse(localRec.at || "") || 0;
+      if (localTs >= serverTs) {
+        merged[actId] = localRec;
+      }
+    }
+    return { ...acc, autoTaskLastRuns: merged };
+  }
+
+  function recordOptimisticActionLastRun(actionId, ok, summary) {
+    if (!activeAccount || !actionId) return;
+    const rec = {
+      at: new Date().toISOString(),
+      ok: Boolean(ok),
+      summary: String(summary || "").trim().slice(0, 220),
+    };
+    const key = getAccountOptimisticKey(activeAccount);
+    if (key) {
+      const existing = optimisticActionLastRunsByAccount.get(key) || {};
+      optimisticActionLastRunsByAccount.set(key, { ...existing, [actionId]: rec });
+    }
+    const prev = activeAccount.autoTaskLastRuns && typeof activeAccount.autoTaskLastRuns === "object" ? activeAccount.autoTaskLastRuns : {};
+    activeAccount.autoTaskLastRuns = {
+      ...prev,
+      [actionId]: rec,
+    };
+  }
+
+  async function runSelectedP0020Action() {
+    if (p0020ActionRunning || authRequiredState) return;
+    const items = getP0020ActionCatalog();
+    const spec = items.find((x) => x.id === selectedP0020ActionId);
+    if (!spec || spec.disabled) return;
+    p0020ActionRunning = true;
+    renderP0020ActionUi();
+    if (els.actResult) {
+      els.actResult.dataset.mode = "running";
+      els.actResult.style.color = "#cbd5e1";
+      els.actResult.textContent = `Running ${spec.label}...`;
+    }
+    setStatus(`Running P0020 action: ${spec.label}...`, "warn");
+    try {
+      if (spec.id === "probe_quota") {
+        await runHudUnifiedPlanAndHealthCheck({ manual: true });
+        const probeSummary = els.status?.textContent?.trim() || "Plan & Quota probe completed.";
+        const probeOk = !/failed|error|unable/i.test(probeSummary);
+        lastActResultCopyText = probeSummary;
+        recordOptimisticActionLastRun(spec.id, probeOk, probeSummary);
+        if (els.actResult) {
+          els.actResult.dataset.mode = "live";
+          els.actResult.style.color = probeOk ? "#6ee7b7" : "#fca5a5";
+          els.actResult.textContent = probeSummary;
+        }
+        return;
+      }
+      const res = await new Promise((resolve) => {
+        try {
+          chrome.runtime.sendMessage(
+            {
+              type: "E0002_VAULT_RUN_ACTION",
+              action: spec.id,
+              rowId: activeAccount?.id || null,
+              code: activeAccount?.browser || detectedProfileCode || "",
+              service: activeAccount?.service || platform?.service || "",
+              account: activeAccount?.account || "",
+            },
+            (r) => {
+              const errMsg = chrome.runtime?.lastError?.message || "";
+              if (errMsg && isContextInvalidatedError(errMsg)) {
+                markExtensionContextInvalidated();
+                resolve({ ok: false, error: "Extension reloaded — reload page." });
+                return;
+              }
+              resolve(r || { ok: false, error: errMsg || "No response from E0002 service worker." });
+            },
+          );
+        } catch (err) {
+          resolve({ ok: false, error: err?.message || String(err) });
+        }
+      });
+      const summary = String(res?.message || res?.error || (res?.ok ? "Completed." : "Failed.")).trim();
+      const extras = [];
+      if (res?.finalPassword) extras.push(`Password updated`);
+      if (res?.totpEnrolled) extras.push(`2FA synced`);
+      if (res?.serviceApiKey) extras.push(`API key harvested`);
+      if (res?.planLabel) extras.push(`Plan: ${res.planLabel}`);
+      if (res?.accountStatus) extras.push(`Status: ${res.accountStatus}`);
+      const text = extras.length ? `${summary}\n${extras.join(" · ")}` : summary;
+      lastActResultCopyText = String(res?.serviceApiKey || res?.finalPassword || res?.totpSecret || text || "").trim();
+      recordOptimisticActionLastRun(spec.id, Boolean(res?.ok), summary);
+      if (els.actResult) {
+        els.actResult.dataset.mode = "live";
+        els.actResult.style.color = res?.ok ? "#6ee7b7" : "#fca5a5";
+        els.actResult.textContent = text;
+      }
+      setStatus(summary, res?.ok ? "ok" : "err");
+      if (res?.ok) {
+        void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
+      }
+    } finally {
+      p0020ActionRunning = false;
+      renderP0020ActionUi();
+    }
   }
 
   function setUnifiedCheckoutDdOpen(nextOpen) {
@@ -2627,7 +3196,7 @@
 
   async function probeMediaAiDashboardQuota(svc) {
     const key = String(svc || "").trim().toLowerCase();
-    const bodySample = String(document.body?.innerText || "").slice(0, 3200);
+    const bodySample = readFastBodyText(document.body, 3200);
     const fetchJson = async (url) => {
       try {
         const r = await fetch(url, { credentials: "include", headers: { Accept: "application/json" } });
@@ -2732,7 +3301,341 @@
       }
     }
 
-    // Structured DOM / workspace badge fallback (`CapCut`, `Canva`, and SPA dashboards)
+    if (key === "u-next") {
+      if (
+        /GUN8030006|ログインID.*パスワード/i.test(bodySample) ||
+        (host === "account.unext.jp" && /^\/login/i.test(String(window.location.pathname || "")))
+      ) {
+        return { hasSignal: false, email: "", mediaQuota: null };
+      }
+      const ptMatch = bodySample.match(/(\d[\d,]{0,5})\s*(?:ポイント|\b(?:pt|points)\b)/i);
+      const pts = ptMatch ? Number(ptMatch[1].replace(/,/g, "")) : undefined;
+      const expMatch = bodySample.match(/(20\d{2})[年/-](\d{1,2})[月/-](\d{1,2})/);
+      const expiresAt = expMatch
+        ? `${expMatch[1]}-${String(expMatch[2]).padStart(2, "0")}-${String(expMatch[3]).padStart(2, "0")}T00:00:00.000Z`
+        : null;
+      let planType = "";
+      if (/無料トライアル|31日間|31-day\s*free\s*trial/i.test(bodySample)) {
+        planType = "U-NEXT Trial 31d";
+      } else if (/月額プラン|見放題/i.test(bodySample) || (Number.isFinite(pts) && pts >= 500)) {
+        planType = "U-NEXT Monthly";
+      } else if (host === "myaccount.unext.jp" || (host === "support.unext.jp" && /^\/service/i.test(String(window.location.pathname || "")))) {
+        planType = "U-NEXT Monthly";
+      }
+      if (planType || Number.isFinite(pts)) {
+        return {
+          hasSignal: true,
+          email: "",
+          mediaQuota: {
+            planType: planType || "U-NEXT Monthly",
+            ...(Number.isFinite(pts) ? { creditsRemaining: pts } : {}),
+            ...(expiresAt ? { expiresAt } : {}),
+          },
+        };
+      }
+      return { hasSignal: false, email: "", mediaQuota: null };
+    }
+
+    if (key === "figma") {
+      const state = await fetchJson("/api/user/state");
+      const userObj = state?.meta?.user || state?.user || state?.meta || null;
+      const email = String(userObj?.email || "").trim().toLowerCase();
+      const orgs = Array.isArray(state?.meta?.orgs) ? state.meta.orgs : [];
+      const teams = Array.isArray(state?.meta?.teams) ? state.meta.teams : [];
+      const firstOrg = orgs[0] || null;
+      const firstTeam = teams[0] || null;
+      let planType = String(
+        firstOrg?.plan_tier ||
+          firstTeam?.subscription_tier ||
+          firstTeam?.plan ||
+          userObj?.plan_tier ||
+          "",
+      ).trim();
+      if (!planType) {
+        if (/figma\s+for\s+education|\beducation\b/i.test(bodySample)) planType = "Figma Education";
+        else if (/\benterprise\b/i.test(bodySample)) planType = "Figma Enterprise";
+        else if (/\borganization\b/i.test(bodySample)) planType = "Figma Organization";
+        else if (/\bprofessional\b|\bfigma\s+pro\b/i.test(bodySample)) planType = "Figma Professional";
+      }
+      const workspaceRole = String(
+        firstOrg?.role || firstTeam?.role || (/\bstudent\b/i.test(bodySample) ? "student" : ""),
+      ).trim().toLowerCase();
+      if (planType || email) {
+        return {
+          hasSignal: Boolean(planType),
+          email,
+          mediaQuota: {
+            planType: planType || "Free",
+            workspaceRole,
+          },
+        };
+      }
+    }
+
+    if (key === "deepseek") {
+      if (host === "platform.deepseek.com") {
+        const [cur, bal] = await Promise.all([
+          fetchJson("/api/v0/users/current"),
+          fetchJson("/api/v0/usage/balance"),
+        ]);
+        const uData = cur?.data?.biz_data || cur?.data || cur || {};
+        const email = String(uData?.email || "").trim().toLowerCase();
+        const infos = Array.isArray(bal?.balance_infos) ? bal.balance_infos : [];
+        const totalBalance = infos.reduce((acc, row) => acc + (Number(row?.total_balance) || 0), 0);
+        if (email || infos.length > 0) {
+          return {
+            hasSignal: true,
+            email,
+            mediaQuota: {
+              planType: totalBalance > 0 ? "API Funded" : "Logged In",
+              ...(infos.length > 0 ? { creditsRemaining: totalBalance } : {}),
+            },
+          };
+        }
+      } else {
+        const cur = await fetchJson("/api/v0/users/current");
+        const uData = cur?.data?.biz_data || cur?.data || cur || {};
+        const email = String(uData?.email || "").trim().toLowerCase();
+        if (email) {
+          return {
+            hasSignal: true,
+            email,
+            mediaQuota: { planType: "Logged In" },
+          };
+        }
+      }
+      return { hasSignal: false, email: "", mediaQuota: null };
+    }
+
+    if (key === "grammarly") {
+      const gUser =
+        (await fetchJson("https://auth.grammarly.com/v3/user")) ||
+        (await fetchJson("/v3/user"));
+      if (gUser && (gUser.email || gUser.subscription || gUser.isPremium !== undefined || gUser.isBusiness !== undefined)) {
+        const planType = gUser.isBusiness
+          ? "Grammarly Business"
+          : gUser.isPremium || /\b(?:pro|premium|paid)\b/i.test(String(gUser.subscription || gUser.type || ""))
+            ? "Grammarly Pro"
+            : String(gUser.subscription || gUser.type || "Free");
+        return {
+          hasSignal: true,
+          email: String(gUser.email || "").trim().toLowerCase(),
+          mediaQuota: {
+            planType,
+            isPro: Boolean(gUser.isPremium || gUser.isBusiness),
+            workspaceRole: String(gUser.role || ""),
+          },
+        };
+      }
+    }
+
+    const extractIsoDateHint = (text) => {
+      const s = String(text || "");
+      const anchor = s.match(/(?:renew|expire|valid|billing|until|next\s+payment|有効期限|到期|hết\s*hạn)[^\n]{0,60}/i);
+      const scope = anchor ? anchor[0] : s;
+      const ymd = scope.match(/(20\d{2})[-/年](\d{1,2})[-/月](\d{1,2})/);
+      if (ymd) {
+        return `${ymd[1]}-${String(ymd[2]).padStart(2, "0")}-${String(ymd[3]).padStart(2, "0")}T00:00:00.000Z`;
+      }
+      const mdy = scope.match(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2}),?\s+(20\d{2})\b/i);
+      if (mdy) {
+        const parsed = Date.parse(`${mdy[1]} ${mdy[2]}, ${mdy[3]} UTC`);
+        if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+      }
+      return null;
+    };
+
+    if (key === "meitu") {
+      if (/\b(?:sign\s*in|log\s*in)\b/i.test(bodySample.slice(0, 220)) && !/vip|会员|svip/i.test(bodySample)) {
+        return { hasSignal: false, email: "", mediaQuota: null };
+      }
+      const expiresAt = extractIsoDateHint(bodySample);
+      if (/\bexpired\b|已过期|会员已过期/i.test(bodySample)) {
+        return {
+          hasSignal: true,
+          email: "",
+          mediaQuota: { planType: "Expired", xiuxiuVip: 3, ...(expiresAt ? { expiresAt } : {}) },
+        };
+      }
+      if (/vip\+|svip|super\s*vip/i.test(bodySample)) {
+        return {
+          hasSignal: true,
+          email: "",
+          mediaQuota: { planType: "Meitu VIP+", xiuxiuVip: 1, ...(expiresAt ? { expiresAt } : {}) },
+        };
+      }
+      if (/meitu\s*vip|粉钻\s*vip|会员有效期|\bvip\b/i.test(bodySample)) {
+        return {
+          hasSignal: true,
+          email: "",
+          mediaQuota: { planType: "Meitu VIP", xiuxiuVip: 1, ...(expiresAt ? { expiresAt } : {}) },
+        };
+      }
+      return { hasSignal: false, email: "", mediaQuota: null };
+    }
+
+    if (key === "nordvpn") {
+      if (host === "my.nordaccount.com") {
+        const services = await fetchJson("/v1/users/services");
+        if (Array.isArray(services)) {
+          const nordSvc = services.find((it) => /nordvpn/i.test(String(it?.service?.identifier || it?.service?.name || "")));
+          if (nordSvc) {
+            const st = String(nordSvc.status || "").toLowerCase();
+            const isActive = st === "active";
+            return {
+              hasSignal: true,
+              email: "",
+              mediaQuota: {
+                planType: isActive ? String(nordSvc?.service?.name || "NordVPN Active") : "Free",
+                isPro: isActive,
+                ...(nordSvc.expires_at ? { expiresAt: nordSvc.expires_at } : {}),
+              },
+            };
+          }
+        }
+      }
+      const expiresAt = extractIsoDateHint(bodySample);
+      const nordMatch = bodySample.match(/\bNordVPN\s+(Ultra|Complete|Plus|Prime|Standard|Basic)\b/i);
+      if (nordMatch || (/\bnordvpn\b/i.test(bodySample) && /\bactive\b/i.test(bodySample))) {
+        return {
+          hasSignal: true,
+          email: "",
+          mediaQuota: {
+            planType: nordMatch ? `NordVPN ${nordMatch[1]}` : "NordVPN Active",
+            isPro: true,
+            ...(expiresAt ? { expiresAt } : {}),
+          },
+        };
+      }
+      return { hasSignal: false, email: "", mediaQuota: null };
+    }
+
+    if (key === "surfshark") {
+      if (host === "my.surfshark.com") {
+        const me = await fetchJson("/api/v1/account/users/me");
+        const email = String(me?.email || "").trim().toLowerCase();
+        const subPlan = String(me?.subscription?.plan || me?.plan || "").trim();
+        const expiresAt = me?.subscription?.expiresAt || me?.expiresAt || extractIsoDateHint(bodySample);
+        if (subPlan || email) {
+          const hasPlan = Boolean(subPlan) || /\bsurfshark\s+(?:one\+?|starter)\b|\bactive\s+subscription\b/i.test(bodySample);
+          if (hasPlan) {
+            return {
+              hasSignal: true,
+              email,
+              mediaQuota: {
+                planType: subPlan || (bodySample.match(/\bSurfshark\s+(One\+?|Starter)\b/i)?.[0] || "Surfshark Active"),
+                isPro: true,
+                ...(expiresAt ? { expiresAt } : {}),
+              },
+            };
+          }
+        }
+      }
+      const expiresAt = extractIsoDateHint(bodySample);
+      const ssMatch = bodySample.match(/\bSurfshark\s+(One\+?|One\s+Plus|Starter)\b/i);
+      if (ssMatch || (/\bsurfshark\b/i.test(bodySample) && /\bactive\s+subscription\b/i.test(bodySample))) {
+        return {
+          hasSignal: true,
+          email: "",
+          mediaQuota: {
+            planType: ssMatch ? ssMatch[0] : "Surfshark Active",
+            isPro: true,
+            ...(expiresAt ? { expiresAt } : {}),
+          },
+        };
+      }
+      return { hasSignal: false, email: "", mediaQuota: null };
+    }
+
+    if (key === "expressvpn") {
+      const expiresAt = extractIsoDateHint(bodySample);
+      const exMatch = bodySample.match(/\bExpressVPN\s+(Pro|Advanced|Basic)\b/i);
+      if (
+        exMatch ||
+        /\byour\s+expressvpn\s+subscription\s+is\s+active\b|\bactive\s+subscription\b/i.test(bodySample)
+      ) {
+        return {
+          hasSignal: true,
+          email: "",
+          mediaQuota: {
+            planType: exMatch ? exMatch[0] : "ExpressVPN Active",
+            isPro: true,
+            ...(expiresAt ? { expiresAt } : {}),
+          },
+        };
+      }
+      return { hasSignal: false, email: "", mediaQuota: null };
+    }
+
+    if (key === "spotify") {
+      let email = "";
+      let planType = "";
+      let expiresAt = null;
+      if (host === "www.spotify.com" || host === "spotify.com") {
+        const [ov, prof] = await Promise.all([
+          fetchJson("/api/overview"),
+          fetchJson("/api/account-settings/v1/profile"),
+        ]);
+        email = String(prof?.email || ov?.email || "").trim().toLowerCase();
+        planType = String(ov?.plan?.name || ov?.currentPlan || "").trim();
+        expiresAt = ov?.plan?.nextBillingDate || ov?.nextBillingDate || null;
+      }
+      if (!planType) {
+        const spMatch = bodySample.match(/\b(Premium\s+Family|Premium\s+Duo|Premium\s+Student|Premium\s+Individual|Spotify\s+Premium)\b/i);
+        planType = spMatch ? spMatch[1] : "";
+      }
+      if (planType) {
+        const roleText = bodySample.replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, " ");
+        const isFamilyMember =
+          /\bfamily\s+member\b|\bmanaged\s+by\b/i.test(roleText) &&
+          !/\bplan\s+manager\b|\b(?:family\s+|plan\s+)?owner\b/i.test(roleText);
+        return {
+          hasSignal: true,
+          email,
+          mediaQuota: {
+            planType,
+            isPro: true,
+            workspaceRole: isFamilyMember ? "member" : "",
+            ...(expiresAt || extractIsoDateHint(bodySample)
+              ? { expiresAt: expiresAt || extractIsoDateHint(bodySample) }
+              : {}),
+          },
+        };
+      }
+      return { hasSignal: false, email, mediaQuota: null };
+    }
+
+    if (key === "zoom") {
+      const info = await fetchJson("/rest/profile/info");
+      const d = info?.result || info?.data || info || null;
+      const email = String(d?.email || "").trim().toLowerCase();
+      let planType = String(d?.planName || d?.licenseType || d?.userTypeLabel || "").trim();
+      if (!planType) {
+        const zmMatch = bodySample.match(/\b(Zoom\s+Enterprise|Zoom\s+Business|Zoom\s+Education|Zoom\s+Workplace\s+Pro|Zoom\s+Pro|Licensed)\b/i);
+        planType = zmMatch ? zmMatch[1] : "";
+      }
+      const rawRole = String(d?.role || "").trim().toLowerCase();
+      const roleText = bodySample.replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, " ");
+      const workspaceRole =
+        rawRole || (/\bmember\b/i.test(roleText) && !/\b(?:owner|admin)\b/i.test(roleText) ? "member" : "");
+      if (planType) {
+        return {
+          hasSignal: true,
+          email,
+          mediaQuota: {
+            planType,
+            isPro: !/\bbasic\b|\bfree\b/i.test(planType),
+            workspaceRole,
+            ...(d?.expiresAt || extractIsoDateHint(bodySample)
+              ? { expiresAt: d?.expiresAt || extractIsoDateHint(bodySample) }
+              : {}),
+          },
+        };
+      }
+      return { hasSignal: false, email, mediaQuota: null };
+    }
+
+    // Structured DOM / workspace badge fallback (`CapCut`, `Canva`, `Grammarly`, and SPA dashboards)
     let domPlanHint = "";
     let workspaceRole = "";
     if (key === "capcut") {
@@ -2747,6 +3650,9 @@
       if (/\b(?:student|member)\b/i.test(bodySample) && !/\b(?:teacher|owner|administrator)\b/i.test(bodySample)) {
         workspaceRole = "member";
       }
+    } else if (key === "grammarly") {
+      if (/\bgrammarly\s+business\b/i.test(bodySample)) domPlanHint = "Grammarly Business";
+      else if (/\bgrammarly\s+(?:pro|premium)\b/i.test(bodySample)) domPlanHint = "Grammarly Pro";
     } else if (/\b(?:premier|unlimited|creator|pro)\b/i.test(bodySample)) {
       const m = bodySample.match(/\b(Premier|Unlimited|Creator|Enterprise|Standard|Pro)\b/i);
       domPlanHint = m ? m[1] : "";
@@ -2774,7 +3680,7 @@
     if (/\/challenge\/(?:recaptcha|dp|ipp|iap)(?:\/|$)/i.test(p)) return true;
     const captchaImg = document.querySelector('#captchaimg, img[src*="/sorry/"], img[alt*="captcha" i]');
     if (captchaImg && isVisible(captchaImg)) return true;
-    const bodyLow = String(document.body?.innerText || "").slice(0, 2600).toLowerCase();
+    const bodyLow = readFastBodyText(document.body, 2600).toLowerCase();
     return /(?:enter the characters|type the text you hear|nhập các ký tự bạn thấy|check your (?:phone|pixel|iphone|ipad|samsung)|tap yes on your phone|kiểm tra điện thoại|scan the qr code|quét mã qr|get a verification code at )/i.test(
       bodyLow,
     );
@@ -2788,10 +3694,17 @@
       if (!railTabUserToggled && !hudCollapsed) {
         setActiveRailTab("vault", { expand: true });
       }
-      setStatus(
-        "Human verification required (CAPTCHA/Device/QR) — complete manually in visible browser; E0002 will resume Password/2FA after you finish.",
-        "warn",
-      );
+      if (/\/challenge\/iap(?:\/|$)/i.test(pathname)) {
+        setStatus(
+          "Google QR Checkpoint (/challenge/iap) — skipped auto-login & synced checkpoint_qr to P0020.",
+          "warn",
+        );
+      } else {
+        setStatus(
+          "Human verification required (CAPTCHA/Device/QR) — complete manually in visible browser; E0002 will resume Password/2FA after you finish.",
+          "warn",
+        );
+      }
       return true;
     }
     if (waitingManualGoogleGate) {
@@ -2801,8 +3714,20 @@
       autoSubmittedTotpKey = "";
     }
 
-    // 1. Account Chooser tile click
-    if (!idInp && !pwInp && !otpTarget && activeAccount.accountLower) {
+    // 1. Account Chooser tile click (strictly account-chooser screens — never click pills/options on /challenge/* screens)
+    const isGoogleChallengeChooser =
+      /\/challenge\/selection/i.test(pathname) ||
+      /(?:choose how you want to sign in|chọn cách bạn muốn đăng nhập|select a verification method)/i.test(
+        String(document.body?.innerText || "").slice(0, 1200),
+      );
+    if (
+      !idInp &&
+      !pwInp &&
+      !otpTarget &&
+      !isGoogleChallengeChooser &&
+      !/\/challenge\//i.test(pathname) &&
+      activeAccount.accountLower
+    ) {
       const chooserTile = Array.from(
         document.querySelectorAll('[data-identifier], [data-email], li[role="link"], div[role="link"]'),
       ).find((el) => {
@@ -2882,25 +3807,9 @@
       }
     }
 
-    // 4. Challenge method selector (/challenge/selection)
-    if (/\/challenge\/selection/i.test(pathname)) {
-      const pickOrder = [
-        activeAccount.hasTotp ? '[data-challengetype="6"]' : "",
-        activeAccount.backupCode ? '[data-challengetype="8"]' : "",
-        activeAccount.mailRecover ? '[data-challengetype="12"]' : "",
-      ].filter(Boolean);
-      for (const sel of pickOrder) {
-        const opt = document.querySelector(sel);
-        if (opt && isVisible(opt)) {
-          const choiceKey = `${pathname}:${sel}:${activeAccount.id}`;
-          if (autoClickedGoogleChallengeChoiceKey !== choiceKey) {
-            autoClickedGoogleChallengeChoiceKey = choiceKey;
-            opt.click();
-            setStatus("Selected automated 2FA / recovery verification method...", "ok");
-          }
-          return true;
-        }
-      }
+    // 4. Challenge method selector (/challenge/selection) — leave choice to the user (never auto-click)
+    if (isGoogleChallengeChooser) {
+      setStatus("2-Step Verification chooser — please select your preferred sign-in method.", "muted");
       return false;
     }
 
@@ -2937,6 +3846,7 @@
 
   function autoAssistCurrentScreen() {
     if (!hudMounted || authRequiredState) return;
+    passSignalCache = typeof WeakMap === "function" ? new WeakMap() : null;
     renderAutoFillPauseControl();
     // 0. Automatic Deactivated / Banned / Appeal / Past-Due Banner + API/Graph Cross-Check
     if (activeAccount?.id || activeAccount?.account) {
@@ -2987,8 +3897,8 @@
       }
     }
 
-    const idInp = findIdentifierInput();
-    const pwInp = findPasswordInput();
+    const pwInp = findPasswordInput() || null;
+    const idInp = findIdentifierInput(pwInp);
     const otpTarget = findOtpInputs();
     const pathname = String(window.location.pathname || "/");
 
@@ -3595,7 +4505,9 @@
     if (els.captureGenPwBtn) {
       els.captureGenPwBtn.textContent = /^(?:chatgpt|openai)$/i.test(platform.service)
         ? "Gen openXX@22222"
-        : "Gen openXX@2";
+        : /^(?:u-?next)$/i.test(platform.service)
+          ? "Gen openXXA2"
+          : "Gen openXX@2";
     }
 
     renderCustomDropdownList();
@@ -3895,6 +4807,72 @@
     els.captureDismissBtn?.addEventListener("click", () => {
       hideCaptureBar(true);
     });
+    els.actionTabBtn?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (authRequiredState) return;
+      railTabUserToggled = true;
+      const wantAction = hudCollapsed || activeRailTab !== "action";
+      setActiveRailTab(wantAction ? "action" : "vault", { expand: true });
+    });
+    els.actDdTrigger?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      setP0020ActionDdOpen(!actDdOpen);
+    });
+    els.actDdSearch?.addEventListener("input", () => {
+      actDdQuery = String(els.actDdSearch.value || "");
+      renderP0020ActionList();
+    });
+    els.actDdSearch?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        setP0020ActionDdOpen(false);
+      }
+    });
+    els.actDdClear?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      actDdQuery = "";
+      if (els.actDdSearch) {
+        els.actDdSearch.value = "";
+        els.actDdSearch.focus();
+      }
+      renderP0020ActionList();
+    });
+    els.actRunBtn?.addEventListener("click", () => {
+      void runSelectedP0020Action();
+    });
+    els.actCopyBtn?.addEventListener("click", () => {
+      if (!lastActResultCopyText) return;
+      void (async () => {
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(lastActResultCopyText);
+          } else {
+            throw new Error("no clipboard");
+          }
+        } catch {
+          const ta = document.createElement("textarea");
+          ta.value = lastActResultCopyText;
+          ta.style.cssText = "position:fixed;opacity:0;";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand("copy");
+          } catch {}
+          ta.remove();
+        }
+        if (els.actCopyBtn) {
+          els.actCopyBtn.textContent = "Copied!";
+          setTimeout(() => {
+            if (els.actCopyBtn) els.actCopyBtn.textContent = "Copy";
+          }, 1400);
+        }
+      })();
+    });
+    if (mountedHud?.bindOutsideClick && els.actDdWrap) {
+      mountedHud.bindOutsideClick(els.actDdWrap, () => {
+        if (actDdOpen) setP0020ActionDdOpen(false);
+      });
+    }
     els.syncBtn?.addEventListener("click", () => {
       void (async () => {
         const synced = await syncCurrentDashboardSession({ manual: true });
@@ -4356,12 +5334,12 @@
 
       authRequiredState = false;
       signedInUserLabel = String(resp.userDisplayLabel || resp.userLoginId || "").trim();
-      accounts = Array.isArray(resp.accounts) ? resp.accounts : [];
-      activeAccount = resp.activeAccount || null;
+      accounts = Array.isArray(resp.accounts) ? resp.accounts.map(mergeOptimisticActionLastRuns) : [];
+      activeAccount = resp.activeAccount ? mergeOptimisticActionLastRuns(resp.activeAccount) : null;
       autoMatchedFlag = Boolean(resp.autoMatched && activeAccount);
       lastTotpFetchedEpoch = activeAccount?.totpCode ? Math.floor(Date.now() / 30000) : -1;
 
-      if (isIdleProfileSurface && !checkoutDrawerOpen && !webDrawerOpen) {
+      if (isIdleProfileSurface && !checkoutDrawerOpen && !webDrawerOpen && !actionDrawerOpen) {
         setHudCollapsed(true);
       }
 
@@ -4389,22 +5367,27 @@
         setHudCollapsed(true);
       }
 
-      if (!webSheetLoaded) {
-        setTimeout(() => {
-          if (hudMounted && !authRequiredState && !webSheetLoaded) {
+      if (!webSheetLoaded && !hudCollapsed && !document.hidden) {
+        const scheduleWebPreload = () => {
+          if (hudMounted && !hudCollapsed && !document.hidden && !authRequiredState && !webSheetLoaded) {
             loadHudWebSheetDirectory(false);
           }
-        }, 180);
+        };
+        if (typeof window.requestIdleCallback === "function") {
+          window.requestIdleCallback(scheduleWebPreload, { timeout: 1200 });
+        } else {
+          setTimeout(scheduleWebPreload, 700);
+        }
       }
     } finally {
       refreshInFlight = false;
     }
   }
 
-  // Keep TOTP countdown + tab Pause 5m timer fresh
+  // Keep TOTP countdown + tab Pause 5m timer fresh (pause DOM work while tab is hidden)
   totpTickerId = setInterval(() => {
-    if (!hudMounted) return;
-    renderAutoFillPauseControl();
+    if (!hudMounted || document.hidden) return;
+    if (isAutoFillPausedForTab()) renderAutoFillPauseControl();
     if (authRequiredState || !activeAccount?.hasTotp) return;
     const nowSec = Math.floor(Date.now() / 1000);
     const curEpoch = Math.floor(nowSec / 30);
@@ -4498,11 +5481,13 @@
           Digit1: "vault",
           Digit2: "pay",
           Digit3: "web",
-          Digit4: "capture",
+          Digit4: "action",
+          Digit5: "capture",
           Numpad1: "vault",
           Numpad2: "pay",
           Numpad3: "web",
-          Numpad4: "capture",
+          Numpad4: "action",
+          Numpad5: "capture",
         };
         const targetTab = digitMap[ev.code] || null;
         if (targetTab) {
@@ -4545,6 +5530,23 @@
       window.location.href = lastExtractedMagicLink;
       sendResponse({ ok: true });
       return false;
+    }
+    if (msg?.type === "E0002_SCAN_PAGE_CONTROLS") {
+      const snapshot = HUD_SSOT?.buildPageActionSnapshotSsot
+        ? HUD_SSOT.buildPageActionSnapshotSsot({ maxNodes: msg.maxNodes })
+        : { url: window.location.href, title: document.title || "", count: 0, truncated: false, controls: [] };
+      sendResponse({ ok: true, ...snapshot });
+      return false;
+    }
+    if (msg?.type === "E0002_RUN_SAFE_BATCH") {
+      if (!HUD_SSOT?.executeSafeActionBatchSsot) {
+        sendResponse({ ok: false, error: "DOM dispatcher unavailable." });
+        return false;
+      }
+      void HUD_SSOT.executeSafeActionBatchSsot(msg.steps || []).then((res) => {
+        sendResponse(res);
+      });
+      return true;
     }
     if (
       msg?.type === "E0002_TRIGGER_OPERATOR" &&
@@ -4604,7 +5606,28 @@
       }
     }
   };
-  const observer = new MutationObserver(() => {
+  let pendingHiddenDomCheck = false;
+  const isHudOwnedMutationNode = (node) => {
+    if (!node) return false;
+    if (root && (node === root || root.contains?.(node))) return true;
+    if (node instanceof Element) return Boolean(node.closest?.("[data-hub-hud]"));
+    if (node.parentElement) return Boolean(node.parentElement.closest?.("[data-hub-hud]"));
+    return false;
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && pendingHiddenDomCheck) {
+      pendingHiddenDomCheck = false;
+      runDomTransitionEvaluation();
+    }
+  });
+  const observer = new MutationObserver((records) => {
+    if (document.hidden) {
+      pendingHiddenDomCheck = true;
+      return;
+    }
+    if (Array.isArray(records) && records.length > 0 && records.every((rec) => isHudOwnedMutationNode(rec.target))) {
+      return;
+    }
     const elapsed = Date.now() - lastDomCheckAt;
     if (elapsed < 450) {
       if (!trailingDomCheckTimer) {

@@ -1,5 +1,1205 @@
 # Changelog
 
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `9.2.813`
+- Timestamp: 2026-12-31 01:26 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `9.2.812`
+- Timestamp: 2026-12-31 01:07 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `9.2.811`
+- Timestamp: 2026-12-31 01:07 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Cache auth admin users directory & coalesce lookups
+
+- Version: `9.2.810`
+- Timestamp: 2026-12-31 01:05 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Cached all users per paginated /auth/v1/admin/users scan with concurrent in-flight coalescing and 10m disk cache in vault-user-scope.cjs to eliminate repeated page 1..20 scans.
+
+### Verification
+
+- vault-user-scope.test.cjs PASS; google-session-detect.test.cjs PASS
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `9.2.809`
+- Timestamp: 2026-12-31 01:04 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.808`
+- Timestamp: 2026-12-30 23:21 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.807`
+- Timestamp: 2026-12-30 23:21 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Targeted Reload E0001 Only & Reload E0002 Only UI
+
+- Version: `9.2.806`
+- Timestamp: 2026-12-30 23:20 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added dedicated Reload E0001 Only and Reload E0002 Only actions in SystemExtensionsFilterPane wired to reloadOpenProfilesExtensions(target) with typed per-extension reload nonces.
+
+### Verification
+
+- P0003 tsc --noEmit PASS; extension-sw-health.test.cjs 7/7 PASS
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.805`
+- Timestamp: 2026-12-30 23:19 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Isolate independent 10010 mirror sync and Google Vault plus auth alert
+
+- Version: `9.2.804`
+- Timestamp: 2026-12-30 23:18 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add independentMirror policy flag and independent mirror Vault snapshot so #10010 runs independently from #0010 unless force-cloned, and alert Telegram on 2+ consecutive gmail_auth_required
+
+### Verification
+
+- node --test agent-personal-mirror-100xx.test.cjs launch-purity-gate.test.cjs stealth-gmail-send.test.mjs watch-abuse-gmail-replies.test.mjs send-cf-registrar-followup-once.test.mjs watch-cf-case-status.test.mjs (42/42 pass) + verify-telegram-routing-ssot (9647 files, 0 violations)
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.803`
+- Timestamp: 2026-12-30 23:18 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.802`
+- Timestamp: 2026-12-30 23:17 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.801`
+- Timestamp: 2026-12-30 23:17 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.800`
+- Timestamp: 2026-12-30 23:07 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Allow 100xx Google Auth backup clone when source locked
+
+- Version: `9.2.799`
+- Timestamp: 2026-12-30 23:06 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Support opt-in allowBackupWhenSourceLocked in cloneCookiesAndStorageToMirror100xx & /api/profiles/mirrors/sync-100xx with unit tests.
+
+### Verification
+
+- node --test agent-personal-mirror-100xx.test.cjs (13/13)
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.798`
+- Timestamp: 2026-12-30 23:03 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.797`
+- Timestamp: 2026-12-30 22:56 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Protect independent and signed-in Google sessions across all 100xx mirrors
+
+- Version: `9.2.796`
+- Timestamp: 2026-12-30 22:56 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Block non-forced mirror sync from overwriting or stripping Google Auth on any 100xx mirror with live Google SID
+
+### Verification
+
+- node --test agent-personal-mirror-100xx.test.cjs launch-purity-gate.test.cjs stealth-gmail-send.test.mjs watch-abuse-gmail-replies.test.mjs send-cf-registrar-followup-once.test.mjs watch-cf-case-status.test.mjs (38/38 pass)
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.795`
+- Timestamp: 2026-12-30 22:55 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.794`
+- Timestamp: 2026-12-30 22:47 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Pass explicit reload targets and trim non-cookie PATCH pre-read
+
+- Version: `9.2.793`
+- Timestamp: 2026-12-30 22:46 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Wired explicit target (all/e0001/e0002) through api.ts/preload/main/sync-hot-patch and omitted stealth_cookies from PATCH pre-reads in stealth-multiplatform-sync.cjs when cookies are not being updated.
+
+### Verification
+
+- extension-sw-health.test.cjs 7/7 PASS + node --check
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.792`
+- Timestamp: 2026-12-30 22:45 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Split reloadNonce per extension (e0001/e0002)
+
+- Version: `9.2.791`
+- Timestamp: 2026-12-30 22:23 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Separated e0001ReloadNonce and e0002ReloadNonce in extensions-status.cjs and accepted optional target filter in POST /api/extensions/reload-open.
+
+### Verification
+
+- extension-sw-health.test.cjs 7/7 PASS
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.790`
+- Timestamp: 2026-12-30 22:21 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.789`
+- Timestamp: 2026-12-30 22:02 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.788`
+- Timestamp: 2026-12-30 21:57 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.787`
+- Timestamp: 2026-12-30 21:56 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.786`
+- Timestamp: 2026-12-30 21:54 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Standardize mirror opt-in backup flags and priority profile coverage
+
+- Version: `9.2.785`
+- Timestamp: 2026-12-30 21:54 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Support opt-in preserveWorkspaceAuth and cloneSessionAndExtensions in 100xx mirrors, add agent-personal-mirror-100xx.cjs to hot-reload eviction, and include #1000 in priority 24h cold backup slots
+
+### Verification
+
+- node --test agent-personal-mirror-100xx.test.cjs profile-cookie-guard.test.cjs launch-purity-gate.test.cjs cws-auto-submit-all.test.mjs backup-push-all.test.mjs (60/60 pass)
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.784`
+- Timestamp: 2026-12-30 21:53 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.783`
+- Timestamp: 2026-12-30 21:42 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.782`
+- Timestamp: 2026-12-30 21:39 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Persist preserveGoogleAuth in 100xx mirror sync metadata
+
+- Version: `9.2.781`
+- Timestamp: 2026-12-30 21:39 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Persist preserveGoogleAuth in Cookies.mirror-sync-meta.json so periodic 100xx mirror sync inherits preserveGoogleAuth=true and refuses stripping when source is locked
+
+### Verification
+
+- node --test Tool/P0003-Stealth-Browser-Console/electron/lib/agent-personal-mirror-100xx.test.cjs Tool/P0003-Stealth-Browser-Console/electron/engine/launch-purity-gate.test.cjs (15/15 pass)
+
+---
+## 2026-12-30 - Add *.infi28.net standby domains to packaged CSP connect-src
+
+- Version: `9.2.780`
+- Timestamp: 2026-12-30 20:10 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Whitelist https://*.infi28.net and wss://*.infi28.net in P0003 packaged-csp.cjs, update packaged-csp.test.cjs and smoke-packaged-auth.mjs, and rebuild dist.
+
+### Verification
+
+- packaged-csp.test.cjs 1/1 PASS; run-build.mjs + smoke-packaged-auth OK
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.779`
+- Timestamp: 2026-12-30 20:07 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.778`
+- Timestamp: 2026-12-30 20:05 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.777`
+- Timestamp: 2026-12-30 19:40 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.776`
+- Timestamp: 2026-12-30 19:22 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.775`
+- Timestamp: 2026-12-30 19:20 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Auto-repair outdated MV3 SW registrations
+
+- Version: `9.2.774`
+- Timestamp: 2026-12-30 19:20 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Extended healSecurePreferencesExtensionState, repairClosedProfilesSwPrefs, maybeScheduleClosedSwAutoRepair, and main.cjs periodic sweep to strip stale MV3 SW registrations when expectedVersion advances.
+
+### Verification
+
+- extension-sw-health.test.cjs 6/6 PASS + live test-p0003-live-sw-e2e.mjs OK (9001)
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.773`
+- Timestamp: 2026-12-30 19:19 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.772`
+- Timestamp: 2026-12-30 19:18 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.771`
+- Timestamp: 2026-12-30 19:17 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.770`
+- Timestamp: 2026-12-30 19:11 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.769`
+- Timestamp: 2026-12-30 19:03 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.768`
+- Timestamp: 2026-12-30 19:02 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.767`
+- Timestamp: 2026-12-30 19:01 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Remove retired 9router.infi.io.vn host rewrite
+
+- Version: `9.2.766`
+- Timestamp: 2026-12-30 19:01 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Drop legacy 9router.infi.io.vn URL string replacements in workflow settings, main, and recaptcha solver.
+
+### Verification
+
+- tsc --noEmit 0 errors; electron unit tests 25/25 PASS
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.765`
+- Timestamp: 2026-12-30 19:00 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.764`
+- Timestamp: 2026-12-30 18:59 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.763`
+- Timestamp: 2026-12-30 18:56 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.762`
+- Timestamp: 2026-12-30 18:55 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Display Mobile Farm active SIM & backup failover state on Execution Board
+
+- Version: `9.2.761`
+- Timestamp: 2026-12-30 18:00 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Propagate orchestrator cellularSimsState (activeCarrier, eligibleSims, simFallbackActive) through mobile-farm-execution-board.cjs and render live SIM/Backup/TopProxy status on MobileFarmExecutionBoard device cards.
+
+### Verification
+
+- mobile-farm-execution-board.test.cjs (13/13 pass); P0003 tsc --noEmit (pass); AST check (pass)
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.760`
+- Timestamp: 2026-12-30 17:32 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.759`
+- Timestamp: 2026-12-30 17:31 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.758`
+- Timestamp: 2026-12-30 17:30 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.757`
+- Timestamp: 2026-12-30 17:30 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.756`
+- Timestamp: 2026-12-30 17:29 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Cache normalized directory search haystacks across Android, Mobile Farm, and Profiles
+
+- Version: `9.2.755`
+- Timestamp: 2026-12-30 17:29 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Adopted @tool-workspace/hub-ui normalizeDirectorySearchHaystack + searchNormalizedTextIncludes with WeakMap caches in AndroidProfilesView, MobileFarmView, and profileTextBlob.
+
+### Verification
+
+- tsc --noEmit, verify-hub-perf-contract (49/49), pnpm test:fast (57/57 Vitest files + Node suites + vite build)
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.754`
+- Timestamp: 2026-12-30 17:28 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.753`
+- Timestamp: 2026-12-30 17:28 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.752`
+- Timestamp: 2026-12-30 17:27 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.751`
+- Timestamp: 2026-12-30 17:26 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.750`
+- Timestamp: 2026-12-30 17:26 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.749`
+- Timestamp: 2026-12-30 17:23 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.748`
+- Timestamp: 2026-12-30 17:21 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.747`
+- Timestamp: 2026-12-30 17:20 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.746`
+- Timestamp: 2026-12-30 17:17 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.745`
+- Timestamp: 2026-12-30 17:15 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.744`
+- Timestamp: 2026-12-30 17:05 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.743`
+- Timestamp: 2026-12-30 15:08 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.742`
+- Timestamp: 2026-12-30 15:05 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Prevent cross-user_id duplicate Facebook row creation in stealth-multiplatform-sync
+
+- Version: `9.2.741`
+- Timestamp: 2026-12-30 15:04 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Reuse existing Facebook row across dev-scope user_id and align PATCH user_id filter
+
+### Verification
+
+- node --test p0020-snapshot-builder.test.cjs (30/30) + vault-user-scope.test.cjs (ok)
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.740`
+- Timestamp: 2026-12-30 15:02 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.739`
+- Timestamp: 2026-12-30 15:00 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
 ## 2026-12-30 - Patch bump for completed agent task
 
 - Version: `9.2.738`

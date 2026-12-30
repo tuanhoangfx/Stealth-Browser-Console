@@ -611,9 +611,16 @@ function buildP0020RowSnapshotAndPatch({
           (!match.accountEmail || !row?.account || areComparableEmailsEqual(match.accountEmail, row.account))
         ) {
           nextSnap.firebase_refresh_token = match.firebaseRefreshToken;
-        } else if (svcLower === "elevenlabs" && match.accountEmail && row?.account && !areComparableEmailsEqual(match.accountEmail, row.account)) {
+        } else if (
+          svcLower === "elevenlabs" &&
+          row?.account &&
+          ((match.accountEmail && !areComparableEmailsEqual(match.accountEmail, row.account)) ||
+            (curSnap?.verified_email && !areComparableEmailsEqual(curSnap.verified_email, row.account)))
+        ) {
           delete nextSnap.firebase_refresh_token;
           delete nextSnap.elevenlabs_email_verified;
+          delete nextSnap.elevenlabs_verified_at;
+          delete nextSnap.verified_email;
         }
       }
       if (svcLower === "capcut" && Number.isFinite(verifiedCapcutConnectsCount)) {

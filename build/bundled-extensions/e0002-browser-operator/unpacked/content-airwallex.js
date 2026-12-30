@@ -8,9 +8,13 @@
 
   const STORAGE_DATA_AUTH = "e0002-databox-auth-v1";
   const DEFAULT_EMAIL = "c16@elixcard.com";
+  const AWX_SSOT = globalThis.__HUB_HUD_SSOT__ || null;
 
   function setNativeInputValue(el, value) {
     if (!el || value === undefined || value === null) return false;
+    if (AWX_SSOT?.setNativeInputValueSsot) {
+      return AWX_SSOT.setNativeInputValueSsot(el, value);
+    }
     const str = String(value);
     const proto =
       el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -32,11 +36,17 @@
     if (el.disabled || el.readOnly) return false;
     const type = (el.type || "text").toLowerCase();
     if (["hidden", "checkbox", "radio", "submit", "button", "file"].includes(type)) return false;
+    if (AWX_SSOT?.isVisibleHudTarget) {
+      return AWX_SSOT.isVisibleHudTarget(el, { minWidth: 24, minHeight: 16 });
+    }
     const rect = el.getBoundingClientRect();
     return rect.width > 24 && rect.height > 16;
   }
 
   function fieldHintText(el) {
+    if (AWX_SSOT?.extractElementSignals) {
+      return AWX_SSOT.extractElementSignals(el);
+    }
     const label = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : el.closest("label");
     return [
       el.name,
@@ -50,6 +60,23 @@
       .filter(Boolean)
       .join(" ")
       .toLowerCase();
+  }
+
+  function readAwxContainerText(container, maxChars = 800) {
+    if (!container) return "";
+    if (AWX_SSOT?.readBoundedTextFast) return AWX_SSOT.readBoundedTextFast(container, maxChars);
+    return String(container.textContent || "").slice(0, maxChars);
+  }
+
+  function queryAwxInputs() {
+    if (AWX_SSOT?.queryAllDeep) {
+      return AWX_SSOT.queryAllDeep("input", document).filter(
+        (el) => isVisibleInput(el) && !el.closest("#e0002-airwallex-assist-hud"),
+      );
+    }
+    return Array.from(document.querySelectorAll("input")).filter(
+      (el) => isVisibleInput(el) && !el.closest("#e0002-airwallex-assist-hud"),
+    );
   }
 
   function isAirwallexAuthOrOnboardingPage() {
@@ -71,7 +98,7 @@
     }
     const container = input.closest?.('[role="dialog"], [aria-modal="true"], dialog, form');
     if (container) {
-      const txt = String(container.innerText || "").slice(0, 800);
+      const txt = readAwxContainerText(container, 800);
       if (/\b(?:invite|add\s+(?:team\s+)?member|recipient|beneficiary|transfer\s+to|mời\s+thành\s*viên)\b/i.test(txt)) {
         return true;
       }
@@ -83,9 +110,7 @@
     if (onlyIfEmpty && !isAirwallexAuthOrOnboardingPage()) {
       return [];
     }
-    const inputs = Array.from(document.querySelectorAll("input")).filter(
-      (el) => isVisibleInput(el) && !el.closest("#e0002-airwallex-assist-hud"),
-    );
+    const inputs = queryAwxInputs();
     const filled = [];
     const email = profile.email || DEFAULT_EMAIL;
     const firstName = profile.firstName || "ElixCard";
@@ -123,8 +148,13 @@
   }
 
   function fillOtpCodeOnPage(otpCode) {
-    const digits = String(otpCode || "").replace(/\D/g, "");
-    if (!digits) return false;
+    const clean = String(otpCode || "").trim();
+    const compact = /^[A-Z0-9]{3}-[A-Z0-9]{3}$/i.test(clean)
+      ? clean.replace(/-/g, "").toUpperCase()
+      : /^\d[\d\s-]{3,}$/.test(clean)
+        ? clean.replace(/\D/g, "")
+        : clean.replace(/[\s-]+/g, "");
+    if (!compact) return false;
     const inputs = Array.from(document.querySelectorAll("input")).filter(
       (el) => isVisibleInput(el) && !el.closest("#e0002-airwallex-assist-hud"),
     );
@@ -132,9 +162,14 @@
     const singleCharBoxes = inputs.filter(
       (el) => Number(el.maxLength) === 1 || (el.getAttribute("inputmode") === "numeric" && el.clientWidth < 72),
     );
-    if (singleCharBoxes.length >= digits.length) {
-      for (let i = 0; i < digits.length; i += 1) {
-        setNativeInputValue(singleCharBoxes[i], digits[i]);
+    if (singleCharBoxes.length >= compact.length) {
+      if (AWX_SSOT?.fillOtpInputsSsot) {
+        return AWX_SSOT.fillOtpInputsSsot(singleCharBoxes.slice(0, compact.length), compact, {
+          highlight: true,
+        });
+      }
+      for (let i = 0; i < compact.length; i += 1) {
+        setNativeInputValue(singleCharBoxes[i], compact[i]);
       }
       return true;
     }
@@ -144,7 +179,7 @@
       return el.autocomplete === "one-time-code" || /\b(otp|verification|security\s*code|6-digit|code)\b/i.test(hint);
     });
     if (otpInput) {
-      return setNativeInputValue(otpInput, digits);
+      return setNativeInputValue(otpInput, compact);
     }
     return false;
   }
@@ -155,7 +190,6 @@
       : "production";
   }
 
-  const AWX_SSOT = globalThis.__HUB_HUD_SSOT__ || null;
   const AWX_ICONS = AWX_SSOT?.HUB_HUD_ICONS || {};
   const formatAwxShortcut = (combo) =>
     AWX_SSOT?.formatHubShortcutCombo ? AWX_SSOT.formatHubShortcutCombo(combo) : combo;
@@ -321,12 +355,16 @@
     return !awxAutoFillEnabled || getAwxPauseRemainingMs() > 0;
   }
 
+  let lastAwxPauseRenderedText = "";
   function renderAwxPauseControl() {
     if (!pauseBtn) return;
     const remMs = getAwxPauseRemainingMs();
     const paused = !awxAutoFillEnabled || remMs > 0;
     const mins = remMs > 0 ? Math.max(1, Math.ceil(remMs / 60_000)) : 0;
-    pauseBtn.textContent = paused ? (mins > 0 ? `Paused ${mins}m` : "Paused") : "Pause 5m";
+    const nextText = paused ? (mins > 0 ? `Paused ${mins}m` : "Paused") : "Pause 5m";
+    if (nextText === lastAwxPauseRenderedText) return;
+    lastAwxPauseRenderedText = nextText;
+    pauseBtn.textContent = nextText;
     pauseBtn.classList.toggle("e0002-btn--amber", paused);
     pauseBtn.setAttribute("aria-pressed", paused ? "true" : "false");
     pauseBtn.title = paused
@@ -710,7 +748,25 @@
     }
   });
 
-  setInterval(() => renderAwxPauseControl(), 1000);
+  setInterval(() => {
+    if (!document.hidden && isAwxAutoFillPaused()) renderAwxPauseControl();
+  }, 1000);
+  let awxMutTimer = null;
+  let lastAwxHref = window.location.href;
+  if (document.documentElement && typeof MutationObserver !== "undefined") {
+    const awxObserver = new MutationObserver(() => {
+      if (document.hidden || isAwxAutoFillPaused()) return;
+      if (window.location.href !== lastAwxHref) {
+        lastAwxHref = window.location.href;
+        if (awxMutTimer) clearTimeout(awxMutTimer);
+        awxMutTimer = setTimeout(() => {
+          awxMutTimer = null;
+          loadAndAutoFill(true);
+        }, 250);
+      }
+    });
+    awxObserver.observe(document.documentElement, { childList: true, subtree: true });
+  }
   renderAwxPauseControl();
   loadAndAutoFill(true);
 })();

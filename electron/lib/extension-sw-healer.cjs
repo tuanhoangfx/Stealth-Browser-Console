@@ -561,8 +561,13 @@ function repairClosedProfilesSwPrefs({
     const settings = secPrefs?.extensions?.settings || {};
     let profileFixed = false;
     for (const [extId, meta] of Object.entries(settings)) {
-      if (!classifyExtensionKey(extId, meta)) continue;
-      if (healSecurePreferencesExtensionState(dir, extId, "")) {
+      const kind = classifyExtensionKey(extId, meta);
+      if (!kind) continue;
+      if (
+        healSecurePreferencesExtensionState(dir, extId, "", {
+          expectedVersion: String(expectedVersions?.[kind] || "").trim(),
+        })
+      ) {
         profileFixed = true;
       }
     }

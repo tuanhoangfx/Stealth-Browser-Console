@@ -142,4 +142,14 @@ describe("p0003-extension-sso-broker", () => {
     assert.equal(resExplicit8xxx.status, 403);
     assert.equal(resExplicit8xxx.body?.blocked, true);
   });
+
+  it("ignores denied@example.com in renderer SSO sync instead of poisoning active P0003 vault scope", () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-sso-denied-"));
+    const deniedRes = broker.syncP0003RendererAuth({
+      userDataRoot: tmpRoot,
+      body: { signedIn: true, hubEmail: "denied@example.com" },
+    });
+    assert.equal(deniedRes.ok, false);
+    assert.equal(vaultUserScope.getVaultHubLoginEmail(), null);
+  });
 });

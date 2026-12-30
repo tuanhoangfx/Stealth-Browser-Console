@@ -4,10 +4,42 @@ import { extractProfileCode } from "../../lib/profile-code";
 
 export { extractProfileCode };
 
+const PROFILE_TEXT_BLOB_CACHE = new WeakMap<
+  ProfileRow,
+  {
+    name: ProfileRow["name"];
+    groupName: ProfileRow["groupName"];
+    proxy: ProfileRow["proxy"];
+    startupUrl: ProfileRow["startupUrl"];
+    note: ProfileRow["note"];
+    res: string;
+  }
+>();
+
 export function profileTextBlob(profile: ProfileRow): string {
-  return [profile.name, profile.groupName ?? "", profile.proxy ?? "", profile.startupUrl ?? "", profile.note ?? ""]
+  const hit = PROFILE_TEXT_BLOB_CACHE.get(profile);
+  if (
+    hit &&
+    hit.name === profile.name &&
+    hit.groupName === profile.groupName &&
+    hit.proxy === profile.proxy &&
+    hit.startupUrl === profile.startupUrl &&
+    hit.note === profile.note
+  ) {
+    return hit.res;
+  }
+  const res = [profile.name, profile.groupName ?? "", profile.proxy ?? "", profile.startupUrl ?? "", profile.note ?? ""]
     .join("\u0001")
     .toLowerCase();
+  PROFILE_TEXT_BLOB_CACHE.set(profile, {
+    name: profile.name,
+    groupName: profile.groupName,
+    proxy: profile.proxy,
+    startupUrl: profile.startupUrl,
+    note: profile.note,
+    res,
+  });
+  return res;
 }
 
 export function extractMultiNumericSearchTerms(term: string): string[] | null {

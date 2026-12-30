@@ -1,184 +1,184 @@
 {
-  "generatedAt": "2026-12-29T20:34:41.988Z",
+  "generatedAt": "2026-12-30T18:26:53.542Z",
   "entries": [
     {
-      "version": "9.2.733",
+      "version": "9.2.813",
+      "date": "2026-12-31",
+      "at": "2026-12-31T01:26:00+07:00",
+      "title": "Patch bump for completed agent task",
+      "bullets": [
+        "Automatic patch bump after completed P0003 task."
+      ],
+      "kind": "improve",
+      "userTitle": "Patch bump for completed agent task",
+      "userSummary": "",
+      "userHighlights": [
+        "Automatic patch bump after completed P0003 task."
+      ]
+    },
+    {
+      "version": "9.2.810",
+      "date": "2026-12-31",
+      "at": "2026-12-31T01:05:00+07:00",
+      "title": "Cache auth admin users directory & coalesce lookups",
+      "bullets": [
+        "Cached all users per paginated /auth/v1/admin/users scan with concurrent in-flight coalescing and 10m disk cache in vault-user-scope.cjs to eliminate repeated page 1..20 scans."
+      ],
+      "kind": "improve",
+      "userTitle": "Cache auth admin users directory & coalesce lookups",
+      "userSummary": "",
+      "userHighlights": [
+        "Cached all users per paginated auth v1 admin users scan with concurrent in-flight coalescing and…"
+      ]
+    },
+    {
+      "version": "9.2.809",
+      "date": "2026-12-31",
+      "at": "2026-12-31T01:04:00+07:00",
+      "title": "Patch bump for completed agent task",
+      "bullets": [
+        "Automatic patch bump after completed P0003 task."
+      ],
+      "kind": "improve",
+      "userTitle": "Patch bump for completed agent task",
+      "userSummary": "",
+      "userHighlights": [
+        "Automatic patch bump after completed P0003 task."
+      ]
+    },
+    {
+      "version": "9.2.806",
       "date": "2026-12-30",
-      "at": "2026-12-30T03:34:00+07:00",
-      "title": "V2 Spotlight Ping Trend Sparkline & Dismiss ANR quick control",
+      "at": "2026-12-30T23:20:00+07:00",
+      "title": "Targeted Reload E0001 Only & Reload E0002 Only UI",
       "bullets": [
-        "Added rolling 12-point Ping Trend SVG sparkline, ANR alert banner with Dismiss ANR button, and 1-click Fix ANR macro wired to P0002 dismiss-anr action on V2 Focus Spotlight Hero."
+        "Added dedicated Reload E0001 Only and Reload E0002 Only actions in SystemExtensionsFilterPane wired to reloadOpenProfilesExtensions(target) with typed per-extension reload nonces."
       ],
       "kind": "improve",
-      "userTitle": "V2 Spotlight Ping Trend Sparkline & Dismiss ANR quick control",
+      "userTitle": "Targeted Reload E0001 Only & Reload E0002 Only UI",
       "userSummary": "",
       "userHighlights": [
-        "Added rolling 12-point Ping Trend SVG sparkline, ANR alert banner with Dismiss ANR button, and 1-…"
+        "Added dedicated Reload E0001 Only and Reload E0002 Only actions in System Extensions Filter Pane…"
       ]
     },
     {
-      "version": "9.2.732",
+      "version": "9.2.805",
       "date": "2026-12-30",
-      "at": "2026-12-30T03:12:00+07:00",
-      "title": "Mobile Farm V2 Focus Spotlight, Live Control rename & scrcpy reaper fix",
+      "at": "2026-12-30T23:19:00+07:00",
+      "title": "Patch bump for completed agent task",
       "bullets": [
-        "Promoted Mobile Farm V2 Focus Spotlight + 2x2 Live Filmstrip into production and deleted mobile-farm-realtime-v2 mock preview, renamed Scrcpy UI labels to Control/Live Control, and added filterOrphanAdbScrcpyPids to protect live scrcpy.exe child adb.exe processes from orphan reaping."
+        "Automatic patch bump after completed P0003 task."
       ],
       "kind": "improve",
-      "userTitle": "Mobile Farm V2 Focus Spotlight, Live Control rename & scrcpy reaper fix",
+      "userTitle": "Patch bump for completed agent task",
       "userSummary": "",
       "userHighlights": [
-        "Promoted Mobile Farm V2 Focus Spotlight + 2x2 Live Filmstrip into production and deleted mobile-f…"
+        "Automatic patch bump after completed P0003 task."
       ]
     },
     {
-      "version": "9.2.731",
-      "date": "2026-12-29",
-      "at": "2026-12-29T23:27:00+07:00",
-      "title": "Guard Muse CCV checkpoint and Hacked Appeal rows against disk cookie scan overwrite",
+      "version": "9.2.804",
+      "date": "2026-12-30",
+      "at": "2026-12-30T23:18:00+07:00",
+      "title": "Isolate independent 10010 mirror sync and Google Vault plus auth alert",
       "bullets": [
-        "Added muse_ccv_checkpoint_required and recovery_appeal_submitted to NON_OVERRIDABLE_RESTRICTED_RESULT_CODES and shouldPreserveChallengedState in p0020-snapshot-builder.cjs & stealth-multiplatform-sync.cjs"
+        "Add independentMirror policy flag and independent mirror Vault snapshot so #10010 runs independently from #0010 unless force-cloned, and alert Telegram on 2+ consecutive gmail_auth_required"
       ],
       "kind": "improve",
-      "userTitle": "Guard Muse CCV checkpoint and Hacked Appeal rows against disk cookie…",
+      "userTitle": "Isolate independent 10010 mirror sync and Google Vault plus auth alert",
       "userSummary": "",
       "userHighlights": [
-        "Added muse ccv checkpoint required and recovery appeal submitted to NON OVERRIDABLE RESTRICTED RE…"
+        "Add independent Mirror policy flag and independent mirror Vault snapshot so #10010 runs independe…"
       ]
     },
     {
-      "version": "9.2.730",
-      "date": "2026-12-29",
-      "at": "2026-12-29T23:17:00+07:00",
-      "title": "Replace retired 9Router model IDs with live models",
+      "version": "9.2.803",
+      "date": "2026-12-30",
+      "at": "2026-12-30T23:18:00+07:00",
+      "title": "Patch bump for completed agent task",
       "bullets": [
-        "Replace retired cx/gpt-5.6-*, ag/gemini-3.8-flash*, and ag/claude-sonnet-5-5* model references with live 9Router models/combos"
+        "Automatic patch bump after completed P0003 task."
       ],
       "kind": "improve",
-      "userTitle": "Replace retired 9 Router model IDs with live models",
+      "userTitle": "Patch bump for completed agent task",
       "userSummary": "",
       "userHighlights": [
-        "Replace retired cx gpt-5.6-*, ag gemini-3.8-flash*, and ag claude-sonnet-5-5* model references wi…"
+        "Automatic patch bump after completed P0003 task."
       ]
     },
     {
-      "version": "9.2.729",
-      "date": "2026-12-29",
-      "at": "2026-12-29T19:49:00+07:00",
-      "title": "Suppress no-op P0020 twofa_accounts sync PATCHes",
+      "version": "9.2.799",
+      "date": "2026-12-30",
+      "at": "2026-12-30T23:06:00+07:00",
+      "title": "Allow 100xx Google Auth backup clone when source locked",
       "bullets": [
-        "Strip unchanged mail_forward/status/browser/note, skip no-op stealth heartbeats for 4h via shouldSkipStealthP0020Patch, and cap stale CDP healer concurrency"
+        "Support opt-in allowBackupWhenSourceLocked in cloneCookiesAndStorageToMirror100xx & /api/profiles/mirrors/sync-100xx with unit tests."
       ],
       "kind": "improve",
-      "userTitle": "Suppress no-op P0020 twofa accounts sync PATCHes",
+      "userTitle": "Allow 100xx Google Auth backup clone when source locked",
       "userSummary": "",
       "userHighlights": [
-        "Strip unchanged mail forward status browser note, skip no-op stealth heartbeats for 4h via should…"
+        "Support opt-in allow Backup When Source Locked in clone Cookies And Storage To Mirror100xx & api…"
       ]
     },
     {
-      "version": "9.2.727",
-      "date": "2026-12-28",
-      "at": "2026-12-28T18:48:00+07:00",
-      "title": "Export maybeScheduleClosedSwAutoRepair + pack E0001 v1.2.95 & E0002 v0.1.72 ASAR",
+      "version": "9.2.798",
+      "date": "2026-12-30",
+      "at": "2026-12-30T23:03:00+07:00",
+      "title": "Patch bump for completed agent task",
       "bullets": [
-        "Add cooldown unit test for maybeScheduleClosedSwAutoRepair, bundle E0001 v1.2.95 + E0002 v0.1.72 into ASAR, and build fresh P0003 NSIS installer"
+        "Automatic patch bump after completed P0003 task."
       ],
       "kind": "improve",
-      "userTitle": "Export maybe Schedule Closed Sw Auto Repair + pack E0001 v1.2.95 & E0…",
+      "userTitle": "Patch bump for completed agent task",
       "userSummary": "",
       "userHighlights": [
-        "Add cooldown unit test for maybe Schedule Closed Sw Auto Repair, bundle E0001 v1.2.95 + E0002 v0.…"
+        "Automatic patch bump after completed P0003 task."
       ]
     },
     {
-      "version": "9.2.726",
-      "date": "2026-12-28",
-      "at": "2026-12-28T18:12:00+07:00",
-      "title": "Periodic & health-check auto-repair for closed MV3 SWs",
+      "version": "9.2.796",
+      "date": "2026-12-30",
+      "at": "2026-12-30T22:56:00+07:00",
+      "title": "Protect independent and signed-in Google sessions across all 100xx mirrors",
       "bullets": [
-        "Auto-repair poisoned closed profile SWs on Desktop boot (45s/30m) and cooldown-gated inside getExtensionsStatus"
+        "Block non-forced mirror sync from overwriting or stripping Google Auth on any 100xx mirror with live Google SID"
       ],
       "kind": "improve",
-      "userTitle": "Periodic & health-check auto-repair for closed MV3 SWs",
+      "userTitle": "Protect independent and signed-in Google sessions across all 100xx mi…",
       "userSummary": "",
       "userHighlights": [
-        "Auto-repair poisoned closed profile SWs on Desktop boot and cooldown-gated inside get Extensions…"
+        "Block non-forced mirror sync from overwriting or stripping Google Auth on any 100xx mirror with l…"
       ]
     },
     {
-      "version": "9.2.725",
-      "date": "2026-12-28",
-      "at": "2026-12-28T18:12:00+07:00",
-      "title": "Pass explicit versionReleaseNotesCode on StealthListChromeHeader",
+      "version": "9.2.795",
+      "date": "2026-12-30",
+      "at": "2026-12-30T22:55:00+07:00",
+      "title": "Patch bump for completed agent task",
       "bullets": [
-        "Defaulted versionReleaseNotesCode=P0003 on StealthListChromeHeader to pass hub-version-meta-gate across all 14 hub tools."
+        "Automatic patch bump after completed P0003 task."
       ],
       "kind": "improve",
-      "userTitle": "Pass explicit version Release Notes Code on Stealth List Chrome Header",
+      "userTitle": "Patch bump for completed agent task",
       "userSummary": "",
       "userHighlights": [
-        "Defaulted version Release Notes Code=P0003 on Stealth List Chrome Header to pass hub-version-meta…"
+        "Automatic patch bump after completed P0003 task."
       ]
     },
     {
-      "version": "9.2.724",
-      "date": "2026-12-28",
-      "at": "2026-12-28T17:29:00+07:00",
-      "title": "Switch release-notes.json import to virtual:hub-release-notes",
+      "version": "9.2.793",
+      "date": "2026-12-30",
+      "at": "2026-12-30T22:46:00+07:00",
+      "title": "Pass explicit reload targets and trim non-cookie PATCH pre-read",
       "bullets": [
-        "Served public/release-notes.json through hubAppVersionPlugin virtual:hub-release-notes to eliminate Vite public-asset import warnings."
+        "Wired explicit target (all/e0001/e0002) through api.ts/preload/main/sync-hot-patch and omitted stealth_cookies from PATCH pre-reads in stealth-multiplatform-sync.cjs when cookies are not being updated."
       ],
       "kind": "improve",
-      "userTitle": "Switch release-notes.json import to virtual:hub-release-notes",
+      "userTitle": "Pass explicit reload targets and trim non-cookie PATCH pre-read",
       "userSummary": "",
       "userHighlights": [
-        "Served public release-notes.json through hub App Version Plugin virtual:hub-release-notes to elim…"
-      ]
-    },
-    {
-      "version": "9.2.723",
-      "date": "2026-12-28",
-      "at": "2026-12-28T16:09:00+07:00",
-      "title": "Move Farm ticker to center header and drop Exe lag badge",
-      "bullets": [
-        "Move StealthGlobalFarmTicker from StealthTabHeaderActions into StealthListChromeHeader center statusSlot beside CPU/RAM and suppress binaryVersionLag Exe badge on StealthStagedAsarChip."
-      ],
-      "kind": "improve",
-      "userTitle": "Move Farm ticker to center header and drop Exe lag badge",
-      "userSummary": "",
-      "userHighlights": [
-        "Move Stealth Global Farm Ticker from Stealth Tab Header Actions into Stealth List Chrome Header c…"
-      ]
-    },
-    {
-      "version": "9.2.722",
-      "date": "2026-12-26",
-      "at": "2026-12-26T19:05:00+07:00",
-      "title": "Lock live_wrong_password above restricted codes & cascade hot-reload",
-      "bullets": [
-        "Ensure hasMicrosoftUnverifiedAliasOrCooldownLock runs before NON_OVERRIDABLE_RESTRICTED_RESULT_CODES and reloadHotPatchedModules cascades eviction when any module updates."
-      ],
-      "kind": "improve",
-      "userTitle": "Lock live wrong password above restricted codes & cascade hot-reload",
-      "userSummary": "",
-      "userHighlights": [
-        "Ensure has Microsoft Unverified Alias Or Cooldown Lock runs before NON OVERRIDABLE RESTRICTED RES…"
-      ]
-    },
-    {
-      "version": "9.2.721",
-      "date": "2026-12-26",
-      "at": "2026-12-26T17:56:00+07:00",
-      "title": "Lock live_wrong_password and avoid re-flagging verified historical notes",
-      "bullets": [
-        "Block passive close sync from re-promoting live_wrong_password or cross-cookie incorrect_info Outlook rows, preserve newer password_verified_at reverify clear in mergePreserveNewerForwardingSnapshot, and avoid re-flagging verified active rows from stale wrong-password note lines."
-      ],
-      "kind": "improve",
-      "userTitle": "Lock live wrong password and avoid re-flagging verified historical notes",
-      "userSummary": "",
-      "userHighlights": [
-        "Block passive close sync from re-promoting live wrong password or cross-cookie incorrect info Out…"
+        "Wired explicit target through preload main sync-hot-patch and omitted stealth cookies from PATCH…"
       ]
     }
   ]

@@ -61,6 +61,12 @@
         "run_at": "document_idle"
       },
       {
+        "matches": ["https://*.sheerid.com/*"],
+        "js": ["hub-vanilla/dist/hub-hud-shared.iife.js", "content-sheerid-student.js"],
+        "run_at": "document_idle",
+        "all_frames": true
+      },
+      {
         "matches": ["http://*/*", "https://*/*"],
         "js": [
           "hub-vanilla/dist/hub-hud-shared.iife.js",

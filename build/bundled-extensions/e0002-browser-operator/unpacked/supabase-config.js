@@ -17,3 +17,4 @@ export const E0002_DATA_SUPABASE_ANON_KEY =
 export const STORAGE_E0002_DATA_AUTH = "e0002-databox-auth-v1";
 export const STORAGE_E0002_HUB_IDENTITY = "e0002-hub-identity-v1";
 export const STORAGE_E0002_DETECTED_PROFILE = "e0002-detected-profile-v1";
+export const STORAGE_E0002_NEWTAB_MODE = "e0002-newtab-mode-v1";

@@ -204,6 +204,15 @@ test("collectMobileFarmExecutionBoard exposes 24/7 Master Orchestrator Dispatch 
         cycleNumber: 7,
         updatedAt: nowIso,
         teamAssist: { approvedCount: 30, dueReplyChainIds: ["CM0126"], sentThisSession: 2 },
+        cellularSimsState: {
+          pixel6a: {
+            activeCarrier: "FPT",
+            activeSubId: 1,
+            eligibleSims: ["MobiFone", "Viettel"],
+            fallbackActive: false,
+            fallbackMode: null,
+          },
+        },
         goalBacklog: [
           { id: "g1", taskType: "team_group_comment_assist", title: "Team Group Feed Comment Assist (30 approved)", priority: 96, source: "team_comment_queue" },
         ],
@@ -231,6 +240,8 @@ test("collectMobileFarmExecutionBoard exposes 24/7 Master Orchestrator Dispatch 
     assert.equal(board.orchestrator.active, true);
     assert.equal(board.orchestrator.cycleNumber, 7);
     assert.equal(board.orchestrator.deviceAssignments.length, 3);
+    assert.equal(board.orchestrator.cellularSimsState?.pixel6a?.activeCarrier, "FPT");
+    assert.deepEqual(board.orchestrator.cellularSimsState?.pixel6a?.eligibleSims, ["MobiFone", "Viettel"]);
     assert.ok(board.fleetEvaluation);
     assert.equal(board.fleetEvaluation.totalDevices, 5);
     assert.equal(board.deviceEfficiencyAudit?.avgEfficiencyScore, 91);

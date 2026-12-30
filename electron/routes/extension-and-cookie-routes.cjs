@@ -1057,7 +1057,9 @@ function buildExtensionRoutes(deps) {
       async handler(ctx) {
         try {
           const { triggerOpenProfilesExtensionReload } = require("../lib/extensions-status.cjs");
-          const result = triggerOpenProfilesExtensionReload(userDataRoot);
+          const body = typeof ctx.readJson === "function" ? await ctx.readJson().catch(() => ({})) : ctx.body || {};
+          const rawTarget = String(body?.target || ctx.query?.get?.("target") || "all").trim().toLowerCase();
+          const result = triggerOpenProfilesExtensionReload(userDataRoot, { target: rawTarget });
           try {
             const { healRunningProfilesDeadServiceWorkers } = require("../lib/extension-sw-healer.cjs");
             const expectedVersions = {

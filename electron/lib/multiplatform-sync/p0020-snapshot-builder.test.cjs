@@ -1396,6 +1396,47 @@ test("buildP0020RowSnapshotAndPatch purges stale firebase_refresh_token on Eleve
   assert.equal(mismatchSnap.firebase_refresh_token, undefined);
   assert.equal(mismatchSnap.elevenlabs_email_verified, undefined);
 
+  const { nextSnap: staleVerifiedEmailSnap } = buildP0020RowSnapshotAndPatch({
+    svc: "ElevenLabs",
+    svcLower: "elevenlabs",
+    aiUidSpec: { key: "xi_user_id", method: "elevenlabs_v1_user_api" },
+    match: { loggedIn: true, resultCode: "elevenlabs_v1_user_api", matchedNames: ["LocalStorage:elevenlabs.io"] },
+    row: {
+      id: "row-el-migrated-0167",
+      service: "ElevenLabs",
+      account: "p167@elixcard.com",
+      status: "active",
+      stealth_snapshot: {
+        status: "logged_in",
+        verified_email: "oldowner@gmail.com",
+        elevenlabs_email_verified: true,
+        elevenlabs_verified_at: "2026-12-20T00:00:00.000Z",
+      },
+    },
+    curSnap: {
+      status: "logged_in",
+      verified_email: "oldowner@gmail.com",
+      elevenlabs_email_verified: true,
+      elevenlabs_verified_at: "2026-12-20T00:00:00.000Z",
+    },
+    targetStatus: "logged_in",
+    rowStatusLower: "active",
+    pairs: [],
+    vaultEntryCookies: [],
+    code: "0167",
+    profileId: "c636b61f-d0f5-4643-89a8-9bb798651724",
+    source: "p0003_window_close_sync:elevenlabs",
+    nowIso: "2026-12-30T18:20:00.000Z",
+    needsRowStatusPromotion: false,
+    hasStaleChallengeNoteWhenLoggedIn: false,
+    existingRowNote: "",
+    hasFreshDecryptedPairs: false,
+    needsBrowserAssignmentUpdate: false,
+  });
+  assert.equal(staleVerifiedEmailSnap.elevenlabs_email_verified, undefined);
+  assert.equal(staleVerifiedEmailSnap.elevenlabs_verified_at, undefined);
+  assert.equal(staleVerifiedEmailSnap.verified_email, undefined);
+
   const { nextSnap: foreignTokSnap } = buildP0020RowSnapshotAndPatch({
     svc: "ElevenLabs",
     svcLower: "elevenlabs",

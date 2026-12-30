@@ -1372,10 +1372,10 @@ function bindIpc() {
     }
   });
 
-  ipcMain.handle("extension:reloadOpenProfiles", async () => {
+  ipcMain.handle("extension:reloadOpenProfiles", async (_event, payload = {}) => {
     try {
       const { triggerOpenProfilesExtensionReload } = require("./lib/extensions-status.cjs");
-      return triggerOpenProfilesExtensionReload(userDataRoot());
+      return triggerOpenProfilesExtensionReload(userDataRoot(), { target: payload?.target || "all" });
     } catch (error) {
       return {
         ok: false,
@@ -1574,9 +1574,7 @@ function loadP0007ApiKey() {
     keys["platform-tools"] || keys["other-tools"] || keys["stealth-console"] || keys["cursor-ide"] || "",
   ).trim();
   if (!apiKey) return null;
-  const baseUrl = String(parsed.canonicalBaseUrl || parsed.activeBaseUrl || "")
-    .trim()
-    .replace("9router.infi.io.vn", "9router.infi28.com");
+  const baseUrl = String(parsed.canonicalBaseUrl || parsed.activeBaseUrl || "").trim();
   return { apiKey, baseUrl: baseUrl || "https://9router.infi28.com/v1", source: hit.source };
 }
 
@@ -2362,7 +2360,10 @@ app.whenReady().then(async () => {
             const missing =
               Number(st?.cookieBridge?.swHealth?.missingSwCount || 0) +
               Number(st?.operatorExtension?.swHealth?.missingSwCount || 0);
-            if (missing <= 0) return;
+            const outdated =
+              Number(st?.cookieBridge?.swHealth?.outdatedVersionCount || 0) +
+              Number(st?.operatorExtension?.swHealth?.outdatedVersionCount || 0);
+            if (missing + outdated <= 0) return;
             const { repairClosedProfilesSwPrefs } = require("./lib/extension-sw-healer.cjs");
             const { invalidateExtensionSwHealthCache } = require("./lib/extension-sw-health.cjs");
             const out = repairClosedProfilesSwPrefs({

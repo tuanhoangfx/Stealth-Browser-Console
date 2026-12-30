@@ -444,7 +444,7 @@ function syncTargetAtomicIfChanged(from, to, filter) {
           const extRes = await fetch(`http://127.0.0.1:${port}/api/extensions/reload-open`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ reason: "sync-hot-patch" }),
+            body: JSON.stringify({ target: "all", reason: "sync-hot-patch" }),
             signal: AbortSignal.timeout(15000),
           });
           if (extRes.ok) {

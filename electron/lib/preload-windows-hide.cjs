@@ -199,12 +199,18 @@ if (process.platform === "win32" && process.env.FORCE_VISIBLE_CONSOLE !== "1") {
                   options.args[0] = headlessBin;
                 }
               }
-              for (const extraFlag of [
-                "--window-position=-32000,-32000",
-                "--no-startup-window",
-                "--silent-launch",
-                "--disable-direct-composition",
-              ]) {
+              const isPipeTransport = options.args.some((a) =>
+                /^--remote-debugging-pipe(?:=|$)/i.test(String(a || "")),
+              );
+              const extraFlags = isPipeTransport
+                ? ["--window-position=-32000,-32000", "--disable-direct-composition"]
+                : [
+                    "--window-position=-32000,-32000",
+                    "--no-startup-window",
+                    "--silent-launch",
+                    "--disable-direct-composition",
+                  ];
+              for (const extraFlag of extraFlags) {
                 if (!options.args.includes(extraFlag)) {
                   options.args.push(extraFlag);
                 }

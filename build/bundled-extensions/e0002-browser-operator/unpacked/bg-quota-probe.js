@@ -208,13 +208,15 @@ export async function runUnifiedApiGraphPlanAndFaultCheck(
       row.quota_snapshot?.planLabel ||
       (msGraphRes?.ok ? "MS Graph Active" : "Checked");
     const resolvedPlanStatus = faultPatched
-      ? fault.faultKind === "deactivated"
-        ? "Disabled"
-        : fault.faultKind === "appeal"
-          ? "Appeal"
-          : fault.faultKind === "past_due"
-            ? "PastDue"
-            : "Lost"
+      ? fault.faultKind === "checkpoint_qr"
+        ? "Checkpoint QR"
+        : fault.faultKind === "deactivated"
+          ? "Disabled"
+          : fault.faultKind === "appeal"
+            ? "Appeal"
+            : fault.faultKind === "past_due"
+              ? "PastDue"
+              : "Lost"
       : p0020Hit?.planStatus || row.plan_status || "Active";
 
     return {

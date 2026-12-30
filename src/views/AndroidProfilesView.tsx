@@ -1,5 +1,40 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Smartphone } from "lucide-react";
+
+const ANDROID_PROFILE_HAYSTACK_CACHE = new WeakMap<object, { pcName: string; hay: string }>();
+
+function getAndroidProfileSearchHaystack(
+  p: {
+    code?: string | null;
+    name?: string | null;
+    manufacturer?: string | null;
+    model?: string | null;
+    androidId?: string | null;
+    imei?: string | null;
+    customNote?: string | null;
+    iosCrane?: { containerName?: string | null; state?: string | null } | null;
+    services?: readonly string[] | null;
+  },
+  pcName: string,
+): string {
+  const hit = ANDROID_PROFILE_HAYSTACK_CACHE.get(p);
+  if (hit && hit.pcName === pcName) return hit.hay;
+  const hay = normalizeDirectorySearchHaystack([
+    p.code,
+    p.name,
+    p.manufacturer,
+    p.model,
+    p.androidId,
+    p.imei,
+    p.customNote,
+    p.iosCrane?.containerName,
+    p.iosCrane?.state,
+    p.services?.join(" "),
+    pcName,
+  ]);
+  ANDROID_PROFILE_HAYSTACK_CACHE.set(p, { pcName, hay });
+  return hay;
+}
 import {
   buildDirectoryColgroup,
   buildDirectoryColumns,
@@ -40,7 +75,8 @@ import {
   isHubLocalCalendarWeek,
   KpiStrip,
   resolveDirectoryPanelFillRows,
-  searchTextIncludes,
+  normalizeDirectorySearchHaystack,
+  searchNormalizedTextIncludes,
   useDirectorySearchQuery,
   useDirectoryTableSort,
   useHubDirectorySelection,
@@ -407,18 +443,10 @@ export const AndroidProfilesView = memo(function AndroidProfilesView({
       }
       if (!q) return true;
       const pc = pcProfileByCode.get(p.code);
-      return (
-        searchTextIncludes(p.code, q) ||
-        searchTextIncludes(p.name, q) ||
-        searchTextIncludes(p.manufacturer, q) ||
-        searchTextIncludes(p.model, q) ||
-        searchTextIncludes(p.androidId, q) ||
-        searchTextIncludes(p.imei, q) ||
-        searchTextIncludes(p.customNote || "", q) ||
-        searchTextIncludes(p.iosCrane?.containerName || "", q) ||
-        searchTextIncludes(p.iosCrane?.state || "", q) ||
-        p.services.some((s) => searchTextIncludes(s, q)) ||
-        searchTextIncludes(String(pc?.name || ""), q)
+      return searchNormalizedTextIncludes(
+        getAndroidProfileSearchHaystack(p, String(pc?.name || "")),
+        q,
+        true,
       );
     });
   }, [

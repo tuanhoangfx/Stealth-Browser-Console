@@ -63,7 +63,7 @@ export const SystemExtensionsFilterPane = memo(function SystemExtensionsFilterPa
   onOpenBulkDetail?: () => void;
   onOpenInstall: () => void;
   onDeleteSelected: () => void;
-  onReloadOpenProfiles?: () => void;
+  onReloadOpenProfiles?: (target?: "all" | "e0001" | "e0002") => void;
   onHealSw?: () => void;
   onRepairClosedSw?: () => void;
 }) {
@@ -116,7 +116,25 @@ export const SystemExtensionsFilterPane = memo(function SystemExtensionsFilterPa
               disabled: busy,
               iconSpinning: busy,
               title: "Sync E0001 & E0002 stages and broadcast instant reload signal to all open profiles",
-              onClick: () => onReloadOpenProfiles(),
+              onClick: () => onReloadOpenProfiles("all"),
+            },
+            {
+              key: "reload-e0001-only",
+              label: "Reload E0001 Only",
+              emoji: "🔄",
+              tone: "sky" as const,
+              disabled: busy,
+              title: "Sync E0001 Cookie Bridge stage and broadcast targeted reload without restarting E0002",
+              onClick: () => onReloadOpenProfiles("e0001"),
+            },
+            {
+              key: "reload-e0002-only",
+              label: "Reload E0002 Only",
+              emoji: "🔄",
+              tone: "sky" as const,
+              disabled: busy,
+              title: "Sync E0002 Browser Operator stage and broadcast targeted reload without restarting E0001",
+              onClick: () => onReloadOpenProfiles("e0002"),
             },
           ]
         : []),

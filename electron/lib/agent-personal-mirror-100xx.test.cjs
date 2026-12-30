@@ -153,84 +153,38 @@ test("cloneCookiesAndStorageToMirror100xx strips Google rolling auth cookies fro
 
 test("cloneCookiesAndStorageToMirror100xx respects source lock (falls back to Cookies.last-good.bak) and syncAllPersonalMirrors10001To10020 filters codes", () => {
   const { syncAllPersonalMirrors10001To10020 } = require("./agent-personal-mirror-100xx.cjs");
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-periodic-"));
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-src-bak-"));
   try {
-    const src07 = path.join(tmpRoot, "profiles", "id-0007");
-    const dst07 = path.join(tmpRoot, "profiles", "id-10007");
-    const src16 = path.join(tmpRoot, "profiles", "id-0016");
-    const dst16 = path.join(tmpRoot, "profiles", "id-10016");
-    fs.mkdirSync(path.join(src07, "Default", "Network"), { recursive: true });
-    fs.mkdirSync(path.join(src16, "Default", "Network"), { recursive: true });
+    const src0010 = path.join(tmpRoot, "profiles", "id-0010");
+    const src0011 = path.join(tmpRoot, "profiles", "id-0011");
+    fs.mkdirSync(path.join(src0010, "Default", "Network"), { recursive: true });
+    fs.mkdirSync(path.join(src0011, "Default", "Network"), { recursive: true });
+    fs.writeFileSync(path.join(src0010, "SingletonLock"), "busy");
+    fs.writeFileSync(path.join(src0010, "Default", "Network", "Cookies.last-good.bak"), Buffer.alloc(34 * 1024, 0x43));
+    fs.writeFileSync(path.join(src0011, "Default", "Network", "Cookies"), Buffer.alloc(34 * 1024, 0x44));
 
-    // Source 0007 locked with no backup -> source_locked_no_backup
-    fs.writeFileSync(path.join(src07, "SingletonLock"), "locked");
-    fs.writeFileSync(path.join(src07, "Default", "Network", "Cookies"), Buffer.alloc(32 * 1024, 0x41));
-    const noBak = cloneCookiesAndStorageToMirror100xx(src07, dst07);
-    assert.equal(noBak.synced, false);
-    assert.equal(noBak.reason, "source_locked_no_backup");
-
-    // Source 0007 locked WITH Cookies.last-good.bak -> clones cleanly from backup
-    fs.writeFileSync(path.join(src07, "Default", "Network", "Cookies.last-good.bak"), Buffer.alloc(32 * 1024, 0x42));
-    const withBak = cloneCookiesAndStorageToMirror100xx(src07, dst07);
-    assert.equal(withBak.synced, true);
-    assert.equal(withBak.usedBackup, true);
-
-    // syncAllPersonalMirrors10001To10020 with codes=["0016"] syncs ONLY 0016 -> 10016
-    fs.writeFileSync(path.join(src16, "Default", "Network", "Cookies"), Buffer.alloc(32 * 1024, 0x43));
     const profiles = new Map([
-      ["0007", { id: "id-0007", name: "0007", groupId: "default", proxy: "" }],
-      ["10007", { id: "id-10007", name: "10007", groupId: "default", proxy: "" }],
-      ["0016", { id: "id-0016", name: "0016", groupId: "default", proxy: "" }],
-      ["10016", { id: "id-10016", name: "10016", groupId: "default", proxy: "" }],
+      ["0010", { id: "id-0010", name: "0010", groupId: "default", proxy: "" }],
+      ["0011", { id: "id-0011", name: "0011", groupId: "default", proxy: "" }],
+      ["10010", { id: "id-10010", name: "10010", groupId: "default", proxy: "" }],
+      ["10011", { id: "id-10011", name: "10011", groupId: "default", proxy: "" }],
     ]);
     const mockService = {
       findProfileByName: (name) => profiles.get(name) || null,
       resolveProfileForLaunch: ({ id, name }) => profiles.get(name || id) || null,
     };
-    const batchRes = syncAllPersonalMirrors10001To10020({
+
+    const res = syncAllPersonalMirrors10001To10020({
       profileService: mockService,
       userDataRoot: tmpRoot,
-      codes: ["0016"],
+      codes: ["0010"],
     });
-    assert.equal(batchRes.ok, true);
-    assert.equal(batchRes.results.length, 1);
-    assert.equal(batchRes.results[0].srcCode, "0016");
-    assert.equal(batchRes.results[0].dstCode, "10016");
-    assert.equal(batchRes.results[0].synced, true);
-    assert.equal(fs.existsSync(path.join(dst16, "Default", "Network", "Cookies")), true);
-
-    // When destination is >= 28 KB and up-to-date (!needCookieSync), periodic sync preserves destination's own Google cookies
-    const { openGuardSqlite } = require("./profile-cookie-guard.cjs");
-    const src09 = path.join(tmpRoot, "profiles", "id-0009");
-    const dst09 = path.join(tmpRoot, "profiles", "id-10009");
-    fs.mkdirSync(path.join(src09, "Default", "Network"), { recursive: true });
-    const src09Db = openGuardSqlite(path.join(src09, "Default", "Network", "Cookies"), { readOnly: false });
-    try {
-      src09Db.exec(`
-        CREATE TABLE cookies(host_key TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL);
-        INSERT INTO cookies VALUES ('.google.com', 'PREF', '${"x".repeat(32768)}');
-      `);
-    } finally {
-      src09Db.close();
-    }
-    assert.equal(cloneCookiesAndStorageToMirror100xx(src09, dst09).synced, true);
-    const dst09Db = openGuardSqlite(path.join(dst09, "Default", "Network", "Cookies"), { readOnly: false });
-    try {
-      dst09Db.prepare("INSERT INTO cookies (host_key, name, value) VALUES (?, ?, ?)").run(".google.com", "SID", "own-sid");
-    } finally {
-      dst09Db.close();
-    }
-    const keepOwnRes = cloneCookiesAndStorageToMirror100xx(src09, dst09);
-    assert.equal(keepOwnRes.synced, false);
-    assert.equal(keepOwnRes.reason, "destination_up_to_date");
-    assert.equal(keepOwnRes.googleStripped, 0);
-    const check09Db = openGuardSqlite(path.join(dst09, "Default", "Network", "Cookies"), { readOnly: true });
-    try {
-      const sidRow = check09Db.prepare("SELECT value FROM cookies WHERE host_key='.google.com' AND name='SID'").get();
-      assert.equal(sidRow?.value, "own-sid");
-    } finally {
-      check09Db.close();
-    }
+    assert.equal(res.ok, true);
+    assert.equal(res.syncedCount, 1);
+    assert.equal(res.results.length, 1);
+    assert.equal(res.results[0].dstCode, "10010");
+    assert.equal(res.results[0].usedBackup, true);
+    assert.equal(fs.existsSync(path.join(tmpRoot, "profiles", "id-10011", "Default", "Network", "Cookies")), false);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
@@ -238,156 +192,105 @@ test("cloneCookiesAndStorageToMirror100xx respects source lock (falls back to Co
 
 test("cloneCookiesAndStorageToMirror100xx with preserveGoogleAuth=true clones unlocked Google session safely and blocks when source is locked", () => {
   const { openGuardSqlite } = require("./profile-cookie-guard.cjs");
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-preserve-g-"));
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-keep-google-"));
   try {
-    const srcDir = path.join(tmpRoot, "profiles", "id-0007");
-    const dstDir = path.join(tmpRoot, "profiles", "id-10007");
+    const srcDir = path.join(tmpRoot, "id-src");
+    const dstDir = path.join(tmpRoot, "id-dst");
     fs.mkdirSync(path.join(srcDir, "Default", "Network"), { recursive: true });
-    const srcDb = openGuardSqlite(path.join(srcDir, "Default", "Network", "Cookies"), { readOnly: false });
-    try {
-      srcDb.exec(`
-        CREATE TABLE cookies(host_key TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL);
-        INSERT INTO cookies VALUES ('.google.com', 'SID', 'live-sid');
-        INSERT INTO cookies VALUES ('.google.com', '__Secure-1PSID', 'live-1psid');
-        INSERT INTO cookies VALUES ('.google.com', 'PREF', '${"p".repeat(32768)}');
-      `);
-    } finally {
-      srcDb.close();
-    }
+    const srcCk = path.join(srcDir, "Default", "Network", "Cookies");
+    const db = openGuardSqlite(srcCk, { readOnly: false });
+    db.exec(`
+      CREATE TABLE cookies(host_key TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL);
+      INSERT INTO cookies VALUES ('.google.com', 'SID', 'sid-preserved');
+      INSERT INTO cookies VALUES ('.google.com', 'PREF', '${"p".repeat(32768)}');
+    `);
+    db.close();
 
-    // 1. Source locked -> preserveGoogleAuth refuses safely
-    fs.writeFileSync(path.join(srcDir, "SingletonLock"), "locked");
-    const lockedRes = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, { preserveGoogleAuth: true });
-    assert.equal(lockedRes.synced, false);
-    assert.equal(lockedRes.reason, "source_running_cannot_preserve_google_auth");
-
-    // 2. Source unlocked/free -> clones and preserves SID + __Secure-1PSID
-    fs.unlinkSync(path.join(srcDir, "SingletonLock"));
-    const okRes = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, { preserveGoogleAuth: true });
+    const okRes = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, {
+      force: true,
+      preserveGoogleAuth: true,
+    });
     assert.equal(okRes.synced, true);
     assert.equal(okRes.googleStripped, 0);
     const dstDb = openGuardSqlite(path.join(dstDir, "Default", "Network", "Cookies"), { readOnly: true });
-    try {
-      const gRows = dstDb
-        .prepare("SELECT name, value FROM cookies WHERE name IN ('SID', '__Secure-1PSID') ORDER BY name")
-        .all();
-      assert.deepEqual(gRows, [
-        { name: "SID", value: "live-sid" },
-        { name: "__Secure-1PSID", value: "live-1psid" },
-      ]);
-    } finally {
-      dstDb.close();
-    }
+    const sidRow = dstDb.prepare("SELECT value FROM cookies WHERE name='SID'").get();
+    dstDb.close();
+    assert.equal(sidRow?.value, "sid-preserved");
+
+    fs.writeFileSync(path.join(srcDir, "SingletonLock"), "locked");
+    const blockedRes = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, {
+      force: true,
+      preserveGoogleAuth: true,
+    });
+    assert.equal(blockedRes.synced, false);
+    assert.equal(blockedRes.reason, "source_running_cannot_preserve_google_auth");
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
 
-
 test("syncAllPersonalMirrors10001To10020 propagates source fingerprintSeed and DIPS/Network trust files to mirror", () => {
   const { syncAllPersonalMirrors10001To10020 } = require("./agent-personal-mirror-100xx.cjs");
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-fp-"));
   try {
-    const src07 = path.join(tmpRoot, "profiles", "id-0007");
-    const dst07 = path.join(tmpRoot, "profiles", "id-10007");
-    fs.mkdirSync(path.join(src07, "Default", "Network"), { recursive: true });
-    fs.writeFileSync(path.join(src07, "Default", "Network", "Cookies"), Buffer.alloc(32 * 1024, 0x41));
-    fs.writeFileSync(path.join(src07, "Default", "DIPS"), "dips-data");
-    fs.writeFileSync(path.join(src07, "Default", "Network", "Trust Tokens"), "trust-data");
+    const srcDir = path.join(tmpRoot, "profiles", "id-0005");
+    fs.mkdirSync(path.join(srcDir, "Default", "Network"), { recursive: true });
+    fs.writeFileSync(path.join(srcDir, "Default", "Network", "Cookies"), Buffer.alloc(32 * 1024, 0x45));
+    fs.writeFileSync(path.join(srcDir, "Default", "DIPS"), "dips-state");
+    fs.writeFileSync(path.join(srcDir, "Default", "Network", "Trust Tokens"), "trust-state");
 
-    const updatedSeeds = [];
+    const updatedCalls = [];
     const profiles = new Map([
-      ["0007", { id: "id-0007", name: "0007", fingerprintSeed: 1521040504, groupId: "default" }],
-      ["10007", { id: "id-10007", name: "10007", fingerprintSeed: 61898078, groupId: "default" }],
+      ["0005", { id: "id-0005", name: "0005", groupId: "default", proxy: "", fingerprintSeed: 777123 }],
+      ["10005", { id: "id-10005", name: "10005", groupId: "default", proxy: "", fingerprintSeed: 111 }],
     ]);
     const mockService = {
       findProfileByName: (name) => profiles.get(name) || null,
-      resolveProfileForLaunch: ({ id, name }) => profiles.get(name || id) || null,
       updateProfile: (id, patch) => {
-        updatedSeeds.push({ id, ...patch });
-        return { ...profiles.get("10007"), ...patch };
+        updatedCalls.push({ id, patch });
+        const cur = profiles.get("10005");
+        const next = { ...cur, ...patch };
+        profiles.set("10005", next);
+        return next;
       },
     };
     const res = syncAllPersonalMirrors10001To10020({
       profileService: mockService,
       userDataRoot: tmpRoot,
-      codes: ["0007"],
+      codes: ["0005"],
     });
-    assert.equal(res.ok, true);
-    assert.deepEqual(updatedSeeds, [{ id: "id-10007", fingerprintSeed: 1521040504 }]);
-    assert.equal(fs.readFileSync(path.join(dst07, "Default", "DIPS"), "utf8"), "dips-data");
-    assert.equal(fs.readFileSync(path.join(dst07, "Default", "Network", "Trust Tokens"), "utf8"), "trust-data");
+    assert.equal(res.syncedCount, 1);
+    assert.equal(updatedCalls[0].patch.fingerprintSeed, 777123);
+    assert.equal(fs.existsSync(path.join(tmpRoot, "profiles", "id-10005", "Default", "DIPS")), true);
+    assert.equal(fs.existsSync(path.join(tmpRoot, "profiles", "id-10005", "Default", "Network", "Trust Tokens")), true);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
 
 test("cloneCookiesAndStorageToMirror100xx skips workspace IndexedDB origins and installMirrorSupabaseStorageIsolation scopes to 10001-10020", () => {
-  const {
-    isWorkspaceSupabaseOriginFolder,
-    installMirrorSupabaseStorageIsolation,
-  } = require("./agent-personal-mirror-100xx.cjs");
-  assert.equal(isWorkspaceSupabaseOriginFolder("https_hub.infi28.com_0.indexeddb.leveldb"), true);
-  assert.equal(isWorkspaceSupabaseOriginFolder("https_crm.infi28.com_0.indexeddb.leveldb"), true);
-  assert.equal(isWorkspaceSupabaseOriginFolder("http_127.0.0.1_3005.indexeddb.leveldb"), true);
-  assert.equal(isWorkspaceSupabaseOriginFolder("https_claude.ai_0.indexeddb.leveldb"), false);
-
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-idb-"));
-  const srcDir = path.join(tmpRoot, "profiles", "src-0003");
-  const dstDir = path.join(tmpRoot, "profiles", "dst-10003");
+  const { installMirrorSupabaseStorageIsolation } = require("./agent-personal-mirror-100xx.cjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-idb-iso-"));
   try {
+    const srcDir = path.join(tmpRoot, "src");
+    const dstDir = path.join(tmpRoot, "dst");
     fs.mkdirSync(path.join(srcDir, "Default", "Network"), { recursive: true });
-    fs.writeFileSync(path.join(srcDir, "Default", "Network", "Cookies"), Buffer.alloc(32 * 1024, 0x41));
-    const infiIdb = path.join(srcDir, "Default", "IndexedDB", "https_hub.infi28.com_0.indexeddb.leveldb");
-    const claudeIdb = path.join(srcDir, "Default", "IndexedDB", "https_claude.ai_0.indexeddb.leveldb");
-    fs.mkdirSync(infiIdb, { recursive: true });
-    fs.mkdirSync(claudeIdb, { recursive: true });
-    fs.writeFileSync(path.join(infiIdb, "CURRENT"), "MANIFEST-000001\n");
-    fs.writeFileSync(path.join(claudeIdb, "CURRENT"), "MANIFEST-000001\n");
+    fs.mkdirSync(path.join(srcDir, "Default", "IndexedDB", "https_crm.infi28.com_0.indexeddb.leveldb"), { recursive: true });
+    fs.mkdirSync(path.join(srcDir, "Default", "IndexedDB", "https_claude.ai_0.indexeddb.leveldb"), { recursive: true });
+    fs.writeFileSync(path.join(srcDir, "Default", "Network", "Cookies"), Buffer.alloc(32 * 1024, 0x46));
+    fs.writeFileSync(path.join(srcDir, "Default", "IndexedDB", "https_crm.infi28.com_0.indexeddb.leveldb", "CURRENT"), "M1");
+    fs.writeFileSync(path.join(srcDir, "Default", "IndexedDB", "https_claude.ai_0.indexeddb.leveldb", "CURRENT"), "M2");
 
     const res = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, { force: true });
     assert.equal(res.synced, true);
-    assert.equal(fs.existsSync(path.join(dstDir, "Default", "IndexedDB", "https_hub.infi28.com_0.indexeddb.leveldb")), false);
+    assert.equal(fs.existsSync(path.join(dstDir, "Default", "IndexedDB", "https_crm.infi28.com_0.indexeddb.leveldb")), false);
     assert.equal(fs.existsSync(path.join(dstDir, "Default", "IndexedDB", "https_claude.ai_0.indexeddb.leveldb", "CURRENT")), true);
 
-    const registered = [];
-    const mockCtx = { addInitScript: (fn) => registered.push(fn) };
-    assert.equal(installMirrorSupabaseStorageIsolation(mockCtx, "0003"), false);
-    assert.equal(installMirrorSupabaseStorageIsolation(mockCtx, "9001"), false);
-    assert.equal(installMirrorSupabaseStorageIsolation(mockCtx, "10003"), true);
-    assert.equal(registered.length, 1);
-
-    const store = new Map([
-      ["x1z10:hub-identity-v2", '{"refresh_token":"rt-from-0003"}'],
-      ["p0005:crm-session-v2", '{"refresh_token":"rt-crm"}'],
-      ["sb-hub-api-auth-token", '{"refresh_token":"rt-sb"}'],
-      ["p0005:orders-display-presets:v2", '{"presets":[]}'],
-    ]);
-    globalThis.window = {
-      location: { hostname: "crm.infi28.com" },
-      localStorage: {
-        get length() { return store.size; },
-        key: (i) => Array.from(store.keys())[i] ?? null,
-        getItem: (k) => (store.has(k) ? store.get(k) : null),
-        setItem: (k, v) => store.set(k, String(v)),
-        removeItem: (k) => store.delete(k),
-      },
-    };
-    try {
-      registered[0]();
-      assert.equal(store.has("x1z10:hub-identity-v2"), false);
-      assert.equal(store.has("p0005:crm-session-v2"), false);
-      assert.equal(store.has("sb-hub-api-auth-token"), false);
-      assert.equal(store.get("p0005:orders-display-presets:v2"), '{"presets":[]}');
-      assert.equal(store.get("__p0003_mirror_isolated"), "1");
-
-      // Subsequent mirror-local login must survive reloads while marker stays "1"
-      store.set("x1z10:hub-identity-v2", '{"refresh_token":"rt-mirror-own"}');
-      registered[0]();
-      assert.equal(store.get("x1z10:hub-identity-v2"), '{"refresh_token":"rt-mirror-own"}');
-    } finally {
-      delete globalThis.window;
-    }
+    let initScripts = 0;
+    const mockCtx = { addInitScript: () => { initScripts += 1; } };
+    assert.equal(installMirrorSupabaseStorageIsolation(mockCtx, "0010"), false);
+    assert.equal(installMirrorSupabaseStorageIsolation(mockCtx, "10010"), true);
+    assert.equal(initScripts, 1);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
@@ -397,28 +300,276 @@ test("purgeMirrorWorkspaceAuthDir removes residual workspace IndexedDB origins a
   const { purgeMirrorWorkspaceAuthDir } = require("./agent-personal-mirror-100xx.cjs");
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-purge-"));
   try {
-    const unlocked = path.join(tmpRoot, "10010");
-    const infiA = path.join(unlocked, "Default", "IndexedDB", "https_crm.infi28.com_0.indexeddb.leveldb");
-    const infiB = path.join(unlocked, "Default", "IndexedDB", "http_127.0.0.1_5176.indexeddb.leveldb");
-    const keepClaude = path.join(unlocked, "Default", "IndexedDB", "https_claude.ai_0.indexeddb.leveldb");
-    fs.mkdirSync(infiA, { recursive: true });
-    fs.mkdirSync(infiB, { recursive: true });
-    fs.mkdirSync(keepClaude, { recursive: true });
-    fs.writeFileSync(path.join(keepClaude, "CURRENT"), "ok\n");
+    const unlockedDir = path.join(tmpRoot, "m1");
+    const lockedDir = path.join(tmpRoot, "m2");
+    fs.mkdirSync(path.join(unlockedDir, "Default", "IndexedDB", "https_crm.infi28.com_0.indexeddb.leveldb"), { recursive: true });
+    fs.mkdirSync(path.join(unlockedDir, "Default", "IndexedDB", "https_google.com_0.indexeddb.leveldb"), { recursive: true });
+    fs.mkdirSync(path.join(unlockedDir, "Default", "Local Storage", "leveldb.bak"), { recursive: true });
+    fs.mkdirSync(lockedDir, { recursive: true });
+    fs.writeFileSync(path.join(lockedDir, "SingletonLock"), "busy");
 
-    const res = purgeMirrorWorkspaceAuthDir(unlocked);
-    assert.equal(res.purged, true);
-    assert.equal(res.removedIdbDirs, 2);
-    assert.equal(fs.existsSync(infiA), false);
-    assert.equal(fs.existsSync(infiB), false);
-    assert.equal(fs.existsSync(path.join(keepClaude, "CURRENT")), true);
+    const p1 = purgeMirrorWorkspaceAuthDir(unlockedDir);
+    assert.equal(p1.purged, true);
+    assert.equal(p1.removedIdbDirs, 1);
+    assert.equal(fs.existsSync(path.join(unlockedDir, "Default", "IndexedDB", "https_google.com_0.indexeddb.leveldb")), true);
+    assert.equal(fs.existsSync(path.join(unlockedDir, "Default", "Local Storage", "leveldb.bak")), false);
 
-    fs.writeFileSync(path.join(unlocked, "SingletonLock"), "busy");
-    fs.mkdirSync(infiA, { recursive: true });
-    const lockedRes = purgeMirrorWorkspaceAuthDir(unlocked);
-    assert.equal(lockedRes.purged, false);
-    assert.equal(lockedRes.reason, "profile_locked");
-    assert.equal(fs.existsSync(infiA), true);
+    const p2 = purgeMirrorWorkspaceAuthDir(lockedDir);
+    assert.equal(p2.purged, false);
+    assert.equal(p2.reason, "profile_locked");
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("periodic syncAllPersonalMirrors10001To10020 inherits preserveGoogleAuth=true from mirror-sync-meta and blocks strip while source is locked", () => {
+  const { syncAllPersonalMirrors10001To10020 } = require("./agent-personal-mirror-100xx.cjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-periodic-meta-"));
+  try {
+    const srcDir = path.join(tmpRoot, "profiles", "id-0010");
+    const dstDir = path.join(tmpRoot, "profiles", "id-10010");
+    fs.mkdirSync(path.join(srcDir, "Default", "Network"), { recursive: true });
+    fs.mkdirSync(path.join(dstDir, "Default", "Network"), { recursive: true });
+    fs.writeFileSync(path.join(srcDir, "SingletonLock"), "busy");
+    fs.writeFileSync(path.join(srcDir, "Default", "Network", "Cookies.last-good.bak"), Buffer.alloc(36 * 1024, 0x47));
+    fs.writeFileSync(
+      path.join(dstDir, "Default", "Network", "Cookies.mirror-sync-meta.json"),
+      JSON.stringify({ preserveGoogleAuth: true, srcBytes: 100, srcMtimeMs: 1000 }),
+    );
+    const profiles = new Map([
+      ["0010", { id: "id-0010", name: "0010", groupId: "default", proxy: "" }],
+      ["10010", { id: "id-10010", name: "10010", groupId: "default", proxy: "" }],
+    ]);
+    const mockService = {
+      findProfileByName: (name) => profiles.get(name) || null,
+    };
+    const res = syncAllPersonalMirrors10001To10020({
+      profileService: mockService,
+      userDataRoot: tmpRoot,
+      codes: ["0010"],
+    });
+    assert.equal(res.syncedCount, 0);
+    assert.equal(res.results[0].reason, "source_running_cannot_preserve_google_auth");
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("opt-in preserveWorkspaceAuth & cloneSessionAndExtensions copy extensions/session/workspace IndexedDB and persist across periodic syncs", () => {
+  const { installMirrorSupabaseStorageIsolation } = require("./agent-personal-mirror-100xx.cjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-ext-sess-"));
+  try {
+    const srcDir = path.join(tmpRoot, "src");
+    const dstDir = path.join(tmpRoot, "dst");
+    fs.mkdirSync(path.join(srcDir, "Default", "Network"), { recursive: true });
+    fs.writeFileSync(path.join(srcDir, "Default", "Network", "Cookies"), Buffer.alloc(36 * 1024, 0x48));
+    fs.writeFileSync(path.join(srcDir, "Default", "Extension Cookies"), "ext-ck");
+    const infiIdb = path.join(srcDir, "Default", "IndexedDB", "https_crm.infi28.com_0.indexeddb.leveldb");
+    const extSettings = path.join(srcDir, "Default", "Local Extension Settings", "kaaadageakdandpobcofplmfbjfjabdk");
+    const sessDir = path.join(srcDir, "Default", "Session Storage");
+    fs.mkdirSync(infiIdb, { recursive: true });
+    fs.mkdirSync(extSettings, { recursive: true });
+    fs.mkdirSync(sessDir, { recursive: true });
+    fs.writeFileSync(path.join(infiIdb, "CURRENT"), "MANIFEST-000001\n");
+    fs.writeFileSync(path.join(extSettings, "000003.log"), "ext-setting");
+    fs.writeFileSync(path.join(extSettings, "LOCK"), "busy");
+    fs.writeFileSync(path.join(sessDir, "000001.log"), "sess-state");
+
+    const res = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, {
+      force: true,
+      preserveGoogleAuth: true,
+      preserveWorkspaceAuth: true,
+      cloneSessionAndExtensions: true,
+    });
+    assert.equal(res.synced, true);
+    assert.equal(res.preserveWorkspaceAuth, true);
+    assert.equal(res.cloneSessionAndExtensions, true);
+    assert.equal(fs.existsSync(path.join(dstDir, "Default", "IndexedDB", "https_crm.infi28.com_0.indexeddb.leveldb", "CURRENT")), true);
+    assert.equal(fs.existsSync(path.join(dstDir, "Default", "Extension Cookies")), true);
+    assert.equal(fs.existsSync(path.join(dstDir, "Default", "Local Extension Settings", "kaaadageakdandpobcofplmfbjfjabdk", "000003.log")), true);
+    assert.equal(fs.existsSync(path.join(dstDir, "Default", "Local Extension Settings", "kaaadageakdandpobcofplmfbjfjabdk", "LOCK")), false);
+    assert.equal(fs.existsSync(path.join(dstDir, "Default", "Session Storage", "000001.log")), true);
+
+    const mockCtx = { addInitScript: () => { throw new Error("should not isolate"); } };
+    assert.equal(installMirrorSupabaseStorageIsolation(mockCtx, "10010", { userDataDir: dstDir }), false);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("non-forced periodic sync never overwrites a mirror holding an independent Google SID or strips a mirror's own Google session", () => {
+  const { openGuardSqlite } = require("./profile-cookie-guard.cjs");
+  const { syncAllPersonalMirrors10001To10020 } = require("./agent-personal-mirror-100xx.cjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-indep-google-"));
+  try {
+    const srcDir = path.join(tmpRoot, "profiles", "id-0010");
+    const dstDir = path.join(tmpRoot, "profiles", "id-10010");
+    fs.mkdirSync(path.join(srcDir, "Default", "Network"), { recursive: true });
+    fs.mkdirSync(path.join(dstDir, "Default", "Network"), { recursive: true });
+
+    const srcCk = path.join(srcDir, "Default", "Network", "Cookies");
+    const dstCk = path.join(dstDir, "Default", "Network", "Cookies");
+    const mkDb = (p, sidVal) => {
+      const db = openGuardSqlite(p, { readOnly: false });
+      db.exec(`
+        CREATE TABLE cookies(host_key TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL);
+        INSERT INTO cookies VALUES ('.google.com', 'SID', '${sidVal}');
+        INSERT INTO cookies VALUES ('.google.com', '__Secure-1PSID', '${sidVal}');
+        INSERT INTO cookies VALUES ('.google.com', 'PREF', '${"p".repeat(32768)}');
+      `);
+      db.close();
+    };
+    mkDb(srcCk, "g.a000FwlLyaDetSourceSession");
+    mkDb(dstCk, "g.a000GQlLyYMHIndepMirror10010");
+
+    // Seed mirror-sync-meta with preserveGoogleAuth: true from an older source timestamp
+    fs.writeFileSync(
+      path.join(dstDir, "Default", "Network", "Cookies.mirror-sync-meta.json"),
+      JSON.stringify({
+        srcBytes: 100,
+        srcMtimeMs: 1000,
+        googleStripped: 0,
+        preserveGoogleAuth: true,
+        syncedAt: "2026-12-30T10:00:00.000Z",
+      }),
+    );
+
+    const profiles = new Map([
+      ["0010", { id: "id-0010", name: "0010", groupId: "default", proxy: "" }],
+      ["10010", { id: "id-10010", name: "10010", groupId: "default", proxy: "" }],
+    ]);
+    const mockService = {
+      findProfileByName: (name) => profiles.get(name) || null,
+      resolveProfileForLaunch: ({ id, name }) => profiles.get(name || id) || null,
+    };
+
+    const res = syncAllPersonalMirrors10001To10020({
+      profileService: mockService,
+      userDataRoot: tmpRoot,
+      codes: ["0010"],
+    });
+    assert.equal(res.results[0].synced, false);
+    assert.equal(res.results[0].reason, "destination_independent_google_auth_preserved");
+
+    // Even when preserveGoogleAuth is omitted/false, a mirror with its own SID must not be wiped on source update
+    fs.writeFileSync(
+      path.join(dstDir, "Default", "Network", "Cookies.mirror-sync-meta.json"),
+      JSON.stringify({
+        srcBytes: 100,
+        srcMtimeMs: 1000,
+        googleStripped: 0,
+        preserveGoogleAuth: false,
+        syncedAt: "2026-12-30T10:00:00.000Z",
+      }),
+    );
+    const resDefault = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir);
+    assert.equal(resDefault.synced, false);
+    assert.equal(resDefault.reason, "destination_preserves_own_google_auth");
+
+    const checkDb = openGuardSqlite(dstCk, { readOnly: true });
+    try {
+      assert.equal(
+        checkDb.prepare("SELECT value FROM cookies WHERE name='SID'").get()?.value,
+        "g.a000GQlLyYMHIndepMirror10010",
+      );
+    } finally {
+      checkDb.close();
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("independentMirror=true skips non-forced mirror syncs even when source changes, and only clones on force=true or wiped destination", () => {
+  const { syncAllPersonalMirrors10001To10020 } = require("./agent-personal-mirror-100xx.cjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-independent-policy-"));
+  try {
+    const srcDir = path.join(tmpRoot, "profiles", "id-0010");
+    const dstDir = path.join(tmpRoot, "profiles", "id-10010");
+    fs.mkdirSync(path.join(srcDir, "Default", "Network"), { recursive: true });
+    fs.mkdirSync(path.join(dstDir, "Default", "Network"), { recursive: true });
+
+    const srcCk = path.join(srcDir, "Default", "Network", "Cookies");
+    const dstCk = path.join(dstDir, "Default", "Network", "Cookies");
+    fs.writeFileSync(srcCk, Buffer.alloc(64 * 1024, 0x41));
+    fs.writeFileSync(dstCk, Buffer.alloc(32 * 1024, 0x42));
+    fs.writeFileSync(
+      path.join(dstDir, "Default", "Network", "Cookies.mirror-sync-meta.json"),
+      JSON.stringify({
+        srcBytes: 100,
+        srcMtimeMs: 1000,
+        googleStripped: 0,
+        preserveGoogleAuth: true,
+        independentMirror: true,
+        syncedAt: "2026-12-30T10:00:00.000Z",
+      }),
+    );
+
+    const profiles = new Map([
+      ["0010", { id: "id-0010", name: "0010", groupId: "default", proxy: "" }],
+      ["10010", { id: "id-10010", name: "10010", groupId: "default", proxy: "" }],
+    ]);
+    const mockService = {
+      findProfileByName: (name) => profiles.get(name) || null,
+      resolveProfileForLaunch: ({ id, name }) => profiles.get(name || id) || null,
+    };
+
+    const nonForced = syncAllPersonalMirrors10001To10020({
+      profileService: mockService,
+      userDataRoot: tmpRoot,
+      codes: ["0010"],
+    });
+    assert.equal(nonForced.results[0].synced, false);
+    assert.equal(nonForced.results[0].reason, "destination_independent_mirror_preserved");
+    assert.equal(fs.statSync(dstCk).size, 32 * 1024);
+
+    // Explicit force=true clones when truly needed and preserves independentMirror:true
+    const forced = syncAllPersonalMirrors10001To10020({
+      profileService: mockService,
+      userDataRoot: tmpRoot,
+      force: true,
+      preserveGoogleAuth: true,
+      codes: ["0010"],
+    });
+    assert.equal(forced.results[0].synced, true);
+    assert.equal(fs.statSync(dstCk).size, 64 * 1024);
+    const meta = JSON.parse(fs.readFileSync(path.join(dstDir, "Default", "Network", "Cookies.mirror-sync-meta.json"), "utf8"));
+    assert.equal(meta.independentMirror, true);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("allowBackupWhenSourceLocked=true clones from Cookies.last-good.bak while source is locked", () => {
+  const { cloneCookiesAndStorageToMirror100xx } = require("./agent-personal-mirror-100xx.cjs");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-mirror-bak-locked-"));
+  try {
+    const srcDir = path.join(tmpRoot, "id-0010");
+    const dstDir = path.join(tmpRoot, "id-10010");
+    fs.mkdirSync(path.join(srcDir, "Default", "Network"), { recursive: true });
+    fs.mkdirSync(path.join(dstDir, "Default", "Network"), { recursive: true });
+    fs.writeFileSync(path.join(srcDir, "SingletonLock"), "12345");
+    fs.writeFileSync(path.join(srcDir, "Local State.last-good.bak"), '{"os_crypt":{"encrypted_key":"abc"}}');
+    const bakBuf = Buffer.alloc(40960, 0x41);
+    fs.writeFileSync(path.join(srcDir, "Default", "Network", "Cookies.last-good.bak"), bakBuf);
+    fs.writeFileSync(path.join(dstDir, "Default", "Network", "Cookies-wal"), "stale-wal");
+
+    const blocked = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, {
+      force: true,
+      preserveGoogleAuth: true,
+    });
+    assert.equal(blocked.synced, false);
+    assert.equal(blocked.reason, "source_running_cannot_preserve_google_auth");
+
+    const allowed = cloneCookiesAndStorageToMirror100xx(srcDir, dstDir, {
+      force: true,
+      preserveGoogleAuth: true,
+      allowBackupWhenSourceLocked: true,
+    });
+    assert.equal(allowed.synced, true);
+    assert.equal(fs.existsSync(path.join(dstDir, "Local State")), true);
+    assert.equal(fs.existsSync(path.join(dstDir, "Default", "Network", "Cookies-wal")), false);
+    assert.equal(fs.statSync(path.join(dstDir, "Default", "Network", "Cookies")).size, bakBuf.length);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

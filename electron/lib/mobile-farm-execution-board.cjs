@@ -262,6 +262,7 @@ function buildFleetEfficiencyEvaluation({ devices = [], masterOrch = null, fbHis
   const assignMap = new Map(
     (Array.isArray(masterOrch?.deviceAssignments) ? masterOrch.deviceAssignments : []).map((a) => [a?.serial, a]),
   );
+  const simsSnapshot = masterOrch?.cellularSimsState || fbHistory?.cellularSimsSnapshot || {};
   const evalDevices = devices.map((d) => {
     const isP6a = aliasSets.p6aSet.has(d.serial);
     const isP7 = aliasSets.p7Set.has(d.serial);
@@ -270,6 +271,8 @@ function buildFleetEfficiencyEvaluation({ devices = [], masterOrch = null, fbHis
       (isP6a ? assignMap.get("192.168.0.208:5555") : null) ||
       (isP7 ? assignMap.get("192.168.0.253:5555") : null) ||
       {};
+    const simKey = isP6a ? "pixel6a" : isP7 ? "pixel7" : "";
+    const simEntry = simKey ? simsSnapshot?.[simKey] || null : null;
     const nodeKey =
       isP6a
         ? "pixel6a_208"
@@ -360,6 +363,9 @@ function buildFleetEfficiencyEvaluation({ devices = [], masterOrch = null, fbHis
       grade,
       conversionPct: convPct,
       proxyOutcome: pRec?.lastOutcome || null,
+      activeCarrier: simEntry?.activeCarrier || null,
+      eligibleSims: Array.isArray(simEntry?.eligibleSims) ? simEntry.eligibleSims : [],
+      simFallbackActive: Boolean(simEntry?.fallbackActive),
       earlyVbusLossActive,
       weakPowerPathActive,
       autoAction:
@@ -391,6 +397,9 @@ function buildFleetEfficiencyEvaluation({ devices = [], masterOrch = null, fbHis
         taskLabel: od.taskLabel || formatMobileTaskDisplayLabel(od.assignedTask || ed.assignedTask || "idle"),
         efficiencyScore: mergedScore,
         grade: mergedGrade,
+        activeCarrier: od.activeCarrier || ed.activeCarrier || null,
+        eligibleSims: Array.isArray(od.eligibleSims) && od.eligibleSims.length > 0 ? od.eligibleSims : ed.eligibleSims || [],
+        simFallbackActive: Boolean(od.simFallbackActive || ed.simFallbackActive),
         earlyVbusLossActive: vbusActive,
         weakPowerPathActive: weakActive,
         autoAction: vbusActive
@@ -683,6 +692,7 @@ function collectMobileFarmExecutionBoardUncached({
       updatedAt: masterOrch.updatedAt || null,
       nextCycleAt: masterOrch.nextCycleAt || null,
       teamAssist: masterOrch.teamAssist || null,
+      cellularSimsState: masterOrch.cellularSimsState || fbHistory?.cellularSimsSnapshot || null,
       goalBacklog: backlogList.slice(0, 6),
       deviceAssignments: assignments,
       totals: masterOrch.totals || null,

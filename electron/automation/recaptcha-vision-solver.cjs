@@ -25,9 +25,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function loadRouterConfig(configPath = DEFAULT_ROUTER_CONFIG_PATH) {
   try {
     const parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
-    if (parsed && typeof parsed.baseUrl === "string") {
-      parsed.baseUrl = parsed.baseUrl.replace("9router.infi.io.vn", "9router.infi28.com");
-    }
     return parsed;
   } catch {
     return {

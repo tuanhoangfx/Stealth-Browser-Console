@@ -56,7 +56,7 @@
       if (h === "infi28.com" || h === "infi28.net" || h === "www.infi28.com" || h === "www.infi28.net") {
         sub = "hub";
       } else {
-        var m = h.match(/^([a-z0-9-]+)\.(?:infi28\.com|infi28\.net|infi\.io\.vn)$/);
+        var m = h.match(/^([a-z0-9-]+)\.(?:infi28\.com|infi28\.net)$/);
         if (m && m[1] && KNOWN_MIRROR_SUBDOMAINS[m[1]]) {
           sub = m[1];
         }

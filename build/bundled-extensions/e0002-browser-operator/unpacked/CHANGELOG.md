@@ -1,5 +1,837 @@
 # Changelog
 
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.124`
+- Timestamp: 2026-12-31 02:51 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.123`
+- Timestamp: 2026-12-31 02:49 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.122`
+- Timestamp: 2026-12-31 02:48 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.121`
+- Timestamp: 2026-12-31 02:46 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.120`
+- Timestamp: 2026-12-31 02:25 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.119`
+- Timestamp: 2026-12-31 02:24 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.118`
+- Timestamp: 2026-12-31 02:22 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Auto-stage CWS store ZIP on bump and release package
+
+- Version: `0.1.117`
+- Timestamp: 2026-12-31 02:22 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Share ensureExtensionStoreZip across bump-product-patch, package-extension-release, and publish-chrome-store-api; add package:store script
+
+### Verification
+
+- validate-store-package.mjs + stage-cws-store-assets.test.mjs
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.116`
+- Timestamp: 2026-12-31 02:22 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.115`
+- Timestamp: 2026-12-31 01:51 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.114`
+- Timestamp: 2026-12-31 01:46 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Zero-lag New Tab Start Page & inline P0020 Schedule control
+
+- Version: `0.1.113`
+- Timestamp: 2026-12-31 01:28 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added zero-HTTP New Tab Start Page (newtab.html/js + Minimal/Launcher toggle in options.js), inline P0020 Schedule (Auto/Clear) control in Alt+4 HUD, and updated store package tracer.
+
+### Verification
+
+- E0002 run-tests.mjs (6 suites + 28 HUD + live SW E2E + 5-way OTP) & newtab zero-HTTP Playwright smoke PASS
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.112`
+- Timestamp: 2026-12-31 01:27 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - P0020 action icons, Workflow Alt+4 rail reorder & autoTaskSchedules
+
+- Version: `0.1.111`
+- Timestamp: 2026-12-31 01:05 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added corresponding P0020 Lucide SVG icons to every action row & trigger, moved Save/Rotate (+) below Workflow (Alt+4/Alt+5), added recurring/scheduled autoTaskSchedules pills in HUD & Popup, and updated E2E/shortcut SSOT.
+
+### Verification
+
+- E0002 run-tests.mjs (6 suites + 27 HUD + live SW E2E + 5-way OTP) PASS
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.110`
+- Timestamp: 2026-12-31 01:04 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.109`
+- Timestamp: 2026-12-30 23:21 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - HUD Alt+5 P0020 lastRunRecord, service gating, Copy & 5-way OTP CI
+
+- Version: `0.1.108`
+- Timestamp: 2026-12-30 23:20 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Display lastRunRecord timestamps with OK/ERR/Blocked/Unsupported badges, optimistic merge across vault refreshes, 1-click Copy button, service gating matching P0020, idle collapse guard, Alt+5 shortcut SSOT, and wired 5-way OTP parity test into run-tests.mjs.
+
+### Verification
+
+- E0002 run-tests.mjs (6 suites + 27 HUD scenarios + 5-way OTP parity + live SW E2E) PASS
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.107`
+- Timestamp: 2026-12-30 23:19 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.106`
+- Timestamp: 2026-12-30 23:18 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.105`
+- Timestamp: 2026-12-30 22:56 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Wire Infi Mail forward, MS Graph, Webmail, and Custom .edu override into SheerID HUD
+
+- Version: `0.1.104`
+- Timestamp: 2026-12-30 22:55 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added P0011 Infi Mail mail_forward + MS Graph lookup, Open Webmail CTA, Custom .edu inline fill drawer, SheerID magic link extraction priority, and E0002/P0020 unit+DOM tests.
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs (6/6 suites + 26 syntax + Hub-UI parity PASS)
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.103`
+- Timestamp: 2026-12-30 22:53 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Add P0020 Action workflows tab (Alt+5) to E0002 HUD
+
+- Version: `0.1.102`
+- Timestamp: 2026-12-30 22:46 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added all 8 P0020 Account Detail actions into a dedicated Alt+5 Hub-UI Action tab in content-cursor-auth.js backed by E0002_VAULT_RUN_ACTION in background.js, guarded /challenge/* in Google OAuth handoff, and added E2E Scenario 27.
+
+### Verification
+
+- test-content-hud-autofill (27/27) + test-vault-autofill-ssot + validate-store-package
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.101`
+- Timestamp: 2026-12-30 22:32 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Stop auto-clicking Google 2FA chooser and read e0002ReloadNonce
+
+- Version: `0.1.100`
+- Timestamp: 2026-12-30 22:23 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Stopped content-cursor-auth.js from auto-clicking Google /challenge/selection methods and /challenge/* email pills (leaving choice to user), switched background.js to e0002ReloadNonce, and added Scenario 26 E2E test.
+
+### Verification
+
+- test-content-hud-autofill (26 scenarios) + validate-store-package
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.99`
+- Timestamp: 2026-12-30 22:22 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.98`
+- Timestamp: 2026-12-30 22:07 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Stop false runtime.reload storms on shared reloadNonce
+
+- Version: `0.1.97`
+- Timestamp: 2026-12-30 22:06 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Updated checkAndHotReloadFromStealthConsole in background.js to reload only on an actual E0002 version upgrade (or explicit reload trigger), preventing toolbar icon drops and lost HUDs across open profiles when E0001/P0003 bumps the shared reloadNonce.
+
+### Verification
+
+- node --check + validate-store-package + test-vault-autofill-ssot + live 9006 Google signin HUD
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.96`
+- Timestamp: 2026-12-30 21:55 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Prioritize non-Proofpoint direct-MX .edu mailboxes and surface Proofpoint warning in SheerID HUD
+
+- Version: `0.1.95`
+- Timestamp: 2026-12-30 21:55 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added Proofpoint vs direct M365/Google MX domain metadata, deduplication by mailbox service, tier-1 non-Proofpoint selection priority, corrected UHD orgId 3546, and HUD Proofpoint risk indicator.
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs (6/6 suites + 26 syntax + Hub-UI parity PASS)
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.94`
+- Timestamp: 2026-12-30 21:47 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.93`
+- Timestamp: 2026-12-30 21:46 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.92`
+- Timestamp: 2026-12-30 20:13 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Add 10s REST circuit breaker and sb-api.infi28.net mirror
+
+- Version: `0.1.91`
+- Timestamp: 2026-12-30 20:13 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Capped GET failover attempts at 3 (with sb-api.infi28.net fallback) and added a 10s circuit breaker in supabase-rest-client.js to prevent 22s tab stalls and retry storms when Lenovo origin-pg spikes.
+
+### Verification
+
+- test-vault-autofill-ssot + validate-store-package
+
+---
+## 2026-12-30 - SheerID Student .edu autofill + title-nonce profile match
+
+- Version: `0.1.90`
+- Timestamp: 2026-12-30 19:44 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added E0002 SheerID Student form autofill from P0020 biometric_vault and active .edu mailboxes with Turnstile boundary, emailLoop poller, title-nonce profile resolution, popup operator entry, and regression tests.
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs (6/6 suites + 26 syntax + Hub-UI parity PASS); operator-cdp-contract + cloakbrowser-extension-stage (9/9 PASS)
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.89`
+- Timestamp: 2026-12-30 19:40 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.88`
+- Timestamp: 2026-12-30 19:19 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.87`
+- Timestamp: 2026-12-30 19:17 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Stabilize live SW E2E, add 4 service mocks, sync alnumDashMatch OTP
+
+- Version: `0.1.86`
+- Timestamp: 2026-12-30 19:06 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Stabilized cold-start HUD mount wait in test-p0003-live-sw-e2e.mjs, added Surfshark/ExpressVPN/Meitu/Zoom E2E mocks, and synced token-scoped alnumDashMatch OTP extraction into bg-mail-otp.js and infix-mail-client.mjs.
+
+### Verification
+
+- test-vault-autofill-ssot + test-content-hud-autofill (25 scenarios) + validate-store-package + test-p0003-live-sw-e2e + infix-mail-client OTP parity
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.85`
+- Timestamp: 2026-12-30 19:05 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.84`
+- Timestamp: 2026-12-30 18:02 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.83`
+- Timestamp: 2026-12-30 17:59 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Auto-sync P0003 stage on E0002 bump/E2E, NordVPN/Spotify E2E & Nord authHosts fix
+
+- Version: `0.1.82`
+- Timestamp: 2026-12-30 17:59 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Auto-trigger POST /api/extensions/operator-reload in bump-product-patch.mjs and test-p0003-live-sw-e2e.mjs, add Playwright headless E2E for NordVPN live services expires_at and Spotify Family member protection, fix my.nordaccount.com authHosts flag in service-catalog.js, and keep P0011 alphanumeric XXX-XXX OTP parity.
+
+### Verification
+
+- E0002 run-tests + P0011 OTP tests + worker TS check + agent-docs-skills-ssot
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.81`
+- Timestamp: 2026-12-30 17:13 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - P0011 OTP parity, alphanumeric multi-box OTP, Meitu/VPN/Spotify/Zoom live plan sync & Figma/DeepSeek/Grammarly E2E
+
+- Version: `0.1.80`
+- Timestamp: 2026-12-30 17:11 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Align bg-mail-otp.js and infix-mail-client.mjs with P0011 bogus-entity/spaced-OTP/Proofpoint-v3 rules, fix alphanumeric XXX-XXX handling in hub-dom-dispatcher fillOtpInputsSsot and content-airwallex.js, add live dashboard plan/expiry sync for Meitu/NordVPN/Surfshark/ExpressVPN/Spotify/Zoom with Muc 5 member protection, and add Playwright headless E2E tests for Figma, DeepSeek, and Grammarly.
+
+### Verification
+
+- vitest hub-ui extension + E0002 run-tests + E0001 run-tests + zero-popup + agent-docs-skills-ssot
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.79`
+- Timestamp: 2026-12-30 15:40 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.78`
+- Timestamp: 2026-12-30 15:39 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Unified P0011/MS-Graph OTP engine, U-NEXT/Figma/DeepSeek/Grammarly live plan sync & network SWR tests
+
+- Version: `0.1.77`
+- Timestamp: 2026-12-30 15:37 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Extract bg-mail-otp.js aligning P0011 failover mirrors/D1 backoff/4-8 digit & XXX-XXX OTP extraction with infix-mail-client, batch single-query infix_emails fast-path, and direct MS Graph OTP lookup; add live dashboard plan/quota sync for U-NEXT (with openXXA2 password rule), Figma, DeepSeek, and Grammarly; lock REST GET dedup, sticky mirror affinity, and Web Sheet non-blocking SWR with automated tests.
+
+### Verification
+
+- E0002 run-tests + E0001 run-tests + zero-popup + agent-docs-skills-ssot
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.76`
+- Timestamp: 2026-12-30 15:28 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Zero-OE perf pass, paste-aware segmented OTP, P0011 DB-first OTP & Google QR checkpoint sync
+
+- Version: `0.1.75`
+- Timestamp: 2026-12-30 15:27 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Eliminate queryAllDeep querySelectorAll(*) allocations via 250ms TreeWalker ShadowRoot cache & single-pass findIdentifierInput, filter HUD self-mutations/hidden-tab scans, defer collapsed Web Sheet IPC, add paste-first segmented OTP dispatcher, Standing Order 9 Google /challenge/iap checkpoint_qr classification, parallel assist/SSO/TOTPCryptoKey/REST-dedup/sticky-mirror fast paths, DB-first Infi Mail OTP with cached P0011 tokens, and 10 P0020 catalog services.
+
+### Verification
+
+- vitest hub-dom-dispatcher + E0002 run-tests + E0001 run-tests + zero-popup + agent-docs-skills-ssot
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `0.1.74`
+- Timestamp: 2026-12-30 15:07 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Shared Hub-UI DOM dispatcher, zero-reflow perf, Shadow DOM & safe batch ops
+
+- Version: `0.1.73`
+- Timestamp: 2026-12-30 15:05 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Integrate clean-room MV3 patterns from Reference repos (nanobrowser, WebOperator, playwright-crx, automa, zero-delay-autofill-pro): shared hub-dom-dispatcher.ts, React _valueTracker + Shadow DOM + select/contenteditable dispatcher, zero-reflow TreeWalker text reads, debounced MutationObservers, session SWR cache, and safe batch controls
+
+### Verification
+
+- run-tests.mjs + hub-dom-dispatcher.test.ts + verify-zero-popup-spawn-ssot.mjs + verify-agent-docs-skills-ssot.mjs
+
+---
 ## 2026-12-28 - Post-CAPTCHA Password/TOTP resume UX (zero widget interaction)
 
 - Version: `0.1.72`

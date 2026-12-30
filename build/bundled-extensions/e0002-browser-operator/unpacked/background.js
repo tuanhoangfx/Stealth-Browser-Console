@@ -33,6 +33,7 @@ import {
 } from "./hub-workspace-profile-role.js";
 import {
   generateTotpCode,
+  hasSyncedTotpClock,
   normalizeTotpSecret,
   syncTotpClock,
   totpSecondsRemaining,
@@ -58,13 +59,13 @@ import {
 } from "./sso-bridge.js";
 import {
   buildServiceQuotaPayload,
-  extractMagicLinkFromMailContent,
   extractTotpSecretFromRaw,
   formatPlanDateDdMmYy as formatVaultPlanDateDdMmYy,
   generateStandardVaultPassword,
   resolveVaultRowScopeAndBrowser,
   resolveWebmailRecoveryUrl,
 } from "./vault-plan-capture.js";
+import { fetchVaultEmailOtpCore } from "./bg-mail-otp.js";
 import { runUnifiedApiGraphPlanAndFaultCheck as runUnifiedPlanCheckCore } from "./bg-quota-probe.js";
 import {
   loadUserWebSheetDirectory,
@@ -81,6 +82,11 @@ import {
   resolveCheckoutCardForTab as resolveCheckoutCardCore,
   syncChatGptPlusPlanToDatabox as syncChatGptPlusPlanCore,
 } from "./bg-checkout-vault.js";
+import {
+  extractSheeridEmailVerificationLink as extractSheeridLinkFromMail,
+  markEduClaimedInDatabox as markEduClaimedCore,
+  resolveStudentAssistForTab as resolveStudentAssistCore,
+} from "./bg-student-vault.js";
 
 const STEALTH_API_BASE = "http://127.0.0.1:6003";
 const STEALTH_EXT_API_URL = `${STEALTH_API_BASE}/api/extensions`;
@@ -89,15 +95,69 @@ const STORAGE_RELOAD_NONCE = "e0002-stealth-reload-nonce-v1";
 const STORAGE_E0002_AUTH_ORIGIN = "e0002-auth-origin-v1";
 const PROFILE_DETECT_TTL_MS = 90_000;
 const WHOAMI_SHORT_TTL_MS = 4_000;
-const ASSIST_SWR_TTL_MS = 4_500;
+const ASSIST_SWR_TTL_MS = 6_000;
+const SESSION_ASSIST_CACHE_KEY = "e0002-assist-swr-v1";
+const SESSION_ASSIST_SWR_TTL_MS = 10_000;
 
 let lastHotReloadCheckAt = 0;
+let hotReloadInFlight = null;
 let lastVeteransProbeAt = 0;
 let veteransRedirectedInSession = false;
 const vaultAssistSwrCache = new Map();
 const vaultAssistInFlight = new Map();
 let e0002SsoLoggedOutExplicitly = false;
 let e0002LastSsoBootstrapAt = 0;
+
+function clearVaultAssistCache() {
+  vaultAssistSwrCache.clear();
+  try {
+    chrome.storage?.session?.remove?.([SESSION_ASSIST_CACHE_KEY]).catch?.(() => {});
+  } catch {
+    /* ignore */
+  }
+}
+
+async function readSessionAssistCache(swrKey) {
+  try {
+    const store = chrome.storage?.session;
+    if (!store?.get) return null;
+    const bag = await store.get([SESSION_ASSIST_CACHE_KEY]);
+    const map = bag?.[SESSION_ASSIST_CACHE_KEY];
+    const hit = map && typeof map === "object" ? map[swrKey] : null;
+    if (!hit || !hit.payload || Date.now() - Number(hit.ts || 0) >= SESSION_ASSIST_SWR_TTL_MS) {
+      return null;
+    }
+    return hit;
+  } catch {
+    return null;
+  }
+}
+
+async function writeSessionAssistCache(swrKey, entry) {
+  try {
+    const store = chrome.storage?.session;
+    if (!store?.get || !store?.set) return;
+    const bag = await store.get([SESSION_ASSIST_CACHE_KEY]).catch(() => ({}));
+    const prev = bag?.[SESSION_ASSIST_CACHE_KEY] && typeof bag[SESSION_ASSIST_CACHE_KEY] === "object"
+      ? { ...bag[SESSION_ASSIST_CACHE_KEY] }
+      : {};
+    const now = Date.now();
+    for (const [k, v] of Object.entries(prev)) {
+      if (!v || now - Number(v.ts || 0) >= SESSION_ASSIST_SWR_TTL_MS) {
+        delete prev[k];
+      }
+    }
+    const keys = Object.keys(prev);
+    if (keys.length >= 12) {
+      delete prev[keys[0]];
+    }
+    // Keep session cache lightweight & never store raw Base32 TOTP secret in storage.session
+    prev[swrKey] = { ts: entry.ts, payload: entry.payload, activeSecret: "" };
+    await store.set({ [SESSION_ASSIST_CACHE_KEY]: prev });
+  } catch {
+    /* ignore */
+  }
+}
 
 const stealthProfileDetector = createStealthProfileDetector({
   stealthApiBase: STEALTH_API_BASE,
@@ -120,7 +180,7 @@ async function applyResolvedSsoBundle(bundle, { sender = null } = {}) {
   }
   await chrome.storage.local.set(writes);
   e0002SsoLoggedOutExplicitly = false;
-  vaultAssistSwrCache.clear();
+  clearVaultAssistCache();
   void syncTotpClock(true);
   const detectedProfile = await resolveActiveStealthProfile(sender).catch(() => null);
   void broadcastAuthStateToOpenTabs(true, detectedProfile);
@@ -135,7 +195,7 @@ async function scrubLeakedP0003SsoIf8xxx(profileCode) {
   if (!isCustomer8xxxProfileCode(profileCode)) return false;
   const st = await chrome.storage.local.get([STORAGE_E0002_AUTH_ORIGIN]).catch(() => ({}));
   if (st?.[STORAGE_E0002_AUTH_ORIGIN] === "p0003") {
-    vaultAssistSwrCache.clear();
+    clearVaultAssistCache();
     await chrome.storage.local.remove([
       STORAGE_E0002_DATA_AUTH,
       STORAGE_E0002_HUB_IDENTITY,
@@ -435,12 +495,14 @@ function compareSemver(a, b) {
   return 0;
 }
 
-async function checkAndHotReloadFromStealthConsole(force = false) {
+async function checkAndHotReloadFromStealthConsole(force = false, { explicitNonceReload = false } = {}) {
   const now = Date.now();
   if (!force && now - lastHotReloadCheckAt < HOT_RELOAD_CHECK_MIN_MS) {
     return { ok: true, skipped: true };
   }
+  if (hotReloadInFlight) return hotReloadInFlight;
   lastHotReloadCheckAt = now;
+  hotReloadInFlight = (async () => {
   try {
     const res = await fetch(STEALTH_EXT_API_URL, {
       method: "GET",
@@ -450,7 +512,7 @@ async function checkAndHotReloadFromStealthConsole(force = false) {
     if (!res.ok) return { ok: false, status: res.status };
     const data = await res.json();
     const currentVersion = chrome.runtime.getManifest?.()?.version || "0.0.0";
-    const remoteReloadNonce = Number(data?.status?.reloadNonce || 0);
+    const remoteReloadNonce = Number(data?.status?.e0002ReloadNonce ?? data?.status?.reloadNonce ?? 0);
     const stored = await chrome.storage.local.get(STORAGE_RELOAD_NONCE);
     const prevReloadNonce = Number(stored?.[STORAGE_RELOAD_NONCE] || 0);
     let nonceTriggered = false;
@@ -473,7 +535,9 @@ async function checkAndHotReloadFromStealthConsole(force = false) {
     for (const ver of candidates) {
       if (compareSemver(ver, newestRemote) > 0) newestRemote = ver;
     }
-    if (nonceTriggered || compareSemver(newestRemote, currentVersion) > 0) {
+    const versionUpgraded = compareSemver(newestRemote, currentVersion) > 0;
+    const shouldReload = versionUpgraded || (explicitNonceReload && nonceTriggered);
+    if (shouldReload) {
       if (remoteReloadNonce > 0) {
         await chrome.storage.local.set({ [STORAGE_RELOAD_NONCE]: remoteReloadNonce });
       }
@@ -487,7 +551,7 @@ async function checkAndHotReloadFromStealthConsole(force = false) {
       return {
         ok: true,
         reloading: true,
-        reason: nonceTriggered ? "reload-signal" : "version-bump",
+        reason: versionUpgraded ? "version-bump" : "reload-signal",
         from: currentVersion,
         to: newestRemote,
       };
@@ -501,6 +565,12 @@ async function checkAndHotReloadFromStealthConsole(force = false) {
     };
   } catch {
     return { ok: false, offline: true };
+  }
+  })();
+  try {
+    return await hotReloadInFlight;
+  } finally {
+    hotReloadInFlight = null;
   }
 }
 
@@ -639,7 +709,7 @@ startStealthAuthSseWatcher({
 
     if (evt?.signedIn === false) {
       if (authOrigin === "p0003" && curData?.access_token) {
-        vaultAssistSwrCache.clear();
+        clearVaultAssistCache();
         await chrome.storage.local.remove([
           STORAGE_E0002_DATA_AUTH,
           STORAGE_E0002_HUB_IDENTITY,
@@ -764,7 +834,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return false;
 
   if (msg.type === "CHECK_HOT_RELOAD") {
-    checkAndHotReloadFromStealthConsole(true)
+    checkAndHotReloadFromStealthConsole(true, { explicitNonceReload: Boolean(msg.explicit) })
       .then((r) => sendResponse(r))
       .catch((e) => sendResponse({ ok: false, error: String(e) }));
     return true;
@@ -874,7 +944,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           [STORAGE_E0002_AUTH_ORIGIN]: "manual",
         });
         e0002SsoLoggedOutExplicitly = false;
-        vaultAssistSwrCache.clear();
+        clearVaultAssistCache();
         void pushSsoBundle({ selfCode: "E0002", identity: enrichedIdentity, data: signed.data });
         void syncTotpClock(true);
         const detectedProfile = await resolveActiveStealthProfile(sender, { force: true });
@@ -908,7 +978,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "E0002_AUTH_LOG_OUT") {
     (async () => {
       e0002SsoLoggedOutExplicitly = true;
-      vaultAssistSwrCache.clear();
+      clearVaultAssistCache();
       stealthProfileDetector.invalidateDetectedProfileCache();
       void broadcastSsoLogout({ selfCode: "E0002" });
       await chrome.storage.local.remove([
@@ -1475,7 +1545,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         await chrome.storage.local.set(patch);
       }
-      vaultAssistSwrCache.clear();
+      clearVaultAssistCache();
       sendResponse({ ok: true, service, email, browser, accountId });
     })();
     return true;
@@ -1509,7 +1579,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         ...msg,
         sender,
       });
-      if (res?.ok) vaultAssistSwrCache.clear();
+      if (res?.ok) clearVaultAssistCache();
       sendResponse(res);
     })();
     return true;
@@ -1521,7 +1591,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         ...msg,
         sender,
       });
-      if (res?.ok) vaultAssistSwrCache.clear();
+      if (res?.ok) clearVaultAssistCache();
       sendResponse(res);
     })();
     return true;
@@ -1638,6 +1708,215 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sender,
       });
       sendResponse(res);
+    })();
+    return true;
+  }
+
+  if (msg.type === "E0002_VAULT_RUN_ACTION") {
+    (async () => {
+      const ALLOWED_ACTIONS = new Set([
+        "reauth_session_sso",
+        "rotate_password_logout_sessions",
+        "link_standalone_password",
+        "enroll_2fa_totp",
+        "probe_quota",
+        "harvest_api_key",
+        "submit_appeal",
+        "recheck_appeals",
+      ]);
+      const action = String(msg.action || "").trim();
+      if (!ALLOWED_ACTIONS.has(action)) {
+        sendResponse({ ok: false, error: `Unsupported P0020 action: ${action}` });
+        return;
+      }
+      const authCheck = await requireAuthenticatedDataSession();
+      if (!authCheck.ok) {
+        sendResponse(authCheck);
+        return;
+      }
+      const code = normalizeProfileCode(msg.code || msg.browser || "");
+      const payload = {
+        action,
+        rowId: msg.rowId || null,
+        code,
+        service: String(msg.service || "").trim(),
+        account: String(msg.account || "").trim(),
+        ...(msg.password ? { password: String(msg.password) } : {}),
+        ...(action === "rotate_password_logout_sessions" ? { retentionHoldDays: 7 } : {}),
+      };
+      try {
+        const res = await fetch(`${STEALTH_API_BASE}/api/stealth/profiles/run-account-automation`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(95_000),
+        });
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body) {
+          sendResponse({
+            ok: false,
+            action,
+            error: String(body?.error || body?.message || `P0003 automation HTTP ${res.status}`),
+          });
+          return;
+        }
+        clearVaultAssistCache();
+        sendResponse({
+          ok: Boolean(body.ok),
+          action,
+          rowId: body.rowId || payload.rowId,
+          code: body.code || code,
+          message: String(body.message || body.error || (body.ok ? "Completed." : "Action failed.")),
+          blocked: Boolean(body.blocked),
+          blockedReason: body.blockedReason || "",
+          passwordSet: Boolean(body.passwordSet),
+          finalPassword: body.finalPassword || "",
+          totpEnrolled: Boolean(body.totpEnrolled),
+          totpSecret: body.totpSecret || "",
+          serviceApiKey: body.serviceApiKey || "",
+          accountStatus: body.accountStatus || "",
+          planLabel: body.planPackage || body.planTier || "",
+          restored: Boolean(body.restored),
+          lastRunRecord: body.lastRunRecord || null,
+        });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          action,
+          error: `P0003 :6003 unreachable (${err?.message || err}). Ensure Stealth Browser Console is running.`,
+        });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === "E0002_STUDENT_GET_ASSIST") {
+    (async () => {
+      const res = await resolveStudentAssistCore(msg, {
+        requireSession: () => getStoredAuthPlanes({ refresh: true, allowSsoBootstrap: true, sender }).then((p) =>
+          p?.sessionReady && p?.dataAuth?.access_token
+            ? { ok: true, dataAuth: p.dataAuth }
+            : { ok: false, authRequired: true, error: "Sign in to E0002 extension first." },
+        ),
+        resolveProfile: async () => {
+          const tabId = sender?.tab?.id;
+          let probeNonce = "";
+          if (typeof tabId === "number" && chrome?.tabs?.sendMessage) {
+            const randBits = Array.from({ length: 10 }, () => (Math.random() < 0.5 ? "\u200C" : "\u200D")).join("");
+            probeNonce = `\u200B${randBits}\u200B`;
+            await new Promise((r) => {
+              try {
+                chrome.tabs.sendMessage(tabId, { type: "E0002_STAMP_TITLE_NONCE", nonce: probeNonce }, { frameId: 0 }, () => {
+                  void chrome.runtime.lastError;
+                  r();
+                });
+              } catch {
+                r();
+              }
+            });
+            await new Promise((r) => setTimeout(r, 90));
+          }
+          try {
+            return await resolveActiveStealthProfile(sender, {
+              force: true,
+              probeNonce,
+              browserHint: msg.browserHint || "",
+            });
+          } finally {
+            if (typeof tabId === "number" && probeNonce && chrome?.tabs?.sendMessage) {
+              try {
+                chrome.tabs.sendMessage(tabId, { type: "E0002_CLEAR_TITLE_NONCE", nonce: probeNonce }, { frameId: 0 }, () => {
+                  void chrome.runtime.lastError;
+                });
+              } catch {
+                /* ignore */
+              }
+            }
+          }
+        },
+      });
+      sendResponse(res);
+    })();
+    return true;
+  }
+
+  if (msg.type === "E0002_STUDENT_POLL_EMAIL") {
+    (async () => {
+      const res = await fetchVaultEmailOtpAssist({
+        email: msg.email,
+        mailRecover: msg.mailRecover || "",
+        mailForward: msg.mailForward || "",
+        mailPassword: msg.password || "",
+        service: "SheerID",
+        url: msg.url || "https://services.sheerid.com/",
+      });
+      const verifyUrl = extractSheeridLinkFromMail(res?.magicLink || res?.verifyUrl || "");
+      sendResponse({
+        ...res,
+        verifyUrl,
+        webmailUrl: res?.webmailUrl || msg.webmailUrl || "",
+        ok: Boolean(res?.ok && verifyUrl),
+      });
+    })();
+    return true;
+  }
+
+  if (msg.type === "E0002_STUDENT_MARK_EDU_USED") {
+    (async () => {
+      const res = await markEduClaimedCore(msg, {
+        requireSession: requireAuthenticatedDataSession,
+      });
+      sendResponse(res);
+    })();
+    return true;
+  }
+
+  if (msg.type === "E0002_SCAN_ACTIVE_TAB_CONTROLS") {
+    (async () => {
+      const authCheck = await requireAuthenticatedDataSession();
+      if (!authCheck.ok) {
+        sendResponse(authCheck);
+        return;
+      }
+      const tabId = typeof msg.tabId === "number" ? msg.tabId : await resolveSenderOrActiveTabId(sender);
+      if (typeof tabId !== "number") {
+        sendResponse({ ok: false, error: "No active tab found." });
+        return;
+      }
+      try {
+        const res = await chrome.tabs.sendMessage(tabId, {
+          type: "E0002_SCAN_PAGE_CONTROLS",
+          maxNodes: msg.maxNodes,
+        });
+        sendResponse(res || { ok: false, error: "Page operator not mounted on this tab." });
+      } catch (err) {
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === "E0002_RUN_ACTIVE_TAB_BATCH") {
+    (async () => {
+      const authCheck = await requireAuthenticatedDataSession();
+      if (!authCheck.ok) {
+        sendResponse(authCheck);
+        return;
+      }
+      const tabId = typeof msg.tabId === "number" ? msg.tabId : await resolveSenderOrActiveTabId(sender);
+      if (typeof tabId !== "number") {
+        sendResponse({ ok: false, error: "No active tab found." });
+        return;
+      }
+      try {
+        const res = await chrome.tabs.sendMessage(tabId, {
+          type: "E0002_RUN_SAFE_BATCH",
+          steps: Array.isArray(msg.steps) ? msg.steps : [],
+        });
+        sendResponse(res || { ok: false, error: "Page operator not mounted on this tab." });
+      } catch (err) {
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
     })();
     return true;
   }
@@ -1886,6 +2165,7 @@ function mapVaultRowToAssistAccount(row, { mailPwByEmail, gmailMasterOnProfile, 
     accountLower,
     serviceUid: String(row.service_uid || "").trim(),
     password,
+    hasPassword: Boolean(password),
     backupPassword: String(snap.previous_password_backup || ""),
     hasTotp: Boolean(cleanSecret),
     secret: cleanSecret,
@@ -1901,6 +2181,19 @@ function mapVaultRowToAssistAccount(row, { mailPwByEmail, gmailMasterOnProfile, 
     planPackage: row.plan_package || null,
     planStatus: row.plan_status || null,
     ownership: String(row.ownership || ""),
+    autoTaskLastRuns:
+      snap.auto_task_last_runs && typeof snap.auto_task_last_runs === "object" ? snap.auto_task_last_runs : {},
+    autoTaskSchedules: (() => {
+      const base =
+        snap.auto_task_schedules && typeof snap.auto_task_schedules === "object" ? { ...snap.auto_task_schedules } : {};
+      const legacySched = typeof snap.scheduled_rotation_at === "string" ? snap.scheduled_rotation_at.trim() : "";
+      if (legacySched) {
+        if (!base.rotate_password_logout_sessions) base.rotate_password_logout_sessions = legacySched;
+        if (!base.link_standalone_password) base.link_standalone_password = legacySched;
+        if (!base.enroll_2fa_totp) base.enroll_2fa_totp = legacySched;
+      }
+      return base;
+    })(),
   };
 }
 
@@ -1913,17 +2206,28 @@ async function resolveVaultAssistForTab({
   forceRefresh = false,
   sender = null,
 } = {}) {
-  const detectedProfile = await resolveActiveStealthProfile(sender, {
-    browserHint,
-    probeNonce,
-    force: Boolean(forceRefresh || probeNonce),
-  });
+  const [detectedProfile, fastPlanes] = await Promise.all([
+    resolveActiveStealthProfile(sender, {
+      browserHint,
+      probeNonce,
+      force: Boolean(forceRefresh || probeNonce),
+    }),
+    getStoredAuthPlanes({
+      refresh: true,
+      allowSsoBootstrap: false,
+      sender,
+    }),
+  ]);
   const profileCode = normalizeProfileCode(detectedProfile?.code || "");
-  const planes = await getStoredAuthPlanes({
-    refresh: true,
-    sender,
-    knownProfileCode: profileCode,
-  });
+  const planes =
+    fastPlanes.sessionReady && fastPlanes.dataAuth?.access_token
+      ? fastPlanes
+      : await getStoredAuthPlanes({
+          refresh: true,
+          allowSsoBootstrap: true,
+          sender,
+          knownProfileCode: profileCode,
+        });
   void checkAndHotReloadFromStealthConsole();
 
   const serviceSpec = (url ? detectServiceFromUrl(url) : null) || findServiceSpecByName(service || "Cursor");
@@ -1968,6 +2272,12 @@ async function resolveVaultAssistForTab({
       const fresh = await hydrateCachedTotp(cached);
       if (fresh) return fresh;
     }
+    const sessionHit = await readSessionAssistCache(swrKey);
+    if (sessionHit) {
+      vaultAssistSwrCache.set(swrKey, sessionHit);
+      const fresh = await hydrateCachedTotp(sessionHit);
+      if (fresh) return fresh;
+    }
     if (vaultAssistInFlight.has(swrKey)) {
       return vaultAssistInFlight.get(swrKey);
     }
@@ -1975,7 +2285,14 @@ async function resolveVaultAssistForTab({
 
   const computePromise = (async () => {
   try {
-    await syncTotpClock();
+    if (hasSyncedTotpClock()) {
+      void syncTotpClock();
+    } else {
+      await Promise.race([
+        syncTotpClock(),
+        new Promise((resolve) => setTimeout(resolve, 800)),
+      ]);
+    }
 
     // Query 1: All rows bound to the currently open P0003 profile (`browser` exact match, padded or unpadded)
     const profileVariants = profileCode
@@ -2227,15 +2544,17 @@ async function resolveVaultAssistForTab({
       accounts: safeList,
     };
     if (profileCode && !detectedProfile?.stale && !detectedProfile?.ambiguous) {
-      vaultAssistSwrCache.set(swrKey, {
+      const cacheEntry = {
         ts: Date.now(),
         payload: payloadOut,
         activeSecret: activeAccount?.secret || "",
-      });
+      };
+      vaultAssistSwrCache.set(swrKey, cacheEntry);
       if (vaultAssistSwrCache.size > 40) {
         const oldestKey = vaultAssistSwrCache.keys().next().value;
         if (oldestKey) vaultAssistSwrCache.delete(oldestKey);
       }
+      void writeSessionAssistCache(swrKey, cacheEntry);
     }
     return payloadOut;
   } catch (err) {
@@ -2263,357 +2582,13 @@ async function resolveVaultAssistForTab({
   return computePromise;
 }
 
-/* ── Universal Email OTP & Magic-Link Fetcher (P0011 Infi Mail + Origin-PG + tduymail) ── */
-async function fetchInfixMailOtpWithCreds(
-  emailCandidates,
-  svcRegex,
-  credsList,
-  { serviceUrl = "", serviceName = "", dataAuth = null } = {},
-) {
-  const targets = Array.isArray(emailCandidates) ? emailCandidates : [emailCandidates];
-  const infiTargets = targets.filter((e) =>
-    /@(?:infi28\.com|elixcard\.com|infi28global\.com|infix1\.io\.vn|infi\.io\.vn|infimail\.com)$/i.test(e),
-  );
-  const queryMailboxes = infiTargets.length > 0 ? infiTargets : targets;
-
-  // 1. P0011 Infi Mail REST endpoints (`https://mail.infi28.com`, `https://mail.elixcard.com`, `http://127.0.0.1:8787`)
-  for (const cred of credsList) {
-    if (!cred?.email || !cred?.password) continue;
-    for (const mailBase of ["https://mail.infi28.com", "https://mail.elixcard.com", "http://127.0.0.1:8787"]) {
-      try {
-        const loginRes = await fetch(`${mailBase}/api/auth/login`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ email: cred.email, password: cred.password }),
-          signal: AbortSignal.timeout(4000),
-        });
-        if (!loginRes.ok) continue;
-        const loginJson = await loginRes.json().catch(() => ({}));
-        const bearer = loginJson?.token || loginJson?.access_token;
-        if (!bearer) continue;
-
-        for (const mb of queryMailboxes) {
-          // Fast-path `/api/otp?mailbox=...` (returns both `otp` and `magicLink` from P0011 D1)
-          const fastRes = await fetch(`${mailBase}/api/otp?mailbox=${encodeURIComponent(mb)}`, {
-            headers: { Authorization: `Bearer ${bearer}` },
-            signal: AbortSignal.timeout(3500),
-          }).catch(() => null);
-          if (fastRes?.ok) {
-            const fastJson = await fastRes.json().catch(() => ({}));
-            const fastHay = `${fastJson?.from || ""} ${fastJson?.subject || ""}`;
-            const fastOtp = fastJson?.otp && fastJson.otp !== "65279" ? String(fastJson.otp) : "";
-            const fastLink = String(fastJson?.magicLink || "").trim();
-            if ((fastOtp || fastLink) && (!svcRegex || !fastHay.trim() || svcRegex.test(fastHay) || fastLink)) {
-              return {
-                ok: true,
-                otpCode: fastOtp || null,
-                magicLink: fastLink || null,
-                subject: fastJson?.subject || "",
-                mailboxEmail: mb,
-                webmailUrl: resolveWebmailRecoveryUrl(mb),
-                source: "infi_mail_otp_api",
-              };
-            }
-          }
-
-          // Full message list fallback (`/api/messages` or `/api/emails`) for HTML anchor magic-link extraction
-          for (const listPath of [
-            `/api/emails?mailbox=${encodeURIComponent(mb)}`,
-            `/api/messages?to=${encodeURIComponent(mb)}&limit=10`,
-          ]) {
-            const msgRes = await fetch(`${mailBase}${listPath}`, {
-              headers: { Authorization: `Bearer ${bearer}` },
-              signal: AbortSignal.timeout(4000),
-            }).catch(() => null);
-            if (!msgRes?.ok) continue;
-            const msgJson = await msgRes.json().catch(() => ({}));
-            const items = Array.isArray(msgJson?.emails)
-              ? msgJson.emails
-              : Array.isArray(msgJson?.items)
-                ? msgJson.items
-                : Array.isArray(msgJson)
-                  ? msgJson
-                  : [];
-            for (const item of items) {
-              const htmlBody = String(item?.html_body || item?.body_html || item?.html || "");
-              const textBody = String(item?.text_body || item?.body_text || item?.snippet || "");
-              const hay = `${item?.subject || ""} ${textBody} ${item?.from || item?.from_addr || ""}`;
-              const extractedLink =
-                String(item?.magic_link || item?.magicLink || "").trim() ||
-                extractMagicLinkFromMailContent({
-                  html: htmlBody,
-                  text: `${item?.subject || ""}\n${textBody}`,
-                  serviceUrl,
-                  serviceName,
-                });
-              if (svcRegex && !svcRegex.test(hay) && !extractedLink) continue;
-              const rawOtp = String(item?.otp_code || "");
-              const otpMatch =
-                rawOtp && rawOtp !== "65279" ? [null, rawOtp] : hay.match(/\b(\d{6})\b/);
-              const cleanOtp = otpMatch?.[1] && otpMatch[1] !== "65279" ? otpMatch[1] : null;
-              if (cleanOtp || extractedLink) {
-                return {
-                  ok: true,
-                  otpCode: cleanOtp,
-                  magicLink: extractedLink || null,
-                  subject: item?.subject || "",
-                  mailboxEmail: mb,
-                  webmailUrl: resolveWebmailRecoveryUrl(mb),
-                  source: "infi_mail",
-                };
-              }
-            }
-          }
-        }
-      } catch {
-        /* try next endpoint */
-      }
-    }
-  }
-
-  // 2. Direct P0020 Data Box / Home Server `public.infix_emails` fallback (zero P0011 admin login needed when RLS allows)
-  if (dataAuth?.access_token && dataAuth?.supabase_url && infiTargets.length > 0) {
-    for (const mb of infiTargets) {
-      try {
-        const pgRes = await restGetJson(
-          dataAuth,
-          `infix_emails?select=id,from_addr,subject,otp_code,magic_link,received_at&mailbox_address=ilike.${encodeURIComponent(mb)}&order=received_at.desc&limit=8`,
-          { timeoutMs: 3500 },
-        );
-        if (!pgRes.ok) continue;
-        const rows = pgRes.data;
-        for (const r of Array.isArray(rows) ? rows : []) {
-          const hay = `${r?.from_addr || ""} ${r?.subject || ""}`;
-          const otp = r?.otp_code && r.otp_code !== "65279" ? String(r.otp_code) : null;
-          const mLink = String(r?.magic_link || "").trim() || null;
-          if (!otp && !mLink) continue;
-          if (svcRegex && hay.trim() && !svcRegex.test(hay) && !mLink) continue;
-          return {
-            ok: true,
-            otpCode: otp,
-            magicLink: mLink,
-            subject: r?.subject || "",
-            mailboxEmail: mb,
-            webmailUrl: resolveWebmailRecoveryUrl(mb),
-            source: "databox_infix_emails",
-          };
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  return null;
-}
-
-async function fetchVaultEmailOtpAssist({
-  email = "",
-  mailRecover = "",
-  mailForward = "",
-  service = "",
-  url = "",
-} = {}) {
-  const authCheck = await requireAuthenticatedDataSession();
-  if (!authCheck.ok) return authCheck;
-  const { dataAuth } = authCheck;
-
-  const primaryEmail = String(email || "").trim().toLowerCase();
-  const recoverEmail = String(mailRecover || "").trim().toLowerCase();
-  const forwardEmail = String(mailForward || "").trim().toLowerCase();
-  const targetEmail = recoverEmail || primaryEmail || forwardEmail;
-  if (!targetEmail) return { ok: false, error: "missing_email" };
-
-  const spec = (url ? detectServiceFromUrl(url) : null) || findServiceSpecByName(service);
-  const svcRegex = spec?.otpRegex || /code|verify|verification|sign in|magic|confirm|login|otp/i;
-  const svcLabel = spec?.service || service || "Service";
-
-  // Gather user's own mailbox credentials & OWA forward targets from P0020 (`row_scope=eq.mail`)
-  const candidateEmails = [...new Set([recoverEmail, forwardEmail, primaryEmail].filter(Boolean))];
-  let mailPassword = "";
-  const infiCreds = [];
-  try {
-    const inClause = candidateEmails.map((e) => `"${e}"`).join(",");
-    const r = await restGetJson(
-      dataAuth,
-      `twofa_accounts?select=account,password,service,mail_recover,mail_forward&deleted_at=is.null&row_scope=eq.mail&account=in.(${encodeURIComponent(inClause)})&limit=10`,
-      { timeoutMs: 4500 },
-    );
-    const rows = r.ok ? r.data : [];
-    for (const row of Array.isArray(rows) ? rows : []) {
-      const acc = String(row?.account || "").trim().toLowerCase();
-      const pw = String(row?.password || "").trim();
-      const fwd = String(row?.mail_forward || "").trim().toLowerCase();
-      const rec = String(row?.mail_recover || "").trim().toLowerCase();
-      if (fwd && !candidateEmails.includes(fwd)) candidateEmails.unshift(fwd);
-      if (rec && !candidateEmails.includes(rec)) candidateEmails.push(rec);
-      if (pw && (!mailPassword || acc === targetEmail)) mailPassword = pw;
-      if (pw && /infi mail/i.test(String(row?.service || ""))) {
-        infiCreds.push({ email: String(row.account).trim(), password: pw });
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-
-  const runtimeCfg = await loadCheckoutRuntimeConfig().catch(() => null);
-  if (runtimeCfg?.infixAdminEmail && runtimeCfg?.infixAdminPassword) {
-    infiCreds.push({ email: runtimeCfg.infixAdminEmail, password: runtimeCfg.infixAdminPassword });
-  }
-
-  const hasInfiCandidate = candidateEmails.some((e) =>
-    /@(?:infi28\.com|elixcard\.com|infi28global\.com|infix1\.io\.vn|infi\.io\.vn|infimail\.com)$/i.test(e),
-  );
-  const defaultWebmailUrl = resolveWebmailRecoveryUrl(candidateEmails[0] || targetEmail);
-
-  if (hasInfiCandidate || infiCreds.length > 0) {
-    if (/airwallex/i.test(svcLabel)) {
-      try {
-        const awxLocal = await fetch(
-          `http://127.0.0.1:6027/api/airwallex/infix-otp?email=${encodeURIComponent(targetEmail)}`,
-          { signal: AbortSignal.timeout(3000) },
-        );
-        if (awxLocal.ok) {
-          const awxJson = await awxLocal.json().catch(() => ({}));
-          const first = Array.isArray(awxJson?.matches)
-            ? awxJson.matches.find((m) => m?.otpCode || m?.magicLink)
-            : null;
-          if (first?.otpCode || first?.magicLink) {
-            return {
-              ok: true,
-              otpCode: first.otpCode ? String(first.otpCode) : null,
-              magicLink: first.magicLink ? String(first.magicLink) : null,
-              subject: first.subject || "",
-              mailboxEmail: targetEmail,
-              webmailUrl: defaultWebmailUrl,
-              mailPassword,
-              source: "p0026_infix",
-            };
-          }
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-    const infiHit = await fetchInfixMailOtpWithCreds(candidateEmails, svcRegex, infiCreds, {
-      serviceUrl: url,
-      serviceName: svcLabel,
-      dataAuth,
-    });
-    if (infiHit?.ok) {
-      return { ...infiHit, mailPassword };
-    }
-  }
-
-  try {
-    const lkRes = await fetch(`https://www.tduymail.com/api/lookup?email=${encodeURIComponent(targetEmail)}`, {
-      signal: AbortSignal.timeout(8000),
-    });
-    const lk = await lkRes.json().catch(() => ({}));
-    if (!lk?.found) {
-      return {
-        ok: false,
-        mailboxEmail: targetEmail,
-        webmailUrl: defaultWebmailUrl,
-        mailPassword,
-        error: `No recent ${svcLabel} OTP or Magic Link found for ${targetEmail}.`,
-      };
-    }
-    if (lk.kind === "gmail_script" && lk.redirect_url) {
-      return {
-        ok: false,
-        kind: "gmail_script",
-        redirectUrl: lk.redirect_url,
-        webmailUrl: lk.redirect_url,
-        mailboxEmail: targetEmail,
-        mailPassword,
-      };
-    }
-    if (!mailPassword) {
-      return {
-        ok: false,
-        mailboxEmail: targetEmail,
-        webmailUrl: defaultWebmailUrl,
-        error: `Missing mailbox password in your P0020 account for ${targetEmail}.`,
-      };
-    }
-    const loginRes = await fetch("https://www.tduymail.com/api/outlook/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: targetEmail, password: mailPassword }),
-      credentials: "include",
-      signal: AbortSignal.timeout(8000),
-    });
-    const loginJson = await loginRes.json().catch(() => ({}));
-    if (!loginRes.ok || loginJson?.ok !== true) {
-      return {
-        ok: false,
-        mailboxEmail: targetEmail,
-        webmailUrl: defaultWebmailUrl,
-        mailPassword,
-        error: loginJson?.error || `tduymail login failed (HTTP ${loginRes.status}).`,
-      };
-    }
-
-    const listRes = await fetch(
-      `https://www.tduymail.com/api/outlook/mail?email=${encodeURIComponent(targetEmail)}`,
-      { credentials: "include", signal: AbortSignal.timeout(8000) },
-    );
-    const listJson = listRes.ok ? await listRes.json().catch(() => ({})) : {};
-    const msgs = Array.isArray(listJson?.emails) ? listJson.emails : [];
-    for (const m of msgs.slice(0, 8)) {
-      const hay = `${m?.from || ""} ${m?.subject || ""} ${m?.snippet || ""}`.toLowerCase();
-      if (!svcRegex.test(hay)) continue;
-      let rawHtml = "";
-      let bodyText = `${m?.subject || ""} ${m?.snippet || ""}`;
-      if (m?.id) {
-        const detRes = await fetch(
-          `https://www.tduymail.com/api/outlook/mail?email=${encodeURIComponent(targetEmail)}&id=${encodeURIComponent(m.id)}`,
-          { credentials: "include", signal: AbortSignal.timeout(8000) },
-        ).catch(() => null);
-        if (detRes?.ok) {
-          const det = await detRes.json().catch(() => null);
-          rawHtml = String(det?.message?.bodyHtml || det?.bodyHtml || "");
-          const strippedHtml = rawHtml.replace(/<[^>]+>/g, " ");
-          bodyText = `${bodyText} ${det?.message?.bodyText || det?.text || ""} ${strippedHtml}`;
-        }
-      }
-      const magicLink = extractMagicLinkFromMailContent({
-        html: rawHtml,
-        text: bodyText,
-        serviceUrl: url,
-        serviceName: svcLabel,
-      });
-      const match =
-        bodyText.match(/(?:code|otp|verification|sign-in)[^\d]{0,40}(\d{6})\b/i) || bodyText.match(/\b(\d{6})\b/);
-      if (match?.[1] || magicLink) {
-        return {
-          ok: true,
-          otpCode: match?.[1] || null,
-          magicLink: magicLink || null,
-          subject: m?.subject || "",
-          mailboxEmail: targetEmail,
-          webmailUrl: defaultWebmailUrl,
-          mailPassword,
-          source: "tduymail",
-        };
-      }
-    }
-    return {
-      ok: false,
-      mailboxEmail: targetEmail,
-      webmailUrl: defaultWebmailUrl,
-      mailPassword,
-      error: `No ${svcLabel} OTP or Magic Link email found yet for ${targetEmail}.`,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      mailboxEmail: targetEmail,
-      webmailUrl: defaultWebmailUrl,
-      mailPassword,
-      error: err?.message || String(err),
-    };
-  }
+/* ── Universal Email OTP & Magic-Link Fetcher (delegated to `./bg-mail-otp.js`) ── */
+function fetchVaultEmailOtpAssist(params = {}) {
+  return fetchVaultEmailOtpCore(params, {
+    requireSession: requireAuthenticatedDataSession,
+    findServiceSpecByName,
+    loadCheckoutRuntimeConfig,
+  });
 }
 
 /* ── Vault Capture Bar Upsert & Deep Multi-Service Session/Quota Sync ──── */

@@ -251,6 +251,54 @@ test("hasMissingOrStaleSwInPrefs flags only poisoned or outdated E0001/E0002 pro
   }
 });
 
+test("repairClosedProfilesSwPrefs strips stale SW registration when expectedVersion advances", () => {
+  const { repairClosedProfilesSwPrefs } = require("./extension-sw-healer.cjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-sw-repair-ver-"));
+  try {
+    const mk = (code, version) => {
+      const defDir = path.join(root, "profiles", code, "Default");
+      fs.mkdirSync(defDir, { recursive: true });
+      const secPath = path.join(defDir, "Secure Preferences");
+      fs.writeFileSync(
+        secPath,
+        JSON.stringify({
+          extensions: {
+            settings: {
+              kldoeipllnpkahkaceadgjpblglmdjck: {
+                state: 1,
+                manifest: { name: "E0002 Browser Operator", version },
+                service_worker_registration_info: { version },
+                serviceworkerevents: ["runtime.onInstalled"],
+              },
+            },
+          },
+          protection: { macs: { extensions: { settings: { kldoeipllnpkahkaceadgjpblglmdjck: "mac" } } } },
+        }),
+        "utf8",
+      );
+      return secPath;
+    };
+    const oldSec = mk("0044", "0.1.72");
+    const curSec = mk("0045", "0.1.86");
+    const res = repairClosedProfilesSwPrefs({
+      userDataRoot: root,
+      expectedVersions: { e0002: "0.1.86" },
+      offset: 0,
+      limit: 50,
+    });
+    assert.equal(res.repaired, 1);
+    assert.deepEqual(res.repairedCodes, ["#0044"]);
+    const oldData = JSON.parse(fs.readFileSync(oldSec, "utf8"));
+    const curData = JSON.parse(fs.readFileSync(curSec, "utf8"));
+    assert.equal(oldData.extensions.settings.kldoeipllnpkahkaceadgjpblglmdjck.service_worker_registration_info, undefined);
+    assert.equal(oldData.extensions.settings.kldoeipllnpkahkaceadgjpblglmdjck.serviceworkerevents, undefined);
+    assert.equal(curData.extensions.settings.kldoeipllnpkahkaceadgjpblglmdjck.service_worker_registration_info.version, "0.1.86");
+    assert.deepEqual(curData.extensions.settings.kldoeipllnpkahkaceadgjpblglmdjck.serviceworkerevents, ["runtime.onInstalled"]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("repairClosedProfilesSwPrefs repairs poisoned closed profiles and skips running/8xxx/9xxx", () => {
   const { repairClosedProfilesSwPrefs } = require("./extension-sw-healer.cjs");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-sw-repair-closed-"));
@@ -371,8 +419,58 @@ test("maybeScheduleClosedSwAutoRepair enforces 10m cooldown and triggers repair 
     assert.deepEqual(afterCooldown, { scheduled: true });
     assert.equal(repairedCalls, 2);
     assert.equal(invalidatedCalls, 1, "cache invalidation runs only when repaired > 0");
+
+    const outdatedAfterCooldown = maybeScheduleClosedSwAutoRepair({
+      userDataRoot: "X:\\mock",
+      fleetSw: { e0001: { missingSwCount: 0, outdatedVersionCount: 0 }, e0002: { missingSwCount: 0, outdatedVersionCount: 4 } },
+      nowMs: 2_000_000 + 20 * 60 * 1000 + 2,
+      skipInTestContext: false,
+      scheduleFn: immediateSync,
+      repairFn: () => {
+        repairedCalls += 1;
+        return { repaired: 4 };
+      },
+      invalidateFn: () => {
+        invalidatedCalls += 1;
+      },
+    });
+    assert.deepEqual(outdatedAfterCooldown, { scheduled: true });
+    assert.equal(repairedCalls, 3);
+    assert.equal(invalidatedCalls, 2, "outdatedVersionCount > 0 must trigger repair and cache invalidation");
   } finally {
     if (prevLastAt === undefined) delete globalThis.__p0003LastClosedSwRepairAt;
     else globalThis.__p0003LastClosedSwRepairAt = prevLastAt;
+  }
+});
+
+test("triggerOpenProfilesExtensionReload isolates e0001ReloadNonce and e0002ReloadNonce per target", () => {
+  const { triggerOpenProfilesExtensionReload } = require("./extensions-status.cjs");
+  const prevSig = globalThis.__STEALTH_EXTENSION_RELOAD_SIGNAL__;
+  const prevNonce = globalThis.__STEALTH_EXTENSION_RELOAD_NONCE__;
+  const prevAt = globalThis.__STEALTH_EXTENSION_RELOAD_AT__;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "p0003-reload-nonce-"));
+  try {
+    delete globalThis.__STEALTH_EXTENSION_RELOAD_SIGNAL__;
+    delete globalThis.__STEALTH_EXTENSION_RELOAD_NONCE__;
+    delete globalThis.__STEALTH_EXTENSION_RELOAD_AT__;
+
+    const r1 = triggerOpenProfilesExtensionReload(root, { target: "e0001" });
+    assert.equal(r1.ok, true);
+    assert.ok(r1.e0001ReloadNonce > 0);
+    assert.equal(r1.e0002ReloadNonce, 0, "e0001 reload must NOT bump e0002ReloadNonce");
+
+    const e1AfterFirst = r1.e0001ReloadNonce;
+    const r2 = triggerOpenProfilesExtensionReload(root, { target: "e0002" });
+    assert.equal(r2.ok, true);
+    assert.equal(r2.e0001ReloadNonce, e1AfterFirst, "e0002 reload must NOT bump e0001ReloadNonce");
+    assert.ok(r2.e0002ReloadNonce > 0);
+  } finally {
+    if (prevSig === undefined) delete globalThis.__STEALTH_EXTENSION_RELOAD_SIGNAL__;
+    else globalThis.__STEALTH_EXTENSION_RELOAD_SIGNAL__ = prevSig;
+    if (prevNonce === undefined) delete globalThis.__STEALTH_EXTENSION_RELOAD_NONCE__;
+    else globalThis.__STEALTH_EXTENSION_RELOAD_NONCE__ = prevNonce;
+    if (prevAt === undefined) delete globalThis.__STEALTH_EXTENSION_RELOAD_AT__;
+    else globalThis.__STEALTH_EXTENSION_RELOAD_AT__ = prevAt;
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

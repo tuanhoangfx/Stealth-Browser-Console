@@ -148,17 +148,22 @@ export async function broadcastSsoLogout({ selfCode } = {}) {
 
 export async function pullSsoBundleFromPeersOrStealth({ selfCode, requireFreshData = true } = {}) {
   const peers = peerIdsForSelf(selfCode);
-  for (const peerId of peers) {
-    const resp = await sendPeerExternalMessage(
-      peerId,
-      { type: "HUB_EXT_SSO_PULL", source: String(selfCode || "EXT") },
-      850,
-    );
+  const peerResponses = await Promise.all(
+    peers.map((peerId) =>
+      sendPeerExternalMessage(
+        peerId,
+        { type: "HUB_EXT_SSO_PULL", source: String(selfCode || "EXT") },
+        850,
+      ),
+    ),
+  );
+  for (let i = 0; i < peers.length; i += 1) {
+    const resp = peerResponses[i];
     if (resp?.ok && resp?.hasSession && isValidSsoBundle(resp)) {
       if (requireFreshData && !hasFreshDataPlane(resp, 60)) continue;
       return {
         ok: true,
-        channel: `peer:${peerId}`,
+        channel: `peer:${peers[i]}`,
         source: resp.source || "peer",
         identity: resp.identity || null,
         data: resp.data || null,

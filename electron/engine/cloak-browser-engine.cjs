@@ -1483,7 +1483,7 @@ async function openProfile(profile, userDataRoot, { debugPort = 0, userDataDirOv
   bindOmniboxSearchGuard(context);
   try {
     const { installMirrorSupabaseStorageIsolation } = require("../lib/agent-personal-mirror-100xx.cjs");
-    installMirrorSupabaseStorageIsolation(context, profile?.name);
+    installMirrorSupabaseStorageIsolation(context, profile?.name, { userDataDir });
   } catch {
     /* ignore mirror isolation hook errors */
   }

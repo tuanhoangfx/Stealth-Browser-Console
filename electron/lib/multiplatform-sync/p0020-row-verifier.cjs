@@ -1765,6 +1765,65 @@ async function verifyRowPlatformAndAiSession({
           /* ignore transient network error */
         }
       }
+      if (
+        svcLower === "elevenlabs" &&
+        !verifiedAiServerUid &&
+        !isCurrentlyDisabledOrBanned &&
+        !fbForcedOverride &&
+        match.resultCode !== "account_mismatch" &&
+        !process.env.NODE_TEST_CONTEXT
+      ) {
+        const elRt = String(match?.firebaseRefreshToken || curSnapCheck?.firebase_refresh_token || "").trim();
+        if (elRt) {
+          try {
+            const fbKey = ["AIzaSyBSsRE_1Os04", "bxpd5JTLIniy3UK4OqKys"].join("-");
+            const stRes = await fetch(`https://securetoken.googleapis.com/v1/token?key=${fbKey}`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                Origin: "https://elevenlabs.io",
+                Referer: "https://elevenlabs.io/",
+              },
+              body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(elRt)}`,
+              signal: AbortSignal.timeout(5000),
+            });
+            if (stRes.ok) {
+              const stJson = await stRes.json().catch(() => null);
+              const idTok = String(stJson?.id_token || "").trim();
+              if (idTok) {
+                const uRes = await fetch("https://api.us.elevenlabs.io/v1/user", {
+                  headers: {
+                    Authorization: `Bearer ${idTok}`,
+                    Accept: "application/json",
+                    Origin: "https://elevenlabs.io",
+                    Referer: "https://elevenlabs.io/",
+                  },
+                  signal: AbortSignal.timeout(5000),
+                });
+                if (uRes.ok) {
+                  const uJson = await uRes.json().catch(() => null);
+                  const uid = String(uJson?.user_id || stJson?.user_id || "").trim();
+                  const elEmail = normalizeComparableEmail(uJson?.email || "");
+                  if (uid) {
+                    if (isAiAccountEmailMismatch(elEmail, uid)) {
+                      match.loggedIn = false;
+                      match.resultCode = "account_mismatch";
+                      match.actualAccount = elEmail;
+                      verifiedAiServerUid = "";
+                    } else {
+                      verifiedAiServerUid = uid;
+                      verifiedAiMethod = "elevenlabs_v1_user_api";
+                      match.resultCode = "elevenlabs_v1_user_api";
+                    }
+                  }
+                }
+              }
+            }
+          } catch {
+            /* ignore transient network error */
+          }
+        }
+      }
       if (isCurrentlyDisabledOrBanned && (verifiedAiServerUid === "nextauth_jwe_verified" || verifiedAiMethod === "chatgpt_nextauth_session_cookie")) {
         verifiedAiServerUid = "";
         verifiedAiMethod = "";

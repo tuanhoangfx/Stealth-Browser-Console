@@ -64,7 +64,7 @@ export const SystemExtensionsDirectoryPanel = memo(function SystemExtensionsDire
   onOpenBulkDetail?: () => void;
   onOpenInstall: () => void;
   onDeleteSelected: () => void;
-  onReloadOpenProfiles?: () => void;
+  onReloadOpenProfiles?: (target?: "all" | "e0001" | "e0002") => void;
   onHealSw?: () => void;
   onRepairClosedSw?: () => void;
   headerActions?: ReactNode;

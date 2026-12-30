@@ -26,7 +26,7 @@ const DEFAULT_ROUTER: RouterSettings = {
 function mergeRouterSettings(base: RouterSettings, patch?: Partial<RouterSettings>): RouterSettings {
   if (!patch) return base;
   return {
-    baseUrl: String(patch.baseUrl || base.baseUrl).trim().replace("9router.infi.io.vn", "9router.infi28.com"),
+    baseUrl: String(patch.baseUrl || base.baseUrl).trim(),
     apiKey: String(patch.apiKey || base.apiKey).trim(),
     model: String(patch.model || base.model).trim(),
     fallbacks: Array.isArray(patch.fallbacks)

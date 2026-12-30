@@ -7,6 +7,8 @@ import { HUB_ROUTE_STATUS_ICON_SVGS } from "./hub-route-status-icons.js";
 import {
   bindHubWorkspaceUserModal,
   closeHubWorkspaceUserModal,
+  formatP0020ActionLastRunMeta,
+  formatP0020ActionScheduleMeta,
   getE0002ShortcutCatalog,
   isMacOsPlatform,
   mountHubExtensionAuthGateModal,
@@ -18,6 +20,7 @@ import {
   mountHubExtensionTablePager,
   mountHubWorkspaceUserModal,
   openHubWorkspaceUserModal,
+  P0020_CORE_ACTION_META,
   populateHubWorkspaceUserModal,
   renderHubUserModalLog,
   splitHubShortcutKeys,
@@ -37,6 +40,7 @@ import {
   STORAGE_E0002_DATA_AUTH,
   STORAGE_E0002_DETECTED_PROFILE,
   STORAGE_E0002_HUB_IDENTITY,
+  STORAGE_E0002_NEWTAB_MODE,
 } from "./supabase-config.js";
 import {
   hubWorkspaceIdentityLabel,
@@ -354,8 +358,14 @@ const extensionLoginModal = document.getElementById("extension-login-modal");
 const userModalEl = document.getElementById("user-modal");
 const settingsModal = document.getElementById("settings-modal");
 
+function parseScreenFromHash(rawHash) {
+  const h = String(rawHash || "").replace(/^#/, "").trim().toLowerCase();
+  return h === "web" || h === "solver" || h === "vault" || h === "operators" ? h : "";
+}
+
 /* ── State ─────────────────────────────────────────────────────────────── */
-let activeScreen = "operators";
+let activeScreen = parseScreenFromHash(window.location?.hash) || "operators";
+let newTabModeState = "directory";
 let swDirectModeActive = false;
 let swDirectReloading = false;
 let sessionReadyCache = false;
@@ -1256,11 +1266,35 @@ function renderVaultPanel() {
       const totpInfo = acct.hasTotp
         ? `${acct.totpCode || "ready"}${acct.totpRemainingSec ? ` (${acct.totpRemainingSec}s)` : ""}`
         : "Not configured";
+      const metaById = new Map(P0020_CORE_ACTION_META.map((m) => [m.id, m]));
+      const schedEntries = Object.entries(acct.autoTaskSchedules || {}).filter(([, v]) => Boolean(v));
+      const runEntries = Object.entries(acct.autoTaskLastRuns || {}).filter(([, v]) => v && typeof v === "object" && v.at);
+      const schedSummary = schedEntries.length
+        ? schedEntries
+            .slice(0, 2)
+            .map(([k, v]) => {
+              const label = metaById.get(k)?.label || k.replace(/_/g, " ");
+              const parsed = formatP0020ActionScheduleMeta(v);
+              return parsed ? `${label} (${parsed.badge})` : `${label} (${String(v).slice(0, 10)})`;
+            })
+            .join(", ")
+        : "";
+      const latestRun = runEntries.sort((a, b) => (Date.parse(b[1].at || "") || 0) - (Date.parse(a[1].at || "") || 0))[0];
+      const latestRunMeta = latestRun ? formatP0020ActionLastRunMeta(latestRun[1]) : null;
+      const latestRunTxt = latestRun
+        ? `${metaById.get(latestRun[0])?.label || latestRun[0].replace(/_/g, " ")} · ${latestRunMeta ? latestRunMeta.text : latestRun[1].ok === false ? "ERR" : "OK"}`
+        : "";
+      const p0020AutoSummary = [schedSummary ? `Auto: ${schedSummary}` : "", latestRunTxt ? `Last: ${latestRunTxt}` : ""]
+        .filter(Boolean)
+        .join(" | ");
       vaultDetailBox.innerHTML = [
         `<div class="vault-detail-row"><span class="vault-detail-row__key">Service · Profile</span><span class="vault-detail-row__val">${escapeHtml(acct.service || svcName)} · #${escapeHtml(acct.browser || profCode || "----")}</span></div>`,
         `<div class="vault-detail-row"><span class="vault-detail-row__key">Account</span><span class="vault-detail-row__val">${escapeHtml(acct.account || acct.serviceUid)}</span></div>`,
         `<div class="vault-detail-row"><span class="vault-detail-row__key">Password</span><span class="vault-detail-row__val">${escapeHtml(maskedPw)}</span></div>`,
         `<div class="vault-detail-row"><span class="vault-detail-row__key">2FA TOTP · Plan</span><span class="vault-detail-row__val">${escapeHtml(`${totpInfo} · ${acct.planPackage || acct.status || "active"}`)}</span></div>`,
+        ...(p0020AutoSummary
+          ? [`<div class="vault-detail-row"><span class="vault-detail-row__key">P0020 Actions</span><span class="vault-detail-row__val">${escapeHtml(p0020AutoSummary)}</span></div>`]
+          : []),
       ].join("");
     }
   }
@@ -1384,6 +1418,9 @@ function doesOperatorMatchUrl(opId, urlStr) {
   }
   if (opId === "stripe-checkout-autofill") {
     return /chatgpt\.com|openai\.com|stripe\.com|pay\.google\.com|elevenlabs\.io/i.test(url);
+  }
+  if (opId === "sheerid-student-autofill") {
+    return /sheerid\.com|elevenlabs\.io/i.test(url);
   }
   return false;
 }
@@ -1627,6 +1664,30 @@ function buildOperatorRows() {
       primaryAction: {
         id: "open-url",
         url: "https://chatgpt.com/veterans-claim",
+        label: "Open",
+        icon: "external",
+        primary: true,
+      },
+      secondaryAction: { id: "verify-status", label: "Verify", icon: "sync" },
+    },
+    {
+      id: "sheerid-student-autofill",
+      emoji: "🎓",
+      name: "SheerID Student Autofill",
+      platform: "checkout",
+      statusKey: "ok",
+      statusDisplay: {
+        label: "OK",
+        tone: "ok",
+        icon: "check",
+        title: "content-sheerid-student.js active on *.sheerid.com (all frames) — stops before Turnstile",
+      },
+      scope: "services.sheerid.com · all frames",
+      metrics: "Biometric + .edu Pre-fill",
+      synced: syncedLabel,
+      primaryAction: {
+        id: "open-url",
+        url: "https://elevenlabs.io/app/home?studentProgram=true&platform=creative",
         label: "Open",
         icon: "external",
         primary: true,
@@ -2322,6 +2383,18 @@ async function runVisionSelfTest() {
   }
 }
 
+function syncTabPanelVisibility() {
+  const isOps = activeScreen === "operators";
+  const isWeb = activeScreen === "web";
+  const isVault = activeScreen === "vault";
+  const isSolver = activeScreen === "solver";
+  if (tabPanelOperators) tabPanelOperators.hidden = !isOps;
+  if (tabPanelWeb) tabPanelWeb.hidden = !isWeb;
+  if (tabPanelVault) tabPanelVault.hidden = !isVault;
+  if (tabPanelSolver) tabPanelSolver.hidden = !isSolver;
+  return { isOps, isWeb, isVault, isSolver };
+}
+
 /* ── Navigation, Panels & Modals ───────────────────────────────────────── */
 function switchScreen(screen) {
   if (!sessionReadyCache) {
@@ -2336,14 +2409,7 @@ function switchScreen(screen) {
         : screen === "vault"
           ? "vault"
           : "operators";
-  const isOps = activeScreen === "operators";
-  const isWeb = activeScreen === "web";
-  const isVault = activeScreen === "vault";
-  const isSolver = activeScreen === "solver";
-  if (tabPanelOperators) tabPanelOperators.hidden = !isOps;
-  if (tabPanelWeb) tabPanelWeb.hidden = !isWeb;
-  if (tabPanelVault) tabPanelVault.hidden = !isVault;
-  if (tabPanelSolver) tabPanelSolver.hidden = !isSolver;
+  const { isOps, isWeb, isVault } = syncTabPanelVisibility();
   syncExtensionChromeUi();
   if (isWeb) {
     renderWebTable();
@@ -2372,6 +2438,10 @@ const settingsShortcutRows = [
   { description: "Close modal or dropdown", keys: ["Esc"] },
 ];
 
+function syncSettingsModalUi() {
+  settingsModalController?.update({ newTabMode: newTabModeState });
+}
+
 settingsModalController = mountHubExtensionSettingsModal(settingsModal, {
   webSectionTocLabel: "Workspace",
   webSectionHeading: "Data Box (P0020) & Stealth (P0003)",
@@ -2379,6 +2449,17 @@ settingsModalController = mountHubExtensionSettingsModal(settingsModal, {
     "Syncs credentials, 2FA TOTP, Email OTP, and live sessions strictly with your signed-in P0020 account and active P0003 Stealth profile.",
   openWebButtonLabel: "Open Data Box (P0020)",
   shortcuts: settingsShortcutRows,
+  newTabMode: newTabModeState,
+  onNewTabModeChange: (nextMode) => {
+    newTabModeState = nextMode === "google" ? "google" : "directory";
+    syncSettingsModalUi();
+    void writeLocalStorageSafe({ [STORAGE_E0002_NEWTAB_MODE]: newTabModeState });
+    showToast(
+      newTabModeState === "google" ? "New Tab set to Google.com" : "New Tab set to Operator Directory",
+      "success",
+      2200,
+    );
+  },
   onOpenWeb: () => {
     const url = "https://databox.infi28.com/";
     try {
@@ -2394,6 +2475,7 @@ function openSettingsModal(event) {
   event?.stopPropagation();
   closeFilterDropdowns();
   closeHeaderPanels();
+  syncSettingsModalUi();
   if (settingsModalController) {
     settingsModalController.open();
   } else if (settingsModal) {
@@ -2801,6 +2883,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 /* ── Bootstrap ─────────────────────────────────────────────────────────── */
+syncTabPanelVisibility();
 syncExtensionChromeUi();
 syncAuthGateModalUi();
 hydrateStaticIcons();
@@ -2809,5 +2892,12 @@ renderWebTable();
 renderVaultPanel();
 syncSolverProviderDropdownUi();
 pushActivityLog("Popup initialized");
+void readLocalStorageSafe([STORAGE_E0002_NEWTAB_MODE]).then((stored) => {
+  const mode = String(stored?.[STORAGE_E0002_NEWTAB_MODE] || "").trim().toLowerCase();
+  if (mode === "google" || mode === "directory") {
+    newTabModeState = mode;
+    syncSettingsModalUi();
+  }
+});
 void probeActiveBrowserTab();
 void loadSolverStatus(false);

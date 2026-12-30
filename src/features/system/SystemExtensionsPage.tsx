@@ -197,29 +197,45 @@ export const SystemExtensionsPage = memo(function SystemExtensionsPage({
     setDeleteConfirmOpen(true);
   }, [selectedExtensions.length]);
 
-  const onReloadOpenProfiles = useCallback(async () => {
-    setBusy(true);
-    setJobLabel("Syncing stages & broadcasting live reload to open profiles…");
-    try {
-      const result = await reloadOpenProfilesExtensions();
-      setCached(result.status.cached);
-      setSwMissingCount(
-        (result.status.cookieBridge?.swHealth?.missingSwCount ?? 0) +
-          (result.status.operatorExtension?.swHealth?.missingSwCount ?? 0),
-      );
-      const pinnedCount = result.maintained?.pinned ?? 0;
-      const e1Ver = result.status.cookieBridge?.stageVersion || result.status.cookieBridge?.manifestVersion || "latest";
-      const e2Ver = result.status.operatorExtension?.stageVersion || result.status.operatorExtension?.manifestVersion || "latest";
-      const message = `Reload signal #${String(result.reloadNonce).slice(-6)} sent — E0001 v${e1Ver} & E0002 v${e2Ver} synced (${pinnedCount} closed pins updated).`;
-      setJobLabel(message);
-      pushToast(message, "success");
-    } catch (err) {
-      setJobLabel(null);
-      pushToast(err instanceof Error ? err.message : String(err), "error");
-    } finally {
-      setBusy(false);
-    }
-  }, [pushToast]);
+  const onReloadOpenProfiles = useCallback(
+    async (target: "all" | "e0001" | "e0002" = "all") => {
+      setBusy(true);
+      const targetLabel = target === "e0001" ? "E0001" : target === "e0002" ? "E0002" : "E0001 & E0002";
+      setJobLabel(`Syncing stages & broadcasting live reload (${targetLabel}) to open profiles…`);
+      try {
+        const result = await reloadOpenProfilesExtensions(target);
+        setCached(result.status.cached);
+        setSwMissingCount(
+          (result.status.cookieBridge?.swHealth?.missingSwCount ?? 0) +
+            (result.status.operatorExtension?.swHealth?.missingSwCount ?? 0),
+        );
+        const pinnedCount = result.maintained?.pinned ?? 0;
+        const e1Ver = result.status.cookieBridge?.stageVersion || result.status.cookieBridge?.manifestVersion || "latest";
+        const e2Ver = result.status.operatorExtension?.stageVersion || result.status.operatorExtension?.manifestVersion || "latest";
+        const nonceVal =
+          target === "e0001"
+            ? result.e0001ReloadNonce ?? result.reloadNonce
+            : target === "e0002"
+              ? result.e0002ReloadNonce ?? result.reloadNonce
+              : result.reloadNonce;
+        const versionSummary =
+          target === "e0001"
+            ? `E0001 v${e1Ver}`
+            : target === "e0002"
+              ? `E0002 v${e2Ver}`
+              : `E0001 v${e1Ver} & E0002 v${e2Ver}`;
+        const message = `Reload signal #${String(nonceVal).slice(-6)} sent — ${versionSummary} synced (${pinnedCount} closed pins updated).`;
+        setJobLabel(message);
+        pushToast(message, "success");
+      } catch (err) {
+        setJobLabel(null);
+        pushToast(err instanceof Error ? err.message : String(err), "error");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [pushToast],
+  );
 
   const onHealSw = useCallback(async () => {
     setBusy(true);
@@ -367,7 +383,7 @@ export const SystemExtensionsPage = memo(function SystemExtensionsPage({
         onOpenBulkDetail={() => setBulkDetailOpen(true)}
         onOpenInstall={openInstall}
         onDeleteSelected={openDeleteSelected}
-        onReloadOpenProfiles={() => void onReloadOpenProfiles()}
+        onReloadOpenProfiles={(target) => void onReloadOpenProfiles(target)}
         onHealSw={() => void onHealSw()}
         onRepairClosedSw={() => void onRepairClosedSw()}
         headerActions={mergedHeaderActions}

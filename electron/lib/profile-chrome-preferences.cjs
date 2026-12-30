@@ -102,8 +102,9 @@ function clearSecureExtensionMac(securePrefs, extId) {
  * when a profile previously recorded `serviceworkerevents: []` or `disable_reasons`
  * during a sandboxed junction block, corrupted stage, or interrupted launch.
  */
-function healSecurePreferencesExtensionState(userDataDir, extId, absPath) {
+function healSecurePreferencesExtensionState(userDataDir, extId, absPath, options = {}) {
   if (!userDataDir || !extId) return false;
+  const expectedVersion = String(options?.expectedVersion || "").trim();
   const secureFile = path.join(userDataDir, "Default", "Secure Preferences");
   if (!fs.existsSync(secureFile)) return false;
   const securePrefs = readJson(secureFile);
@@ -159,7 +160,13 @@ function healSecurePreferencesExtensionState(userDataDir, extId, absPath) {
       sEntry.path = absPath;
       entryChanged = true;
     }
-    if (emptySwEvents || missingMv3SwReg || orphanedSwDb) {
+    const manifestVer = String(sEntry.manifest?.version || "").trim();
+    const swVer = String(sEntry.service_worker_registration_info?.version || "").trim();
+    const versionMismatch = Boolean(
+      expectedVersion &&
+        ((manifestVer && manifestVer !== expectedVersion) || (swVer && swVer !== expectedVersion)),
+    );
+    if (emptySwEvents || missingMv3SwReg || orphanedSwDb || versionMismatch) {
       if (
         sEntry.serviceworkerevents !== undefined ||
         sEntry.service_worker_registration_info !== undefined

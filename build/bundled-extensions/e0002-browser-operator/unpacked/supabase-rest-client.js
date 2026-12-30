@@ -28,6 +28,31 @@ const READ_FAILOVER_STATUS_SET = new Set([502, 503, 504, 520, 521, 522, 523, 524
 // Pre-origin CF statuses safe even for idempotent writes (`infi-mirror-failover.ts` SSOT)
 const WRITE_FAILOVER_STATUS_SET = new Set([502, 503, 521, 522, 523, 530]);
 
+const STICKY_MIRROR_TTL_MS = 60_000;
+const ORIGIN_DOWN_COOLDOWN_MS = 10_000;
+const MAX_GET_FAILOVER_ATTEMPTS = 3;
+let stickyHealthyOriginIdx = 0;
+let stickyHealthyUntil = 0;
+let originDownUntil = 0;
+const inFlightRestGets = new Map();
+
+export function resetRestClientStateForTests() {
+  stickyHealthyOriginIdx = 0;
+  stickyHealthyUntil = 0;
+  originDownUntil = 0;
+  inFlightRestGets.clear();
+}
+
+function cloneRestPayload(val) {
+  if (!val || typeof val !== "object") return val;
+  try {
+    if (typeof structuredClone === "function") return structuredClone(val);
+    return JSON.parse(JSON.stringify(val));
+  } catch {
+    return val;
+  }
+}
+
 export function normalizeSupabaseOrigin(rawUrl = "") {
   const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
   if (!trimmed) return "";
@@ -54,7 +79,10 @@ export function buildSupabaseRestFailoverUrls(dataAuth, relativePath) {
     const parsed = new URL(normalizedBase);
     const host = parsed.hostname.toLowerCase();
     if (host === "infi28.com" || host.endsWith(".infi28.com")) {
-      for (const mirror of WORKER_MIRROR_ORIGINS) {
+      const netHost = host.replace(/\.infi28\.com$/, ".infi28.net");
+      urls.push(`${WORKER_MIRROR_ORIGINS[0]}/__infi_proxy/${host}/rest/v1/${cleanPath}`);
+      urls.push(`${parsed.protocol}//${netHost}/rest/v1/${cleanPath}`);
+      for (const mirror of WORKER_MIRROR_ORIGINS.slice(1)) {
         urls.push(`${mirror}/__infi_proxy/${host}/rest/v1/${cleanPath}`);
       }
     }
@@ -72,14 +100,36 @@ async function restRequestWithFailover(
   if (!dataAuth?.supabase_url || !dataAuth?.access_token) {
     return { ok: false, status: 401, data: null, error: "Sign in required." };
   }
-  const candidates = buildSupabaseRestFailoverUrls(dataAuth, relativePath);
-  const retryStatuses =
-    method === "GET" || method === "HEAD" ? READ_FAILOVER_STATUS_SET : WRITE_FAILOVER_STATUS_SET;
+  const isReadMethod = method === "GET" || method === "HEAD";
+  if (isReadMethod && originDownUntil > Date.now()) {
+    return {
+      ok: false,
+      status: 503,
+      data: null,
+      error: "P0020 backend busy — retrying shortly",
+      circuitOpen: true,
+    };
+  }
+  const rawCandidates = buildSupabaseRestFailoverUrls(dataAuth, relativePath);
+  const useStickyFirst =
+    isReadMethod &&
+    stickyHealthyOriginIdx > 0 &&
+    stickyHealthyOriginIdx < rawCandidates.length &&
+    Date.now() < stickyHealthyUntil;
+  const orderIndices = rawCandidates.map((_, idx) => idx);
+  if (useStickyFirst) {
+    orderIndices.splice(orderIndices.indexOf(stickyHealthyOriginIdx), 1);
+    orderIndices.unshift(stickyHealthyOriginIdx);
+  }
+  const cappedIndices = isReadMethod ? orderIndices.slice(0, MAX_GET_FAILOVER_ATTEMPTS) : orderIndices;
+  const retryStatuses = isReadMethod ? READ_FAILOVER_STATUS_SET : WRITE_FAILOVER_STATUS_SET;
   let lastResult = { ok: false, status: 0, data: null, error: "Network error" };
+  let allRetryableOriginErrors = true;
 
-  for (let i = 0; i < candidates.length; i += 1) {
-    const targetUrl = candidates[i];
-    const perAttemptTimeout = i === 0 ? timeoutMs : Math.min(timeoutMs, 4200);
+  for (let attempt = 0; attempt < cappedIndices.length; attempt += 1) {
+    const originIdx = cappedIndices[attempt];
+    const targetUrl = rawCandidates[originIdx];
+    const perAttemptTimeout = attempt === 0 ? timeoutMs : Math.min(timeoutMs, 2800);
     try {
       const res = await fetch(targetUrl, {
         method,
@@ -89,10 +139,19 @@ async function restRequestWithFailover(
       });
       const data = await res.json().catch(() => null);
       if (res.ok) {
+        originDownUntil = 0;
+        if (originIdx > 0 && isReadMethod) {
+          stickyHealthyOriginIdx = originIdx;
+          stickyHealthyUntil = Date.now() + STICKY_MIRROR_TTL_MS;
+        } else if (originIdx === 0 && stickyHealthyOriginIdx > 0) {
+          stickyHealthyOriginIdx = 0;
+          stickyHealthyUntil = 0;
+        }
         return { ok: true, status: res.status, data, error: "" };
       }
       lastResult = { ok: false, status: res.status, data, error: `HTTP ${res.status}` };
-      const canRetryMethod = method === "GET" || method === "HEAD" || allowWriteRetry;
+      if (!retryStatuses.has(res.status)) allRetryableOriginErrors = false;
+      const canRetryMethod = isReadMethod || allowWriteRetry;
       if (!canRetryMethod || !retryStatuses.has(res.status)) {
         return lastResult;
       }
@@ -103,15 +162,39 @@ async function restRequestWithFailover(
         data: null,
         error: err?.message || String(err),
       };
-      if (method !== "GET" && method !== "HEAD" && !allowWriteRetry) {
+      if (!isReadMethod && !allowWriteRetry) {
         return lastResult;
       }
     }
+  }
+  if (isReadMethod && allRetryableOriginErrors && cappedIndices.length > 0) {
+    originDownUntil = Date.now() + ORIGIN_DOWN_COOLDOWN_MS;
   }
   return lastResult;
 }
 
 export async function restGetJson(dataAuth, relativePath, { timeoutMs = 5500, headers = {} } = {}) {
+  const hasCustomHeaders = headers && Object.keys(headers).length > 0;
+  if (!hasCustomHeaders && dataAuth?.access_token) {
+    const dedupKey = `${dataAuth.user_id || "anon"}|${String(dataAuth.access_token).slice(-12)}|${relativePath}`;
+    const existing = inFlightRestGets.get(dedupKey);
+    if (existing) {
+      return cloneRestPayload(await existing);
+    }
+    const reqPromise = restRequestWithFailover(dataAuth, relativePath, {
+      method: "GET",
+      timeoutMs,
+      headers,
+    });
+    inFlightRestGets.set(dedupKey, reqPromise);
+    try {
+      return cloneRestPayload(await reqPromise);
+    } finally {
+      if (inFlightRestGets.get(dedupKey) === reqPromise) {
+        inFlightRestGets.delete(dedupKey);
+      }
+    }
+  }
   return restRequestWithFailover(dataAuth, relativePath, { method: "GET", timeoutMs, headers });
 }
 

@@ -1655,8 +1655,12 @@ async function syncProfilePlatformsToP0020IfChanged({
       let shouldSkipStaleNotLoggedInPatch = false;
       let latestRowForPatch = null;
       if (patchBody && typeof patchBody.stealth_snapshot === "object" && patchBody.stealth_snapshot) {
+        const needsCookiesPreRead = Object.prototype.hasOwnProperty.call(patchBody, "stealth_cookies");
+        const latestSelectCols = needsCookiesPreRead
+          ? "account,status,browser,note,stealth_status,updated_at,stealth_checked_at,stealth_snapshot,mail_forward,stealth_cookies"
+          : "account,status,browser,note,stealth_status,updated_at,stealth_checked_at,stealth_snapshot,mail_forward";
         const latestRes = await fetch(
-          `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&select=account,status,browser,note,stealth_status,updated_at,stealth_checked_at,stealth_snapshot,mail_forward,stealth_cookies&limit=1`,
+          `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&select=${latestSelectCols}&limit=1`,
           { headers, signal: AbortSignal.timeout(3500) },
         ).catch(() => null);
         if (latestRes?.ok) {

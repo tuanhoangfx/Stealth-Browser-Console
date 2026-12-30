@@ -79,7 +79,7 @@ contextBridge.exposeInMainWorld("stealthApi", {
   setCookieBridgeSource: (payload) => invoke("extension:setCookieBridgeSource", payload),
   fetchOperatorExtensionStatus: () => invoke("extension:operatorStatus"),
   reloadOperatorExtension: () => invoke("extension:reloadOperator"),
-  reloadOpenProfilesExtensions: () => invoke("extension:reloadOpenProfiles"),
+  reloadOpenProfilesExtensions: (payload) => invoke("extension:reloadOpenProfiles", payload),
   purgeBrokenExtensionPrefs: () => invoke("extension:purgeBrokenPrefs"),
   fetchExtensionsStatus: () => invoke("extension:status"),
   fetchExtensionIcon: (payload) => invoke("extension:icon", payload),
