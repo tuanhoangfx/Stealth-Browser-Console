@@ -265,8 +265,8 @@ export const AndroidLiveFarmRail = memo(function AndroidLiveFarmRail({
             <button
               type="button"
               className="hub-btn hub-btn--ghost text-xs px-1.5 py-0.5"
-              onClick={() => void dispatchControl({ action: "open-scrcpy" }, "Opened 60fps Scrcpy Live Window")}
-              title="Pop out native 60fps Scrcpy window for the selected display"
+              onClick={() => void dispatchControl({ action: "open-scrcpy" }, "Opened 60fps Live Control Window")}
+              title="Pop out native 60fps Live Control window for the selected display"
             >
               <ExternalLink size={12} aria-hidden />
             </button>

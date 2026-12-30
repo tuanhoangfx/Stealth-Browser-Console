@@ -291,9 +291,9 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
             <HubBulkActionButton
               tone="neutral"
               icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>↗️</span>}
-              label="Scrcpy 60f"
-              title="Open native 60fps Scrcpy window"
-              onClick={() => void dispatchControl({ action: "open-scrcpy" }, "Opened 60fps Scrcpy Window")}
+              label="Live Control"
+              title="Open native 60fps Live Control window"
+              onClick={() => void dispatchControl({ action: "open-scrcpy" }, "Opened 60fps Live Control Window")}
               className="w-full justify-center !px-2"
             />
 

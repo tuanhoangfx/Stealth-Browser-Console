@@ -1,6 +1,81 @@
 {
-  "generatedAt": "2026-12-28T11:48:29.766Z",
+  "generatedAt": "2026-12-29T20:34:41.988Z",
   "entries": [
+    {
+      "version": "9.2.733",
+      "date": "2026-12-30",
+      "at": "2026-12-30T03:34:00+07:00",
+      "title": "V2 Spotlight Ping Trend Sparkline & Dismiss ANR quick control",
+      "bullets": [
+        "Added rolling 12-point Ping Trend SVG sparkline, ANR alert banner with Dismiss ANR button, and 1-click Fix ANR macro wired to P0002 dismiss-anr action on V2 Focus Spotlight Hero."
+      ],
+      "kind": "improve",
+      "userTitle": "V2 Spotlight Ping Trend Sparkline & Dismiss ANR quick control",
+      "userSummary": "",
+      "userHighlights": [
+        "Added rolling 12-point Ping Trend SVG sparkline, ANR alert banner with Dismiss ANR button, and 1-…"
+      ]
+    },
+    {
+      "version": "9.2.732",
+      "date": "2026-12-30",
+      "at": "2026-12-30T03:12:00+07:00",
+      "title": "Mobile Farm V2 Focus Spotlight, Live Control rename & scrcpy reaper fix",
+      "bullets": [
+        "Promoted Mobile Farm V2 Focus Spotlight + 2x2 Live Filmstrip into production and deleted mobile-farm-realtime-v2 mock preview, renamed Scrcpy UI labels to Control/Live Control, and added filterOrphanAdbScrcpyPids to protect live scrcpy.exe child adb.exe processes from orphan reaping."
+      ],
+      "kind": "improve",
+      "userTitle": "Mobile Farm V2 Focus Spotlight, Live Control rename & scrcpy reaper fix",
+      "userSummary": "",
+      "userHighlights": [
+        "Promoted Mobile Farm V2 Focus Spotlight + 2x2 Live Filmstrip into production and deleted mobile-f…"
+      ]
+    },
+    {
+      "version": "9.2.731",
+      "date": "2026-12-29",
+      "at": "2026-12-29T23:27:00+07:00",
+      "title": "Guard Muse CCV checkpoint and Hacked Appeal rows against disk cookie scan overwrite",
+      "bullets": [
+        "Added muse_ccv_checkpoint_required and recovery_appeal_submitted to NON_OVERRIDABLE_RESTRICTED_RESULT_CODES and shouldPreserveChallengedState in p0020-snapshot-builder.cjs & stealth-multiplatform-sync.cjs"
+      ],
+      "kind": "improve",
+      "userTitle": "Guard Muse CCV checkpoint and Hacked Appeal rows against disk cookie…",
+      "userSummary": "",
+      "userHighlights": [
+        "Added muse ccv checkpoint required and recovery appeal submitted to NON OVERRIDABLE RESTRICTED RE…"
+      ]
+    },
+    {
+      "version": "9.2.730",
+      "date": "2026-12-29",
+      "at": "2026-12-29T23:17:00+07:00",
+      "title": "Replace retired 9Router model IDs with live models",
+      "bullets": [
+        "Replace retired cx/gpt-5.6-*, ag/gemini-3.8-flash*, and ag/claude-sonnet-5-5* model references with live 9Router models/combos"
+      ],
+      "kind": "improve",
+      "userTitle": "Replace retired 9 Router model IDs with live models",
+      "userSummary": "",
+      "userHighlights": [
+        "Replace retired cx gpt-5.6-*, ag gemini-3.8-flash*, and ag claude-sonnet-5-5* model references wi…"
+      ]
+    },
+    {
+      "version": "9.2.729",
+      "date": "2026-12-29",
+      "at": "2026-12-29T19:49:00+07:00",
+      "title": "Suppress no-op P0020 twofa_accounts sync PATCHes",
+      "bullets": [
+        "Strip unchanged mail_forward/status/browser/note, skip no-op stealth heartbeats for 4h via shouldSkipStealthP0020Patch, and cap stale CDP healer concurrency"
+      ],
+      "kind": "improve",
+      "userTitle": "Suppress no-op P0020 twofa accounts sync PATCHes",
+      "userSummary": "",
+      "userHighlights": [
+        "Strip unchanged mail forward status browser note, skip no-op stealth heartbeats for 4h via should…"
+      ]
+    },
     {
       "version": "9.2.727",
       "date": "2026-12-28",
@@ -104,81 +179,6 @@
       "userSummary": "",
       "userHighlights": [
         "Block passive close sync from re-promoting live wrong password or cross-cookie incorrect info Out…"
-      ]
-    },
-    {
-      "version": "9.2.720",
-      "date": "2026-12-26",
-      "at": "2026-12-26T17:54:00+07:00",
-      "title": "Lock live_wrong_password and preserve cleared password_reverify_needed across snapshot merges",
-      "bullets": [
-        "Block passive close sync from re-promoting live_wrong_password or cross-cookie incorrect_info Outlook rows, preserve newer password_verified_at reverify clear in mergePreserveNewerForwardingSnapshot, and align p0020-snapshot-builder test."
-      ],
-      "kind": "improve",
-      "userTitle": "Lock live wrong password and preserve cleared password reverify neede…",
-      "userSummary": "",
-      "userHighlights": [
-        "Block passive close sync from re-promoting live wrong password or cross-cookie incorrect info Out…"
-      ]
-    },
-    {
-      "version": "9.2.719",
-      "date": "2026-12-26",
-      "at": "2026-12-26T17:24:00+07:00",
-      "title": "Purge 100xx mirror IndexedDB residuals, sanitize shared SSO refresh tokens, and add Stealth isolation smoke",
-      "bullets": [
-        "Add purgeMirrorWorkspaceAuthDir helper, strip non-p0003-sso refresh_token in extensions-sso-session.json writer, and add smoke-mirror-auth-isolation.mjs."
-      ],
-      "kind": "improve",
-      "userTitle": "Purge 100xx mirror Indexed DB residuals, sanitize shared SSO refresh…",
-      "userSummary": "",
-      "userHighlights": [
-        "Add purge Mirror Workspace Auth Dir helper, strip non-p0003-sso refresh token in extensions-sso-s…"
-      ]
-    },
-    {
-      "version": "9.2.718",
-      "date": "2026-12-26",
-      "at": "2026-12-26T17:05:00+07:00",
-      "title": "Isolate 100xx mirror auth storage and preserve compacted Local Storage",
-      "bullets": [
-        "Strip Workspace/Supabase keys on 10001-10020 mirror init, skip auth IndexedDB cloning, and keep compacted LevelDB during backup restore."
-      ],
-      "kind": "improve",
-      "userTitle": "Isolate 100xx mirror auth storage and preserve compacted Local Storage",
-      "userSummary": "",
-      "userHighlights": [
-        "Strip Workspace Supabase keys on 10001-10020 mirror init, skip auth Indexed DB cloning, and keep…"
-      ]
-    },
-    {
-      "version": "9.2.717",
-      "date": "2026-12-26",
-      "at": "2026-12-26T16:52:00+07:00",
-      "title": "Block passive outlook_cookies promotion on unverified independent_service_alias & cooldown",
-      "bullets": [
-        "Extract shared hasMicrosoftUnverifiedAliasOrCooldownLock in live-cdp-targets.cjs and enforce across p0020-row-verifier.cjs, p0020-snapshot-builder.cjs, and stealth-multiplatform-sync.cjs with unit tests."
-      ],
-      "kind": "improve",
-      "userTitle": "Block passive outlook cookies promotion on unverified independent ser…",
-      "userSummary": "",
-      "userHighlights": [
-        "Extract shared has Microsoft Unverified Alias Or Cooldown Lock in and enforce across , , and with…"
-      ]
-    },
-    {
-      "version": "9.2.716",
-      "date": "2026-12-26",
-      "at": "2026-12-26T16:45:00+07:00",
-      "title": "CORS X-Stealth-Console-UI & E0002 Service Tab Login URL",
-      "bullets": [
-        "Allow X-Stealth-Console-UI in P0003 API CORS preflight and point unauthenticated Google service quick-open tabs to accounts.google.com/ServiceLogin?e0002_email=..."
-      ],
-      "kind": "improve",
-      "userTitle": "CORS X-Stealth-Console-UI & E0002 Service Tab Login URL",
-      "userSummary": "",
-      "userHighlights": [
-        "Allow X-Stealth-Console-UI in P0003 API CORS preflight and point unauthenticated Google service q…"
       ]
     }
   ]

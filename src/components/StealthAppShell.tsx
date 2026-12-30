@@ -70,8 +70,9 @@ function StealthConsoleScreens({
   engineStatus: StealthEngineStatus;
 }) {
   const activePanelId = resolveStealthPanelId(view, androidTab, workflowTab);
+  // Keep all 5 operational panels mounted to avoid thrashing remounts while evicting system.
   const effectiveVisitedPanels = useHubVisitedTabsLru(activePanelId, {
-    maxMounted: 2,
+    maxMounted: 5,
   });
 
   return (

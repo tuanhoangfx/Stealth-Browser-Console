@@ -599,12 +599,12 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
             <HubBulkActionButton
               tone="neutral"
               icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>↗️</span>}
-              label="Pop Out Native 60fps Window (scrcpy)"
-              title="Open native 60fps Scrcpy window for this display"
+              label="Pop Out Live Control Window"
+              title="Open native 60fps Live Control window for this display"
               onClick={() =>
                 void dispatchControl(
                   { action: "open-scrcpy", serial: theaterCard.deviceSerial, displayId: theaterCard.displayId },
-                  `Opened 60fps Scrcpy for D${theaterCard.displayId}`,
+                  `Opened 60fps Live Control for D${theaterCard.displayId}`,
                 )
               }
             />

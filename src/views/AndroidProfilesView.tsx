@@ -811,9 +811,9 @@ export const AndroidProfilesView = memo(function AndroidProfilesView({
     () => [
       {
         key: "mirror",
-        label: "Mirror Phone",
+        label: "Live Control",
         emoji: "📲",
-        title: "Open live scrcpy screen mirror for connected Pixel 6a",
+        title: "Open Live Control window for connected Pixel 6a",
         disabled: Boolean(busyCode),
         onClick: () => void runAction(targetCode, "/api/mobile-stealth/mirror", "Mirror Screen"),
       },

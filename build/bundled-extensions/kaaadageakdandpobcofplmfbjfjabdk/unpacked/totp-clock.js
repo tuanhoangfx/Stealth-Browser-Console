@@ -14,9 +14,10 @@ const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 const CLOCK_CANDIDATE_URLS = [
   "https://databox.infi28.com/api/quota-time",
-  "https://databox.infi.io.vn/api/quota-time",
   "https://infi28.com/api/quota-time",
   "https://sb-api.infi28.com/api/quota-time",
+  "https://databox.czpgo.workers.dev/__infi_proxy/sb-api.infi28.com/api/quota-time",
+  "https://hub.czpgo.workers.dev/__infi_proxy/sb-api.infi28.com/api/quota-time",
   "http://127.0.0.1:5198/api/quota-time",
 ];
 

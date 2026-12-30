@@ -779,6 +779,10 @@ table.hub-users-table[data-hub-directory-select] .hub-users-select-row {
   cursor: pointer;
 }
 
+.hub-header-panel-btn[hidden] {
+  display: none !important;
+}
+
 .hub-header-panel-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.05);
   color: var(--text);

@@ -1993,7 +1993,7 @@ export const MobileFarmView = memo(function MobileFarmView({
               onOpenScrcpy={(dev) =>
                 void dispatchControl(
                   { action: "open-scrcpy", serial: dev.serial, displayId: 0 },
-                  `Opened 60fps Scrcpy for ${dev.name}`,
+                  `Opened 60fps Live Control for ${dev.name}`,
                 )
               }
               switchingUserState={switchingManualUser}
@@ -2027,10 +2027,22 @@ export const MobileFarmView = memo(function MobileFarmView({
                   `Launched ${appLabel} on ${dev.name} (${slotLabel})`,
                 );
               }}
+              onPressBack={(dev) =>
+                void dispatchControl(
+                  { action: "keyevent", keyCode: "KEYCODE_BACK", serial: dev.serial },
+                  `Sent Back Key to ${dev.name}`,
+                )
+              }
               onPressHome={(dev) =>
                 void dispatchControl(
                   { action: "keyevent", keyCode: "KEYCODE_HOME", serial: dev.serial },
                   `Sent Home Key to ${dev.name}`,
+                )
+              }
+              onDismissAnr={(dev) =>
+                void dispatchControl(
+                  { action: "dismiss-anr", serial: dev.serial },
+                  `Dismissed ANR dialog on ${dev.name}`,
                 )
               }
               onRotateProxy={(dev) => {
@@ -2049,55 +2061,24 @@ export const MobileFarmView = memo(function MobileFarmView({
                 void navigator.clipboard?.writeText(otp);
                 pushToast(`Copied OTP ${otp} to clipboard`, "success");
               }}
+              carrierKaizenLanes={carrierKaizenLanes}
+              daemonTasks={executionBoard?.tasks || []}
+              controllingDaemonId={controllingDaemonId || ""}
+              onControlDaemon={(daemonId, action) => void handleControlDaemon(daemonId, action)}
+              recentEvents={recentEvents}
+              missionSummary={(() => {
+                const fbTask = executionBoard?.tasks?.find((t) => t.id === "fb-multi-method-100");
+                return {
+                  goalCurrent: fbTask?.liveTotal ?? null,
+                  goalTarget: fbTask?.targetTotal ?? null,
+                  waveNumber: fbTask?.waveNumber ?? null,
+                  simOnline: simFleet?.onlineCount ?? 0,
+                  simTotal: simFleet?.totalCount ?? 4,
+                  runningDaemons: executionBoard?.summary?.runningTasks ?? 0,
+                  totalDaemons: executionBoard?.summary?.totalTasks ?? 0,
+                };
+              })()}
             />
-
-            {/* Bottom 4G Carrier Kaizen & Conversion Lanes */}
-            <div className="mf-wall-surface p-3">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                  <Activity className="h-3.5 w-3.5 text-emerald-300" />
-                  <span>4G Carrier Kaizen &amp; Conversion Lanes</span>
-                </div>
-                <span className="text-[11px] text-slate-400">
-                  Deduplicated {fivePhysicalDevices.length}-device fleet · FPT (:31080) &amp; Pixel 7 (:31082) prioritized
-                </span>
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                {carrierKaizenLanes.map((lane) => (
-                  <div
-                    key={lane.laneId}
-                    className="rounded-lg border border-white/10 bg-black/35 p-2.5 text-xs"
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="truncate font-medium text-slate-100">{lane.label}</span>
-                      <span
-                        className={`shrink-0 font-mono ${
-                          lane.convPct > 0 ? "text-emerald-300" : "text-slate-400"
-                        }`}
-                      >
-                        {lane.convPct}%
-                      </span>
-                    </div>
-                    <div className="mt-1.5 mf-wall-bar-track">
-                      <div
-                        className={`mf-wall-bar-fill ${
-                          lane.convPct > 0 ? "bg-emerald-400" : "bg-slate-500"
-                        }`}
-                        style={{ width: `${Math.max(8, Math.min(100, lane.convPct * 3))}%` }}
-                      />
-                    </div>
-                    <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
-                      <span>
-                        {lane.live}/{lane.attempts} live
-                      </span>
-                      <span className="font-mono">
-                        {lane.latencyMs != null ? `${lane.latencyMs}ms` : "--"}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
 
             {/* 24/7 Master Orchestrator & Agent Dispatch Matrix */}
             {executionBoard?.orchestrator ? (

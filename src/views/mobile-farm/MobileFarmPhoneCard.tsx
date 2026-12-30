@@ -384,12 +384,12 @@ export const MobileFarmPhoneCard = memo(function MobileFarmPhoneCard({
             onClick={() =>
               void dispatchControl(
                 { action: "open-scrcpy", serial: card.deviceSerial, displayId: card.displayId },
-                `Opened 60fps Scrcpy for #${card.titleCode}`,
+                `Opened 60fps Live Control for #${card.titleCode}`,
               )
             }
             className="inline-flex h-5 w-5 items-center justify-center rounded border border-white/10 bg-[var(--panel-2)] text-[var(--text)] hover:bg-white/10 transition-colors"
-            title="Pop out native 60fps Scrcpy window"
-            aria-label="Open Scrcpy 60fps window"
+            title="Pop out native 60fps Live Control window"
+            aria-label="Open Live Control 60fps window"
           >
             <ExternalLink size={compactIconSize(11)} aria-hidden />
           </button>

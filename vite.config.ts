@@ -111,12 +111,28 @@ export default defineConfig(async ({ command }) => {
             norm.includes("/dist/") ||
             norm.includes("/.tmp-asar-check/") ||
             norm.includes("/data/") ||
+            norm.includes("/.data/") ||
             norm.includes("/.cache/") ||
             norm.includes("/logs/") ||
             norm.includes("/.ship/") ||
             norm.includes("/.git/") ||
             norm.includes("/.runtime/") ||
+            norm.includes("/.dev/") ||
+            norm.includes("/.claude/") ||
+            norm.includes("/.cursor/") ||
+            norm.includes("/.tools/") ||
+            norm.includes("/.vscode/") ||
+            norm.includes("/.agent/") ||
+            norm.includes("/.agents/") ||
+            norm.includes("/scripts/extensions-cache/") ||
+            norm.includes("/extensions-cache/") ||
             norm.includes("/build/bundled-extensions/") ||
+            norm.includes("/profiles/") ||
+            norm.includes("/clients/") ||
+            norm.includes("/release/") ||
+            norm.includes("/Extension/") ||
+            norm.includes("/storage/") ||
+            norm.includes("/backups/") ||
             norm.endsWith("/package.json") ||
             norm.endsWith("/tool.manifest.json") ||
             norm.endsWith("/release-notes.json") ||

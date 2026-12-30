@@ -6,8 +6,6 @@ const ORIGINS = new Set([
   "http://127.0.0.1:5177",
   "https://infi28.com",
   "https://databox.infi28.com",
-  "https://infi.io.vn",
-  "https://databox.infi.io.vn",
   "https://tool-manager-zeta.vercel.app",
   "https://tool-hub.vercel.app",
 ]);
@@ -16,7 +14,6 @@ function isAllowedOrigin(origin) {
   if (ORIGINS.has(origin)) return true;
   if (origin.endsWith(".vercel.app")) return true;
   if (origin.endsWith(".infi28.com")) return true;
-  if (origin.endsWith(".infi.io.vn")) return true;
   return false;
 }
 
@@ -57,7 +54,8 @@ function relayAuthMessage(type, detail) {
     type,
     relayOnly: true,
     access_token: detail.access_token,
-    refresh_token: detail.refresh_token,
+    // Never hand a web tab's live refresh_token to extension background / cross-profile SSO.
+    refresh_token: "",
     expires_at: detail.expires_at,
     supabase_url: detail.supabase_url,
     supabase_anon_key: detail.supabase_anon_key,

@@ -773,10 +773,33 @@ function appendOrphanReaperAuditLog(entries, source = "P0003") {
   }
 }
 
+/**
+ * Filters `adb.exe ... com.genymobile.scrcpy.Server` candidates down to true orphans:
+ * preserves both active P0003 H.264 stream hubs (`activeHubPids`) and any `adb.exe`
+ * spawned as a child of a live `scrcpy.exe` / `scrcpy-noconsole.exe` window (`liveScrcpyPids`).
+ */
+function filterOrphanAdbScrcpyPids(
+  adbCandidates = [],
+  { activeHubPids = new Set(), liveScrcpyPids = new Set() } = {},
+) {
+  const out = [];
+  for (const cand of Array.isArray(adbCandidates) ? adbCandidates : []) {
+    const pid = Number(cand?.pid) || 0;
+    const ppid = Number(cand?.ppid) || 0;
+    if (pid <= 0) continue;
+    if (activeHubPids instanceof Set && activeHubPids.has(pid)) continue;
+    if (ppid > 0 && liveScrcpyPids instanceof Set && liveScrcpyPids.has(ppid)) continue;
+    out.push(pid);
+  }
+  return out;
+}
+
 function reapOrphanAdbScrcpyProcessesNative({ maxIdleMs = 90_000, viteMaxIdleMs = 30 * 60_000 } = {}) {
   const api = getOrphanNativeApi();
   if (!api) return { scanned: 0, killed: 0, pids: [] };
   const activeHubPids = new Set();
+  const liveScrcpyPids = new Set();
+  const adbScrcpyCandidates = [];
   const auditEntries = [];
   const now = Date.now();
   try {
@@ -815,8 +838,11 @@ function reapOrphanAdbScrcpyProcessesNative({ maxIdleMs = 90_000, viteMaxIdleMs 
         let end = 0;
         while (end < 260 && pe.szExeFile[end] !== 0) end++;
         const name = String.fromCharCode(...pe.szExeFile.subarray(0, end)).toLowerCase();
-        if (name === "adb.exe") {
+        if (name === "scrcpy.exe" || name === "scrcpy-noconsole.exe") {
+          liveScrcpyPids.add(Number(pe.th32ProcessID));
+        } else if (name === "adb.exe") {
           const pid = Number(pe.th32ProcessID);
+          const ppid = Number(pe.th32ParentProcessID);
           if (activeHubPids.has(pid)) continue;
           let cmdLower = "";
           const h = api.OpenProcess(0x1000, false, pid);
@@ -835,8 +861,7 @@ function reapOrphanAdbScrcpyProcessesNative({ maxIdleMs = 90_000, viteMaxIdleMs 
             }
           }
           if (cmdLower.includes("com.genymobile.scrcpy.server") || cmdLower.includes("scrcpy-server")) {
-            scanned++;
-            orphanPids.push(pid);
+            adbScrcpyCandidates.push({ pid, ppid });
           }
         } else if (name === "chrome-headless-shell.exe" || name === "chrome-headless.exe") {
           const pid = Number(pe.th32ProcessID);
@@ -993,6 +1018,15 @@ function reapOrphanAdbScrcpyProcessesNative({ maxIdleMs = 90_000, viteMaxIdleMs 
     }
   } finally {
     api.CloseHandle(snap);
+  }
+
+  const trueOrphanAdbPids = filterOrphanAdbScrcpyPids(adbScrcpyCandidates, {
+    activeHubPids,
+    liveScrcpyPids,
+  });
+  if (trueOrphanAdbPids.length > 0) {
+    scanned += trueOrphanAdbPids.length;
+    orphanPids.push(...trueOrphanAdbPids);
   }
 
   if (!hasActiveVideoLabApp && p0006IdleWorkerCandidates.length > 0) {
@@ -2243,6 +2277,7 @@ module.exports = {
   getProcessExitCodeNative,
   scanChromeProcessesNative,
   getNativeScanTelemetry,
+  filterOrphanAdbScrcpyPids,
   reapOrphanAdbScrcpyProcessesNative,
   reapDuplicateTaskbarPwaProcessesNative,
   reapUntrackedHeadlessBrowsersNative,

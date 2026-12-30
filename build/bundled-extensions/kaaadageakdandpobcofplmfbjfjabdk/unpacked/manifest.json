@@ -3,7 +3,7 @@
 
     "manifest_version":  3,
     "name":  "E0001 Cookie Bridge",
-    "version":  "1.2.82",
+    "version":  "1.2.95",
     "description":  "Manual Sync/Load per route only; snapshot + AES-GCM vault on explicit Sync (V4).",
     "icons":  {
                   "16":  "icons/icon16.png",
@@ -25,11 +25,6 @@
                              "https://*.infi28.com/*",
                              "https://infi28.com/*",
                              "https://databox.infi28.com/*",
-                             "https://hub-api.infi.io.vn/*",
-                             "https://sb-api.infi.io.vn/*",
-                             "https://*.infi.io.vn/*",
-                             "https://infi.io.vn/*",
-                             "https://databox.infi.io.vn/*",
                              "https://tool-manager-zeta.vercel.app/*",
                              "https://*.vercel.app/*"
                          ],
@@ -43,8 +38,6 @@
                                                 "https://infi28.com/*",
                                                 "https://databox.infi28.com/*",
                                                 "https://*.infi28.com/*",
-                                                "https://infi.io.vn/*",
-                                                "https://databox.infi.io.vn/*",
                                                 "https://tool-manager-zeta.vercel.app/*",
                                                 "https://tool-hub.vercel.app/*",
                                                 "https://*.vercel.app/*"

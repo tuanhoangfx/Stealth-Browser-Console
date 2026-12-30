@@ -14,6 +14,7 @@ import {
   rpcHeaders,
   userHeaders,
 } from "./auth-session.js";
+import { fetchWithSupabaseMirrorFailover, normalizeSupabaseOrigin } from "./supabase-mirror-failover.js";
 import {
   bindingRouteKey,
   fetchExistingVaultCount,
@@ -529,12 +530,12 @@ export function isJwtPatchable(auth) {
 }
 
 export async function patchNote(auth, noteId, payload) {
-  const base = String(auth.supabase_url).replace(/\/$/, "");
+  const base = normalizeSupabaseOrigin(auth.supabase_url);
   const url = `${base}/rest/v1/notes?id=eq.${noteId}`;
   if (!isJwtPatchable(auth)) {
     throw new Error("Session expired — open Cookie sync in Tool and click Link extension again.");
   }
-  const res = await fetch(url, {
+  const res = await fetchWithSupabaseMirrorFailover(url, {
     method: "PATCH",
     headers: userHeaders(auth, {
       "Content-Type": "application/json",
@@ -549,8 +550,8 @@ export async function patchNote(auth, noteId, payload) {
 }
 
 export async function rpcSyncCookies(auth, { syncId, pass, domain }, cookies, lines, opts = {}) {
-  const base = String(auth.supabase_url).replace(/\/$/, "");
-  const res = await fetch(`${base}/rest/v1/rpc/note_sync_cookies`, {
+  const base = normalizeSupabaseOrigin(auth.supabase_url);
+  const res = await fetchWithSupabaseMirrorFailover(`${base}/rest/v1/rpc/note_sync_cookies`, {
     method: "POST",
     headers: rpcHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify({
@@ -575,8 +576,8 @@ export async function rpcSyncCookiesByNoteId(
   lines,
   opts = {},
 ) {
-  const base = String(auth.supabase_url).replace(/\/$/, "");
-  const res = await fetch(`${base}/rest/v1/rpc/note_sync_cookies_by_note_id`, {
+  const base = normalizeSupabaseOrigin(auth.supabase_url);
+  const res = await fetchWithSupabaseMirrorFailover(`${base}/rest/v1/rpc/note_sync_cookies_by_note_id`, {
     method: "POST",
     headers: rpcHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify({
@@ -643,9 +644,9 @@ export async function recordRouteActivityOnCloud(auth, binding, kind, opts = {})
     return { ok: false, error: "session_required", at: null };
   }
   const rpc = kind === "sync" ? "cookie_route_record_sync" : "cookie_route_record_load";
-  const base = String(auth.supabase_url).replace(/\/$/, "");
+  const base = normalizeSupabaseOrigin(auth.supabase_url);
   try {
-    const res = await fetch(`${base}/rest/v1/rpc/${rpc}`, {
+    const res = await fetchWithSupabaseMirrorFailover(`${base}/rest/v1/rpc/${rpc}`, {
       method: "POST",
       headers: userHeaders(auth, { "Content-Type": "application/json" }),
       body: JSON.stringify({ p_note_id: noteId, p_domain: domain }),

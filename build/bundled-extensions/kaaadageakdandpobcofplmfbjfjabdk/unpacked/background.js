@@ -25,6 +25,10 @@ import {
 import { startVaultRealtime, stopVaultRealtime } from "./vault-realtime.js";
 import { canUseVault } from "./vault-crypto.js";
 import { probeCookieSchemaOk } from "./schema-probe.js";
+import {
+  createStealthProfileDetector,
+  isCustomer8xxxProfileCode,
+} from "./hub-vanilla/dist/hub-stealth-profile-detect.mjs";
 import { resolveHubUserModalProfile } from "./hub-workspace-profile-role.js";
 import {
   effectiveCookieDomain,
@@ -74,10 +78,18 @@ import {
 } from "./sync-engine-core.js";
 import {
   broadcastSsoLogout,
+  fetchP0003SsoStatus,
   pullSsoBundleFromPeersOrStealth,
   pushSsoBundle,
   registerSsoExternalListener,
+  requestP0003AutoLogin,
+  startStealthAuthSseWatcher,
 } from "./sso-bridge.js";
+import {
+  fetchWithSupabaseMirrorFailover,
+  normalizeAuthPlaneOrigin,
+  normalizeSupabaseOrigin,
+} from "./supabase-mirror-failover.js";
 
 const STORAGE_AUTH = "e0001-bridge-auth-v1";
 const STORAGE_IDENTITY = "e0001-hub-identity-v1";
@@ -87,6 +99,7 @@ const STORAGE_BINDING_STATUS = "e0001-binding-status-v1";
 const STORAGE_SELECTED_BINDING = "e0001-selected-binding-v1";
 const STORAGE_LAST_SYNC = "e0001-last-sync";
 const STORAGE_LAST_ROUTE_PULL = "e0001-last-route-pull";
+const STORAGE_E0001_AUTH_ORIGIN = "e0001-auth-origin-v1";
 /** Coalesce Realtime / multi-tab storms against Lenovo PostgREST. */
 const ROUTE_PULL_MIN_INTERVAL_MS = 5_000;
 let routePullInflight = null;
@@ -107,24 +120,69 @@ let activeRuntimeOpsCount = 0;
 let e0001SsoLoggedOutExplicitly = false;
 let e0001LastSsoBootstrapAt = 0;
 
-async function tryBootstrapE0001SsoIfUnsigned() {
-  if (e0001SsoLoggedOutExplicitly) return false;
-  if (Date.now() - e0001LastSsoBootstrapAt < 8_000) return false;
-  e0001LastSsoBootstrapAt = Date.now();
-  const pulled = await pullSsoBundleFromPeersOrStealth({ selfCode: "E0001" }).catch(() => null);
-  if (!pulled?.ok) return false;
+const e0001StealthDetector = createStealthProfileDetector({
+  storageKey: "e0001-detected-stealth-profile-v1",
+});
+
+async function detectE0001ProfileCode(options = {}) {
+  return e0001StealthDetector.detectStealthProfileCode(null, options).catch(() => "");
+}
+
+async function applyResolvedE0001SsoBundle(bundle) {
   const writes = {};
-  if (pulled.identity?.access_token) writes[STORAGE_IDENTITY] = pulled.identity;
-  if (pulled.data?.access_token) writes[STORAGE_AUTH] = pulled.data;
+  if (bundle?.identity?.access_token) writes[STORAGE_IDENTITY] = bundle.identity;
+  if (bundle?.data?.access_token) writes[STORAGE_AUTH] = bundle.data;
   if (!Object.keys(writes).length) return false;
+  if (bundle?.source === "P0003" || bundle?.channel === "p0003_auto_login") {
+    writes[STORAGE_E0001_AUTH_ORIGIN] = "p0003";
+  }
   await chrome.storage.local.set(writes);
+  e0001SsoLoggedOutExplicitly = false;
   routePullLastAt = 0;
   routePullLastResult = null;
   await bumpUiTick();
-  if (pulled.data?.access_token) {
-    void pullCloudRoutes(pulled.data, { refreshVaultTransport: true }).catch(() => null);
+  if (writes[STORAGE_AUTH]?.access_token) {
+    void pullCloudRoutes(writes[STORAGE_AUTH], { refreshVaultTransport: true }).catch(() => null);
   }
   return true;
+}
+
+async function scrubLeakedP0003SsoIf8xxx(profileCode) {
+  if (!isCustomer8xxxProfileCode(profileCode)) return false;
+  const st = await chrome.storage.local.get([STORAGE_E0001_AUTH_ORIGIN]).catch(() => ({}));
+  if (st?.[STORAGE_E0001_AUTH_ORIGIN] === "p0003") {
+    await chrome.storage.local.remove([
+      STORAGE_AUTH,
+      STORAGE_IDENTITY,
+      STORAGE_E0001_AUTH_ORIGIN,
+      STORAGE_BINDINGS,
+      STORAGE_SELECTED_BINDING,
+      STORAGE_LAST_SYNC,
+      STORAGE_LAST_ROUTE_PULL,
+    ]);
+    await stopVaultRealtime().catch(() => {});
+    await bumpUiTick();
+    return true;
+  }
+  return false;
+}
+
+async function tryBootstrapE0001SsoIfUnsigned({ force = false } = {}) {
+  if (e0001SsoLoggedOutExplicitly && !force) return false;
+  if (!force && Date.now() - e0001LastSsoBootstrapAt < 2_000) return false;
+  e0001LastSsoBootstrapAt = Date.now();
+  const profileCode = await detectE0001ProfileCode({ force: Boolean(force) });
+  if (isCustomer8xxxProfileCode(profileCode)) {
+    await scrubLeakedP0003SsoIf8xxx(profileCode);
+    return false;
+  }
+
+  let pulled = await pullSsoBundleFromPeersOrStealth({ selfCode: "E0001", requireFreshData: true }).catch(() => null);
+  if (!pulled?.ok || !pulled.data?.access_token || isJwtExpired(pulled.data)) {
+    pulled = await requestP0003AutoLogin({ profileCode }).catch(() => null);
+  }
+  if (!pulled?.ok) return false;
+  return applyResolvedE0001SsoBundle(pulled);
 }
 
 async function withActiveRuntimeOp(fn) {
@@ -287,11 +345,21 @@ async function clearStaleVaultErrors(schemaOk) {
 }
 
 async function getAuth() {
-  return getLocal(STORAGE_AUTH, null);
+  const raw = await getLocal(STORAGE_AUTH, null);
+  const { plane, changed } = normalizeAuthPlaneOrigin(raw);
+  if (changed && plane) {
+    await chrome.storage.local.set({ [STORAGE_AUTH]: plane }).catch(() => null);
+  }
+  return plane;
 }
 
 async function getIdentity() {
-  return getLocal(STORAGE_IDENTITY, null);
+  const raw = await getLocal(STORAGE_IDENTITY, null);
+  const { plane, changed } = normalizeAuthPlaneOrigin(raw);
+  if (changed && plane) {
+    await chrome.storage.local.set({ [STORAGE_IDENTITY]: plane }).catch(() => null);
+  }
+  return plane;
 }
 
 async function getBindings() {
@@ -304,8 +372,6 @@ const TOOL_TAB_URL_PATTERNS = [
   "http://127.0.0.1:5177/*",
   "https://databox.infi28.com/*",
   "https://*.infi28.com/*",
-  "https://databox.infi.io.vn/*",
-  "https://*.infi.io.vn/*",
   "https://tool-manager-zeta.vercel.app/*",
   "https://*.vercel.app/*",
 ];
@@ -396,7 +462,8 @@ async function pullCloudRoutes(auth, opts = {}) {
   };
 
   const runPull = async () => {
-  let url = `${auth.supabase_url}/rest/v1/rpc/note_cookie_routes_accessible_v2`;
+  const baseUrl = normalizeSupabaseOrigin(auth.supabase_url);
+  let url = `${baseUrl}/rest/v1/rpc/note_cookie_routes_accessible_v2`;
   let source = "rpc:v2";
   let res;
   let text = "";
@@ -404,7 +471,7 @@ async function pullCloudRoutes(auth, opts = {}) {
     res = await withTimeout(
       "pullRoutes-rpc-v2",
       (signal) =>
-        fetch(url, {
+        fetchWithSupabaseMirrorFailover(url, {
           method: "POST",
           headers: userHeaders(auth, { "Content-Type": "application/json" }),
           body: "{}",
@@ -413,12 +480,12 @@ async function pullCloudRoutes(auth, opts = {}) {
     );
     text = await res.text();
     if (!res.ok && /Could not find|schema cache|PGRST202|404/i.test(text)) {
-      url = `${auth.supabase_url}/rest/v1/rpc/note_cookie_routes_accessible`;
+      url = `${baseUrl}/rest/v1/rpc/note_cookie_routes_accessible`;
       source = "rpc:v1";
       res = await withTimeout(
         "pullRoutes-rpc-v1",
         (signal) =>
-          fetch(url, {
+          fetchWithSupabaseMirrorFailover(url, {
             method: "POST",
             headers: userHeaders(auth, { "Content-Type": "application/json" }),
             body: "{}",
@@ -428,20 +495,20 @@ async function pullCloudRoutes(auth, opts = {}) {
       text = await res.text();
     }
     if (!res.ok && /Could not find|schema cache|PGRST202|404/i.test(text)) {
-      url = `${auth.supabase_url}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,source_browser_id,source_label,source_locked_at,updated_at&enabled=eq.true&order=updated_at.desc`;
+      url = `${baseUrl}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,source_browser_id,source_label,source_locked_at,updated_at&enabled=eq.true&order=updated_at.desc`;
       source = "table:current";
       res = await withTimeout(
         "pullRoutes-table-current",
-        (signal) => fetch(url, { headers: userHeaders(auth), signal }),
+        (signal) => fetchWithSupabaseMirrorFailover(url, { headers: userHeaders(auth), signal }),
       );
       text = await res.text();
     }
     if (!res.ok && /source_browser_id|source_label|source_locked_at|schema cache|PGRST/i.test(text)) {
-      url = `${auth.supabase_url}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,updated_at&enabled=eq.true&order=updated_at.desc`;
+      url = `${baseUrl}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,updated_at&enabled=eq.true&order=updated_at.desc`;
       source = "table:legacy";
       res = await withTimeout(
         "pullRoutes-table-legacy",
-        (signal) => fetch(url, { headers: userHeaders(auth), signal }),
+        (signal) => fetchWithSupabaseMirrorFailover(url, { headers: userHeaders(auth), signal }),
       );
       text = await res.text();
     }
@@ -459,10 +526,10 @@ async function pullCloudRoutes(auth, opts = {}) {
 
   let rows = JSON.parse(text);
   if (Array.isArray(rows) && rows.length === 0 && source.startsWith("rpc:")) {
-    const verifyUrl = `${auth.supabase_url}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,source_browser_id,source_label,source_locked_at,updated_at&enabled=eq.true&order=updated_at.desc`;
+    const verifyUrl = `${baseUrl}/rest/v1/cookie_bridge_routes?select=id,user_id,note_id,sync_id,domain,note_title,enabled,source_browser_id,source_label,source_locked_at,updated_at&enabled=eq.true&order=updated_at.desc`;
     const verifyRes = await withTimeout(
       "pullRoutes-table-verify",
-      (signal) => fetch(verifyUrl, { headers: userHeaders(auth), signal }),
+      (signal) => fetchWithSupabaseMirrorFailover(verifyUrl, { headers: userHeaders(auth), signal }),
     );
     const verifyText = await verifyRes.text();
     if (verifyRes.ok) {
@@ -549,19 +616,22 @@ async function storeAuthFromMessage(msg) {
   const jwtFields = relayedAuthUserFields(msg);
   const nextAuth = {
     access_token: msg.access_token,
-    refresh_token: msg.refresh_token,
+    refresh_token: relayOnly ? "" : msg.refresh_token,
     expires_at: msg.expires_at,
-    supabase_url: msg.supabase_url,
+    supabase_url: normalizeSupabaseOrigin(msg.supabase_url),
     supabase_anon_key: msg.supabase_anon_key,
     user_id: msg.user_id ?? prev?.user_id ?? null,
     user_email: msg.user_email ?? prev?.user_email ?? null,
+    ...(relayOnly ? { relayOnly: true } : {}),
     ...jwtFields,
   };
   await chrome.storage.local.set({ [STORAGE_AUTH]: nextAuth });
   e0001SsoLoggedOutExplicitly = false;
-  void getIdentity()
-    .then((idAuth) => pushSsoBundle({ selfCode: "E0001", identity: idAuth, data: nextAuth }))
-    .catch(() => null);
+  if (!relayOnly) {
+    void getIdentity()
+      .then((idAuth) => pushSsoBundle({ selfCode: "E0001", identity: idAuth, data: nextAuth }))
+      .catch(() => null);
+  }
   if (relayOnly) {
     await pullCloudRoutes(nextAuth, { refreshVaultTransport: false }).catch((err) => {
       console.warn("[E0001] pull cloud routes (relay)", err);
@@ -577,12 +647,12 @@ async function storeAuthFromMessage(msg) {
 }
 
 function restUrl(auth, table, query = "") {
-  const base = auth.supabase_url.replace(/\/$/, "");
+  const base = normalizeSupabaseOrigin(auth.supabase_url);
   return `${base}/rest/v1/${table}${query ? `?${query}` : ""}`;
 }
 
 async function restJson(auth, table, query, opts = {}) {
-  const res = await fetch(restUrl(auth, table, query), {
+  const res = await fetchWithSupabaseMirrorFailover(restUrl(auth, table, query), {
     method: opts.method ?? "GET",
     headers: userHeaders(auth, {
       "Content-Type": "application/json",
@@ -1664,6 +1734,43 @@ function scheduleDebouncedSync() {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === "E0001_AUTH_P0003_STATUS") {
+    Promise.all([fetchP0003SsoStatus(), detectE0001ProfileCode()])
+      .then(([p0003, profileCode]) => {
+        sendResponse({
+          ...p0003,
+          blocked8xxx: isCustomer8xxxProfileCode(profileCode),
+          profileCode,
+        });
+      })
+      .catch(() => sendResponse({ ok: false, hasP0003Account: false }));
+    return true;
+  }
+  if (msg?.type === "E0001_AUTH_SIGN_IN_WITH_P0003") {
+    void withActiveRuntimeOp(async () => {
+      const profileCode = await detectE0001ProfileCode();
+      if (isCustomer8xxxProfileCode(profileCode)) {
+        sendResponse({ ok: false, blocked: true, error: "Auto-login is disabled on customer 8xxx profiles." });
+        return;
+      }
+      const bundle = await requestP0003AutoLogin({ profileCode });
+      if (!bundle?.ok || (!bundle.data?.access_token && !bundle.identity?.access_token)) {
+        sendResponse({ ok: false, error: bundle?.error || "Sign in to P0003 Stealth Browser Console first." });
+        return;
+      }
+      await applyResolvedE0001SsoBundle(bundle);
+      void pushSsoBundle({ selfCode: "E0001", identity: bundle.identity, data: bundle.data });
+      const activeUser = bundle.identity || bundle.data || {};
+      sendResponse({
+        ok: true,
+        userEmail: activeUser.user_email_label || activeUser.user_email || bundle.accountEmail || "",
+        userLoginId: activeUser.user_login_id || null,
+        userDisplayLabel: activeUser.user_display_label || activeUser.user_full_name || bundle.accountEmail || "",
+        userId: activeUser.user_id || "",
+      });
+    }).catch((e) => sendResponse({ ok: false, error: formatSyncError(e) }));
+    return true;
+  }
   if (msg?.type === "EXTENSION_SIGN_IN" || msg?.type === "EXTENSION_SIGN_UP") {
     const mode = msg.type === "EXTENSION_SIGN_UP" ? "signup" : "signin";
     void withActiveRuntimeOp(async () => {
@@ -1688,7 +1795,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           STORAGE_LAST_ROUTE_PULL,
         ]);
       }
-      const writes = { [STORAGE_IDENTITY]: identity };
+      const writes = { [STORAGE_IDENTITY]: identity, [STORAGE_E0001_AUTH_ORIGIN]: "manual" };
       if (data) writes[STORAGE_AUTH] = data;
       await chrome.storage.local.set(writes);
       e0001SsoLoggedOutExplicitly = false;
@@ -1797,18 +1904,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg?.type === "STORE_IDENTITY") {
+    const relayOnly = msg.relayOnly === true;
     chrome.storage.local
       .get(STORAGE_IDENTITY)
       .then(({ [STORAGE_IDENTITY]: prev }) => {
         const jwtFields = relayedAuthUserFields(msg);
         return {
           access_token: msg.access_token,
-          refresh_token: msg.refresh_token,
+          refresh_token: relayOnly ? "" : msg.refresh_token,
           expires_at: msg.expires_at,
           supabase_url: msg.supabase_url,
           supabase_anon_key: msg.supabase_anon_key,
           user_id: msg.user_id ?? prev?.user_id ?? null,
           user_email: msg.user_email ?? prev?.user_email ?? null,
+          ...(relayOnly ? { relayOnly: true } : {}),
           ...jwtFields,
         };
       })
@@ -1817,9 +1926,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           [STORAGE_IDENTITY]: nextIdentity,
         });
         e0001SsoLoggedOutExplicitly = false;
-        void getAuth()
-          .then((dtAuth) => pushSsoBundle({ selfCode: "E0001", identity: nextIdentity, data: dtAuth }))
-          .catch(() => null);
+        if (!relayOnly) {
+          void getAuth()
+            .then((dtAuth) => pushSsoBundle({ selfCode: "E0001", identity: nextIdentity, data: dtAuth }))
+            .catch(() => null);
+        }
         await bumpUiTick();
         if (nextIdentity.access_token && (!nextIdentity.user_login_id || !nextIdentity.user_full_name)) {
           void resolveHubUserModalProfile(nextIdentity, null)
@@ -1849,6 +1960,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .remove([
         STORAGE_AUTH,
         STORAGE_IDENTITY,
+        STORAGE_E0001_AUTH_ORIGIN,
         STORAGE_BINDINGS,
         STORAGE_SELECTED_BINDING,
         STORAGE_LAST_SYNC,
@@ -2117,7 +2229,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       ]).then(async ([rawAuthInit, rawIdentityInit, prefs, lastRoutePull, storedBindings, storedStatus, selectedNoteId]) => {
         let rawAuth = rawAuthInit;
         let rawIdentity = rawIdentityInit;
-        if (!rawAuth?.access_token && !rawIdentity?.access_token) {
+        if (
+          (!rawAuth?.access_token || isJwtExpired(rawAuth)) &&
+          (!rawIdentity?.access_token || isJwtExpired(rawIdentity))
+        ) {
           const bootstrapped = await tryBootstrapE0001SsoIfUnsigned();
           if (bootstrapped) {
             [rawAuth, rawIdentity] = await Promise.all([getAuth(), getIdentity()]);
@@ -2529,18 +2644,64 @@ async function checkAndHotReloadFromStealthConsole(force = false) {
 }
 
 void syncE0001TotpClock();
+void getAuth().then((a) => {
+  if (!a?.access_token || isJwtExpired(a)) void tryBootstrapE0001SsoIfUnsigned();
+});
+startStealthAuthSseWatcher({
+  async onAuthEvent(evt) {
+    const profileCode = await detectE0001ProfileCode();
+    if (isCustomer8xxxProfileCode(profileCode)) return;
+    const stored = await chrome.storage.local
+      .get([STORAGE_AUTH, STORAGE_E0001_AUTH_ORIGIN])
+      .catch(() => ({}));
+    const curAuth = stored?.[STORAGE_AUTH] || null;
+    const authOrigin = String(stored?.[STORAGE_E0001_AUTH_ORIGIN] || "").trim();
+    const curEmail = String(curAuth?.user_email || curAuth?.user_email_label || "").trim().toLowerCase();
+    const nextEmail = String(evt?.accountEmail || "").trim().toLowerCase();
+
+    if (evt?.signedIn === false) {
+      if (authOrigin === "p0003" && curAuth?.access_token) {
+        await chrome.storage.local.remove([
+          STORAGE_AUTH,
+          STORAGE_IDENTITY,
+          STORAGE_E0001_AUTH_ORIGIN,
+          STORAGE_BINDINGS,
+          STORAGE_SELECTED_BINDING,
+          STORAGE_LAST_SYNC,
+          STORAGE_LAST_ROUTE_PULL,
+        ]);
+        await stopVaultRealtime();
+        await bumpUiTick();
+      }
+      return;
+    }
+
+    if (evt?.signedIn === true && nextEmail) {
+      const tokenInvalid = !curAuth?.access_token || isJwtExpired(curAuth);
+      const shouldSwitchP0003Account = authOrigin !== "manual" && curEmail && curEmail !== nextEmail;
+      const shouldBootUnsigned = tokenInvalid && !e0001SsoLoggedOutExplicitly;
+      if (!shouldSwitchP0003Account && !shouldBootUnsigned) return;
+      const bundle = await requestP0003AutoLogin({ profileCode, accountEmail: nextEmail }).catch(() => null);
+      if (bundle?.ok) {
+        await applyResolvedE0001SsoBundle(bundle);
+      }
+    }
+  },
+});
 registerSsoExternalListener({
   selfCode: "E0001",
   async readCurrentBundle() {
     const [identity, data] = await Promise.all([getIdentity(), getAuth()]);
     return { identity, data };
   },
-  async applyIncomingBundle({ identity, data }) {
+  async applyIncomingBundle({ identity, data, source }) {
     e0001SsoLoggedOutExplicitly = false;
     const writes = {};
     if (identity?.access_token) writes[STORAGE_IDENTITY] = identity;
     if (data?.access_token) writes[STORAGE_AUTH] = data;
     if (!Object.keys(writes).length) return;
+    if (source === "P0003") writes[STORAGE_E0001_AUTH_ORIGIN] = "p0003";
+    else writes[STORAGE_E0001_AUTH_ORIGIN] = "peer";
     await chrome.storage.local.set(writes);
     routePullLastAt = 0;
     routePullLastResult = null;
@@ -2577,6 +2738,11 @@ chrome.runtime.onInstalled.addListener(async () => {
   await purgeLegacyExtensionData();
   await clearLegacyRouteAlarms();
   await syncE0001TotpClock(true);
+  await detectE0001ProfileCode({ force: true });
+  const a = await getAuth().catch(() => null);
+  if (!a?.access_token || isJwtExpired(a)) {
+    await tryBootstrapE0001SsoIfUnsigned({ force: true }).catch(() => false);
+  }
   await refreshVaultTransport();
 });
 
@@ -2584,6 +2750,11 @@ chrome.runtime.onStartup.addListener(async () => {
   await purgeLegacyExtensionData();
   await clearLegacyRouteAlarms();
   await syncE0001TotpClock(true);
+  await detectE0001ProfileCode({ force: true });
+  const a = await getAuth().catch(() => null);
+  if (!a?.access_token || isJwtExpired(a)) {
+    await tryBootstrapE0001SsoIfUnsigned({ force: true }).catch(() => false);
+  }
   setTimeout(() => {
     void checkAndHotReloadFromStealthConsole(true);
   }, 3_500);

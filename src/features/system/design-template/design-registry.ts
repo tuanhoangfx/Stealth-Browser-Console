@@ -5,14 +5,7 @@ export type ActiveDesignFeature = {
   project: string;
 };
 
-export const ACTIVE_DESIGN_FEATURES: ActiveDesignFeature[] = [
-  {
-    id: "mobile-farm-realtime-v2",
-    title: "Mobile Farm Realtime Wall",
-    subtitle: "5 layout directions (V1–V5) · clean live screens, realtime telemetry & zero-scroll ops",
-    project: "P0003-Stealth-Browser-Console",
-  },
-];
+export const ACTIVE_DESIGN_FEATURES: ActiveDesignFeature[] = [];
 
 /**
  * Active design reviews in System → Design.
@@ -23,8 +16,8 @@ export const ACTIVE_DESIGN_COUNT = ACTIVE_DESIGN_FEATURES.length;
 /** Locked 2026-11-28 — Sidebar Collapse Icon Design V1 Panel Dock Frame + HubTooltip SSOT (packages/hub-ui HubSidebarCollapseGlyph). */
 export const SIDEBAR_COLLAPSE_ICON_DESIGN_LOCK = "V1" as const;
 
-/** Locked 2026-11-22 — Mobile Farm 5-Device Split-Dock Console (V1 · All 5 live Wi-Fi phones + Cooldown Burst + Carrier Kaizen). */
-export const MOBILE_FARM_FIVE_DEVICE_DESIGN_LOCK = "V1" as const;
+/** Locked 2026-12-30 — Mobile Farm V2 Focus Spotlight + 2×2 Live Filmstrip (promotes selected node to Hero + Live Control). */
+export const MOBILE_FARM_FIVE_DEVICE_DESIGN_LOCK = "V2" as const;
 
 /** Locked 2026-11-10 — Run History Design H1 (V1) Audit Trail & Session Summary (Before → After + Duration). */
 export const RUN_HISTORY_DESIGN_LOCK = "V1" as const;

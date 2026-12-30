@@ -27,6 +27,7 @@ const {
   resolveVaultConfig,
   resolveScopedVaultUserId,
 } = require("./twofa-vault-bridge.cjs");
+const vaultUserScope = require("./vault-user-scope.cjs");
 
 // Hot-reload propagation: when api-routes.cjs evicts stealth-multiplatform-sync.cjs from require.cache,
 // also evict ./multiplatform-sync/*.cjs sub-modules so fresh code loads coherently.
@@ -420,10 +421,12 @@ async function syncProfilePlatformsToP0020IfChanged({
     "Content-Type": "application/json",
   };
 
+  const isDevScope =
+    typeof vaultUserScope.isVaultDevScope === "function" ? Boolean(vaultUserScope.isVaultDevScope()) : false;
   const variants = [...new Set([code, String(Number(code))])];
   const inClause = variants.map((v) => `"${v}"`).join(",");
   const selectCols =
-    "id,service,account,browser,status,stealth_status,password,mail_youtube_api_v3,mail_cloud,note,log_tip_message,plan_package,quota_status,quota_enrolled_at,quota_snapshot,stealth_snapshot,stealth_cookies,created_at,service_uid,fb_display_name,fb_country,mail_state,mail_create_date,tt_username,tt_country";
+    "id,user_id,service,account,browser,status,stealth_status,password,mail_youtube_api_v3,mail_cloud,note,log_tip_message,plan_package,quota_status,quota_enrolled_at,quota_snapshot,stealth_snapshot,stealth_cookies,created_at,service_uid,fb_display_name,fb_country,mail_state,mail_create_date,tt_username,tt_country";
   const queryUrl = `${cfg.url}/rest/v1/twofa_accounts?select=${selectCols}&user_id=eq.${encodeURIComponent(userId)}&deleted_at=is.null&browser=in.(${encodeURIComponent(inClause)})&limit=100`;
 
   let rows = [];
@@ -462,80 +465,19 @@ async function syncProfilePlatformsToP0020IfChanged({
         String(c.value || "").trim().length > 5 &&
         String(c.value || "").trim() !== "disk_verified_sqlite",
     );
-  if (
-    liveFbHasPlaintextXs &&
-    !rows.some(
-      (r) =>
-        String(r?.service || "").trim().toLowerCase() === "facebook" &&
-        String(r?.account || "").trim() === liveFbCUser,
-    )
-  ) {
-    try {
-      const fbUidUrl = `${cfg.url}/rest/v1/twofa_accounts?select=${selectCols}&user_id=eq.${encodeURIComponent(userId)}&deleted_at=is.null&service=ilike.facebook&account=eq.${encodeURIComponent(liveFbCUser)}&limit=5`;
-      const fbRes = await fetch(fbUidUrl, { headers, signal: AbortSignal.timeout(6000) });
-      if (fbRes.ok) {
-        const fbRows = await fbRes.json();
-        if (Array.isArray(fbRows) && fbRows.length > 0) {
-          const existingIds = new Set(rows.map((r) => r.id));
-          let verifiedLiveFbForRebind = null;
-          for (const fr of fbRows) {
-            if (!fr || !fr.id || existingIds.has(fr.id)) continue;
-            const curBrowser = String(fr.browser || "").trim();
-            if (!curBrowser || curBrowser.padStart(4, "0") === code) {
-              rows.push(fr);
-              existingIds.add(fr.id);
-            } else if (
-              !/^[89]\d{3}$/.test(code) &&
-              !/^8\d{3}$/.test(curBrowser.padStart(4, "0")) &&
-              String(fr.stealth_status || "").toLowerCase() !== "logged_in" &&
-              String(fr?.stealth_snapshot?.status || "").toLowerCase() !== "logged_in"
-            ) {
-              if (verifiedLiveFbForRebind === null) {
-                const fbHttp = await verifyFacebookCookiesLiveViaHttp(pairs, 5000).catch(() => null);
-                verifiedLiveFbForRebind = Boolean(fbHttp?.loggedIn);
-              }
-              if (verifiedLiveFbForRebind) {
-                fr._autoRebindToProfileCode = code;
-                rows.push(fr);
-                existingIds.add(fr.id);
-              }
-            }
-          }
-        } else if (Array.isArray(fbRows) && fbRows.length === 0 && !/^[89]\d{3}$/.test(code)) {
-          const fbHttp = await verifyFacebookCookiesLiveViaHttp(pairs, 5000).catch(() => null);
-          if (fbHttp?.loggedIn) {
-            const createRes = await fetch(`${cfg.url}/rest/v1/twofa_accounts?select=${selectCols}`, {
-              method: "POST",
-              headers: {
-                ...headers,
-                "Content-Type": "application/json",
-                Prefer: "return=representation",
-              },
-              body: JSON.stringify({
-                user_id: userId,
-                service: "Facebook",
-                account: liveFbCUser,
-                service_uid: liveFbCUser,
-                browser: code,
-                ownership: "usable",
-                status: "active",
-              }),
-              signal: AbortSignal.timeout(6000),
-            }).catch(() => null);
-            if (createRes?.ok) {
-              const createdRows = await createRes.json().catch(() => null);
-              const created = Array.isArray(createdRows) && createdRows[0] ? createdRows[0] : null;
-              if (created?.id) {
-                rows.push(created);
-              }
-            }
-          }
-        }
-      }
-    } catch {
-      /* ignore transient fetch error */
-    }
-  }
+  await resolveAndDedupeFacebookRowsForProfileSync({
+    rows,
+    cfg,
+    headers,
+    selectCols,
+    userId,
+    code,
+    inClause,
+    liveFbCUser,
+    liveFbHasPlaintextXs,
+    isDevScope,
+    pairs,
+  });
 
   const hasAnyPlaintextPrimaryPlatformCookie =
     Array.isArray(pairs) &&
@@ -1789,8 +1731,9 @@ async function syncProfilePlatformsToP0020IfChanged({
       if (shouldSkipStaleNotLoggedInPatch) {
         continue;
       }
+      const effectivePatchUserId = String(row?.user_id || userId).trim();
       const patchRes = await fetch(
-        `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&user_id=eq.${encodeURIComponent(userId)}&select=status,browser,stealth_snapshot,stealth_checked_at,note`,
+        `${cfg.url}/rest/v1/twofa_accounts?id=eq.${encodeURIComponent(row.id)}&user_id=eq.${encodeURIComponent(effectivePatchUserId)}&select=status,browser,stealth_snapshot,stealth_checked_at,note`,
         {
           method: "PATCH",
           headers: { ...headers, Prefer: "return=representation" },
@@ -2132,6 +2075,131 @@ function shouldSkipStealthP0020Patch(
   return true;
 }
 
+/**
+ * Resolves existing Facebook `twofa_accounts` rows for a profile without inserting cross-`user_id` duplicates
+ * under workspace dev-scope, while preserving strict tenant isolation when `isDevScope` is false.
+ */
+async function resolveAndDedupeFacebookRowsForProfileSync({
+  rows,
+  cfg,
+  headers,
+  selectCols,
+  userId,
+  code,
+  inClause,
+  liveFbCUser,
+  liveFbHasPlaintextXs,
+  isDevScope,
+  pairs,
+  fetchFn = fetch,
+  verifyFbFn = verifyFacebookCookiesLiveViaHttp,
+}) {
+  const existingIds = new Set(rows.map((r) => r?.id).filter(Boolean));
+  const mergeUnique = (candidates) => {
+    for (const candidate of candidates) {
+      if (candidate?.id && !existingIds.has(candidate.id)) {
+        rows.push(candidate);
+        existingIds.add(candidate.id);
+      }
+    }
+  };
+  const fetchJsonRows = async (url, timeoutMs = 5000) => {
+    const r = await fetchFn(url, { headers, signal: AbortSignal.timeout(timeoutMs) }).catch(() => null);
+    if (!r?.ok) return null;
+    const data = await r.json().catch(() => null);
+    return Array.isArray(data) ? data : null;
+  };
+
+  if (
+    isDevScope &&
+    !rows.some((r) => String(r?.service || "").trim().toLowerCase() === "facebook")
+  ) {
+    const devBrowserFbUrl = `${cfg.url}/rest/v1/twofa_accounts?select=${selectCols}&deleted_at=is.null&service=ilike.facebook&browser=in.(${encodeURIComponent(inClause)})&limit=10`;
+    const devFbRows = await fetchJsonRows(devBrowserFbUrl).catch(() => null);
+    if (devFbRows?.length) mergeUnique(devFbRows);
+  }
+
+  const matchesLiveFbIdentity = (r) =>
+    String(r?.service || "").trim().toLowerCase() === "facebook" &&
+    (String(r?.account || "").trim() === liveFbCUser || String(r?.service_uid || "").trim() === liveFbCUser);
+  if (!liveFbHasPlaintextXs || rows.some(matchesLiveFbIdentity)) {
+    return { created: false, matchedCount: rows.filter(matchesLiveFbIdentity).length };
+  }
+
+  try {
+    const fbOr = `or=(account.eq.${encodeURIComponent(liveFbCUser)},service_uid.eq.${encodeURIComponent(liveFbCUser)})`;
+    const devUnscopedFbUrl = `${cfg.url}/rest/v1/twofa_accounts?select=${selectCols}&deleted_at=is.null&service=ilike.facebook&or=(browser.in.(${encodeURIComponent(inClause)}),account.eq.${encodeURIComponent(liveFbCUser)},service_uid.eq.${encodeURIComponent(liveFbCUser)})&limit=10`;
+    const fbUidUrl = `${cfg.url}/rest/v1/twofa_accounts?select=${selectCols}&user_id=eq.${encodeURIComponent(userId)}&deleted_at=is.null&service=ilike.facebook&${fbOr}&limit=5`;
+    let fbRows = await fetchJsonRows(fbUidUrl, 6000);
+    if (fbRows === null) return { created: false, matchedCount: 0 };
+    if (isDevScope && fbRows.length === 0) {
+      const devRows = await fetchJsonRows(devUnscopedFbUrl, 5000);
+      if (devRows?.length) fbRows = devRows;
+    }
+
+    if (fbRows.length > 0) {
+      let verifiedLiveFbForRebind = null;
+      for (const fr of fbRows) {
+        if (!fr?.id || existingIds.has(fr.id)) continue;
+        const curBrowser = String(fr.browser || "").trim();
+        if (!curBrowser || curBrowser.padStart(4, "0") === code) {
+          mergeUnique([fr]);
+        } else if (
+          !/^[89]\d{3}$/.test(code) &&
+          !/^8\d{3}$/.test(curBrowser.padStart(4, "0")) &&
+          String(fr.stealth_status || "").toLowerCase() !== "logged_in" &&
+          String(fr?.stealth_snapshot?.status || "").toLowerCase() !== "logged_in"
+        ) {
+          if (verifiedLiveFbForRebind === null) {
+            const fbHttp = await verifyFbFn(pairs, 5000).catch(() => null);
+            verifiedLiveFbForRebind = Boolean(fbHttp?.loggedIn);
+          }
+          if (verifiedLiveFbForRebind) {
+            fr._autoRebindToProfileCode = code;
+            mergeUnique([fr]);
+          }
+        }
+      }
+      return { created: false, matchedCount: rows.filter(matchesLiveFbIdentity).length };
+    }
+
+    if (!/^[89]\d{3}$/.test(code)) {
+      const fbHttp = await verifyFbFn(pairs, 5000).catch(() => null);
+      if (fbHttp?.loggedIn) {
+        const createRes = await fetchFn(`${cfg.url}/rest/v1/twofa_accounts?select=${selectCols}`, {
+          method: "POST",
+          headers: {
+            ...headers,
+            "Content-Type": "application/json",
+            Prefer: "return=representation",
+          },
+          body: JSON.stringify({
+            user_id: userId,
+            service: "Facebook",
+            account: liveFbCUser,
+            service_uid: liveFbCUser,
+            browser: code,
+            ownership: "usable",
+            status: "active",
+          }),
+          signal: AbortSignal.timeout(6000),
+        }).catch(() => null);
+        if (createRes?.ok) {
+          const createdRows = await createRes.json().catch(() => null);
+          const created = Array.isArray(createdRows) && createdRows[0] ? createdRows[0] : null;
+          if (created?.id) {
+            mergeUnique([created]);
+            return { created: true, matchedCount: 1 };
+          }
+        }
+      }
+    }
+  } catch {
+    /* ignore transient fetch error */
+  }
+  return { created: false, matchedCount: rows.filter(matchesLiveFbIdentity).length };
+}
+
 module.exports = {
   buildProfileMicrosoftAliasEmails,
   buildMailCookieTelemetryMetadata,
@@ -2202,6 +2270,7 @@ module.exports = {
   startStaleRunningP0020Healer,
   hydrateProfileCookiesFromP0020Vault,
   shouldSkipStealthP0020Patch,
+  resolveAndDedupeFacebookRowsForProfileSync,
   onStealthLiveSyncEvent,
   emitStealthLiveSyncEvent,
 };

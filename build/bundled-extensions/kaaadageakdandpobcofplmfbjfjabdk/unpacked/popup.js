@@ -17,7 +17,12 @@ import {
   listAllCookieSitesForDirectory,
 } from "./site-cookie-cleaner.js";
 import { bindingRoleInfo as resolveBindingRoleInfo } from "./route-access.js";
-import { bindingRouteKey } from "./vault-api.js";
+import {
+  bindingRouteKey,
+  fetchLiveTelemetryAccessible,
+  pollRouteLiveTelemetryChange,
+  requestRoutesReprobe,
+} from "./vault-api.js";
 import {
   bindHubWorkspaceUserModal,
   closeHubWorkspaceUserModal,
@@ -277,6 +282,8 @@ const ICONS = {
   shield: '<svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6l-7-3Z"/></svg>',
   status: '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
   sync: '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15.5-6.2L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.2L21 16"/><path d="M21 21v-5h-5"/></svg>',
+  radio:
+    '<svg viewBox="0 0 24 24"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1"/></svg>',
   user: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>',
   userPlus:
     '<svg viewBox="0 0 24 24"><circle cx="10" cy="8" r="4"/><path d="M2 21a8 8 0 0 1 13-6"/><path d="M19 8v6"/><path d="M16 11h6"/></svg>',
@@ -1373,6 +1380,48 @@ function dismissLoginModal() {
   done?.(false);
 }
 
+function ensureE0001PopupP0003SsoBar(p0003Status) {
+  const modal = document.getElementById("extension-login-modal");
+  if (!modal) return;
+  const card = modal.querySelector(".hub-auth-card") || modal.firstElementChild;
+  if (!card) return;
+  let bar = document.getElementById("e0001-popup-p0003-sso-bar");
+  const show = Boolean(p0003Status?.hasP0003Account && !p0003Status?.blocked8xxx);
+  if (!show) {
+    if (bar) bar.hidden = true;
+    return;
+  }
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "e0001-popup-p0003-sso-bar";
+    bar.style.cssText =
+      "margin-top:10px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.16);display:flex;flex-direction:column;gap:6px;";
+    bar.innerHTML =
+      '<button type="button" id="e0001-popup-p0003-sso-btn" style="width:100%;height:34px;border-radius:8px;border:1px solid rgba(99,102,241,0.45);background:rgba(99,102,241,0.16);color:#c7d2fe;font-size:12px;font-weight:600;cursor:pointer;"></button>';
+    card.appendChild(bar);
+    const btn = document.getElementById("e0001-popup-p0003-sso-btn");
+    btn?.addEventListener("click", () => {
+      if (loginInFlight) return;
+      setLoginBusy(true, "Signing in from P0003…");
+      chrome.runtime.sendMessage({ type: "E0001_AUTH_SIGN_IN_WITH_P0003" }, (res) => {
+        const err = chrome.runtime.lastError;
+        if (err || !res?.ok) {
+          setLoginBusy(false);
+          showLoginMessage(err?.message || res?.error || "Could not sign in with P0003 account.");
+          return;
+        }
+        completeLoginSuccess(res, res.userLoginId || res.userEmail || "P0003");
+      });
+    });
+  }
+  bar.hidden = false;
+  const btn = document.getElementById("e0001-popup-p0003-sso-btn");
+  if (btn) {
+    const label = p0003Status.displayLabel || p0003Status.accountEmail || "P0003";
+    btn.textContent = `Continue with P0003 (${label})`;
+  }
+}
+
 function showLoginModal() {
   return new Promise((resolve) => {
     if (!extensionLoginModal) {
@@ -1391,6 +1440,11 @@ function showLoginModal() {
     syncAuthGateModalUi();
     authGateController?.open();
     appShellEl?.classList.add("shell--auth-locked");
+    chrome.runtime.sendMessage({ type: "E0001_AUTH_P0003_STATUS" }, (p0003) => {
+      if (!chrome.runtime.lastError && p0003) {
+        ensureE0001PopupP0003SsoBar(p0003);
+      }
+    });
     const bannerSeq = ++loginBannerProbeSeq;
     void probeExtensionMaintenanceBanner()
       .then((status) => {
@@ -2121,6 +2175,130 @@ function runSyncNowForBinding(binding) {
       sendSync(0);
     });
   });
+}
+
+let lastLiveTelemetryByNoteId = {};
+const reprobeStateByNoteId = new Map();
+const reprobeClearTimers = new Map();
+
+function normalizeNoteKey(noteId) {
+  return String(noteId || "").trim().toLowerCase();
+}
+
+function formatLiveTelemetrySummary(row) {
+  if (!row) return "";
+  const parts = [row.live ? "Live" : "Expired"];
+  if (row.planType) parts.push(row.planType);
+  if (typeof row.credits === "number" && Number.isFinite(row.credits)) {
+    parts.push(`${row.credits} credits`);
+  }
+  if (!row.live && row.reason) parts.push(row.reason);
+  return parts.join(" · ");
+}
+
+function setReprobeRouteState(noteKey, state) {
+  if (!noteKey) return;
+  const existingTimer = reprobeClearTimers.get(noteKey);
+  if (existingTimer) {
+    window.clearTimeout(existingTimer);
+    reprobeClearTimers.delete(noteKey);
+  }
+  if (!state) {
+    reprobeStateByNoteId.delete(noteKey);
+  } else {
+    reprobeStateByNoteId.set(noteKey, state);
+  }
+  if (lastBindings?.length) {
+    renderBindingsTable(lastBindings, lastBindingStatus, lastVaultOnServer);
+  }
+}
+
+async function runReprobeForBinding(binding) {
+  const noteKey = normalizeNoteKey(binding?.noteId);
+  if (!noteKey) {
+    showToast("Route note ID missing.", "warn");
+    return;
+  }
+  const activeState = reprobeStateByNoteId.get(noteKey);
+  if (activeState && (activeState.phase === "queuing" || activeState.phase === "probing")) {
+    return;
+  }
+  const ready = await ensureSessionOrLogin();
+  if (!ready) return;
+
+  const label = binding.noteTitle || binding.domain || "route";
+  setReprobeRouteState(noteKey, {
+    phase: "queuing",
+    label: "Queuing",
+    title: `Queuing live re-probe for ${label}...`,
+  });
+
+  try {
+    const { auth } = await readDirectPopupAuth();
+    let baselineVerifiedAt = lastLiveTelemetryByNoteId[noteKey]?.verifiedAt ?? null;
+    if (!baselineVerifiedAt) {
+      try {
+        const snap = await fetchLiveTelemetryAccessible(auth, [noteKey]);
+        const existing = snap.byNoteId?.[noteKey] || null;
+        if (existing) {
+          lastLiveTelemetryByNoteId[noteKey] = existing;
+          baselineVerifiedAt = existing.verifiedAt || null;
+        }
+      } catch {
+        // Proceed without baseline if telemetry snapshot fails.
+      }
+    }
+
+    const res = await requestRoutesReprobe(auth, [
+      { noteId: binding.noteId, domain: binding.domain },
+    ]);
+    setReprobeRouteState(noteKey, {
+      phase: "probing",
+      label: "Probing",
+      title: `Waiting for live session & quota update (${label})...`,
+    });
+    if (res.queued > 0) {
+      showToast(`Queued live re-probe for ${label}...`, "info", 3500);
+      pushTabActivity(`Re-probe queued ${label}`);
+    } else {
+      showToast(`Re-probe already pending for ${label}, polling status...`, "info", 3500);
+    }
+
+    const pollRes = await pollRouteLiveTelemetryChange(auth, noteKey, {
+      baselineVerifiedAt,
+      timeoutMs: 18000,
+      intervalMs: 1500,
+    });
+    if (pollRes.updated && pollRes.telemetry) {
+      const telemetry = pollRes.telemetry;
+      lastLiveTelemetryByNoteId[noteKey] = telemetry;
+      const summary = formatLiveTelemetrySummary(telemetry);
+      setReprobeRouteState(noteKey, {
+        phase: telemetry.live ? "live" : "expired",
+        label: telemetry.live ? "Live" : "Expired",
+        title: `${summary}${telemetry.verifiedAt ? ` (${telemetry.verifiedAt})` : ""}`,
+        verifiedAt: telemetry.verifiedAt || null,
+      });
+      showToast(`${label}: ${summary}`, telemetry.live ? "success" : "warn", 5500);
+      pushTabActivity(`Re-probe ${label}: ${summary}`);
+      refresh(null, { light: true });
+      const clearTimer = window.setTimeout(() => {
+        if (reprobeStateByNoteId.get(noteKey)?.verifiedAt === (telemetry.verifiedAt || null)) {
+          setReprobeRouteState(noteKey, null);
+        }
+      }, 5000);
+      reprobeClearTimers.set(noteKey, clearTimer);
+    } else {
+      setReprobeRouteState(noteKey, null);
+      showToast(`Re-probe queued for ${label}; check P0020 or refresh shortly.`, "info", 4500);
+      refresh(null, { light: true });
+    }
+  } catch (err) {
+    setReprobeRouteState(noteKey, null);
+    const msg = formatSyncError(err);
+    showToast(msg || "Failed to queue live re-probe.", "error", 7000);
+    pushTabActivity(`Re-probe failed: ${msg || "unknown"}`);
+  }
 }
 
 function sendRuntimeMessageAsync(payload) {
@@ -3382,7 +3560,34 @@ function renderBindingsTable(bindings, bindingStatus, vaultOnServer) {
     const key = bindingKey(b);
     const st = readRouteStatus(bindingStatus, b);
     const isSelected = Boolean(b.noteId && selectedNoteIds.has(b.noteId));
-    const statusDisplay = resolveExtensionRouteStatusDisplay(st);
+    const reprobeEntry = b.noteId ? reprobeStateByNoteId.get(normalizeNoteKey(b.noteId)) : null;
+    let statusDisplay = resolveExtensionRouteStatusDisplay(st);
+    if (reprobeEntry) {
+      if (reprobeEntry.phase === "queuing" || reprobeEntry.phase === "probing") {
+        statusDisplay = {
+          label: reprobeEntry.label,
+          tone: "pending",
+          icon: "loader",
+          title: reprobeEntry.title,
+        };
+      } else if (reprobeEntry.phase === "live") {
+        statusDisplay = {
+          label: "Live",
+          tone: "ok",
+          icon: "check",
+          title: reprobeEntry.title,
+        };
+      } else if (reprobeEntry.phase === "expired") {
+        statusDisplay = {
+          label: "Expired",
+          tone: "error",
+          icon: "alertTriangle",
+          title: reprobeEntry.title,
+        };
+      }
+    }
+    const isReprobing =
+      reprobeEntry?.phase === "queuing" || reprobeEntry?.phase === "probing";
     const noteLabel = b.noteTitle?.trim() || (b.noteId ? `${b.noteId.slice(0, 8)}…` : "—");
     const host = b.domain.replace(/^\./, "");
     const vaultProbe = vaultOnServer?.[key] ?? vaultOnServer?.[b.syncId] ?? {};
@@ -3427,6 +3632,19 @@ function renderBindingsTable(bindings, bindingStatus, vaultOnServer) {
         iconName: "download",
         label: "Load",
         onClick: () => runApplyVaultForBinding(b),
+      },
+      {
+        key: "reprobe",
+        className: `route-action route-reprobe${isReprobing ? " is-probing" : ""}`,
+        iconName: isReprobing ? "loader" : "radio",
+        label: "",
+        disabled: !b.noteId || isReprobing,
+        title: isReprobing
+          ? reprobeEntry.title
+          : b.noteId
+            ? "Re-probe live session & quota"
+            : "Missing note ID",
+        onClick: () => void runReprobeForBinding(b),
       },
     ];
     if (roleInfo.ownsRoute && b.noteId) {

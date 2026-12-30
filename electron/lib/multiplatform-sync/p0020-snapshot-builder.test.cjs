@@ -1470,3 +1470,69 @@ test("shouldPreserveChallengedState protects Muse CCV checkpoint and Hacked Appe
     true,
   );
 });
+
+test("resolveAndDedupeFacebookRowsForProfileSync reuses existing cross-user_id Facebook row in dev scope and prevents duplicate POST", async () => {
+  const { resolveAndDedupeFacebookRowsForProfileSync } = require("../stealth-multiplatform-sync.cjs");
+  const methods = [];
+  const canonicalRow = {
+    id: "584637e0-4726-4391-b69c-ec5a43474174",
+    user_id: "1011b7b2-fead-4458-9d1d-eed51f7c53e0",
+    service: "Facebook",
+    account: "100022112238274",
+    browser: "2385",
+    status: "active",
+  };
+  const mockFetch = async (url, init = {}) => {
+    const method = String(init.method || "GET").toUpperCase();
+    methods.push(`${method}:${url}`);
+    if (method === "GET" && String(url).includes("user_id=eq.")) {
+      return { ok: true, status: 200, json: async () => [] };
+    }
+    if (method === "GET") {
+      return { ok: true, status: 200, json: async () => [canonicalRow] };
+    }
+    return { ok: false, status: 500, json: async () => ({}) };
+  };
+
+  // Dev scope attaches the existing row instead of POSTing a duplicate
+  const devRows = [];
+  const devRes = await resolveAndDedupeFacebookRowsForProfileSync({
+    rows: devRows,
+    cfg: { url: "https://example.invalid" },
+    headers: {},
+    selectCols: "id,user_id,service,account,browser,status",
+    userId: "a11815e4-e5e7-49c6-872b-b083c6a987a8",
+    code: "2385",
+    inClause: '"2385"',
+    liveFbCUser: "100022112238274",
+    liveFbHasPlaintextXs: true,
+    isDevScope: true,
+    pairs: [],
+    fetchFn: mockFetch,
+    verifyFbFn: async () => ({ loggedIn: true }),
+  });
+  assert.equal(devRes.created, false);
+  assert.equal(devRows.length, 1);
+  assert.equal(devRows[0].id, canonicalRow.id);
+  assert.equal(methods.some((m) => m.startsWith("POST:")), false);
+
+  // Strict non-dev tenant scope never peeks across other user_ids
+  const strictRows = [];
+  const strictRes = await resolveAndDedupeFacebookRowsForProfileSync({
+    rows: strictRows,
+    cfg: { url: "https://example.invalid" },
+    headers: {},
+    selectCols: "id,user_id,service,account,browser,status",
+    userId: "tenant-user-id",
+    code: "2385",
+    inClause: '"2385"',
+    liveFbCUser: "100022112238274",
+    liveFbHasPlaintextXs: true,
+    isDevScope: false,
+    pairs: [],
+    fetchFn: mockFetch,
+    verifyFbFn: async () => ({ loggedIn: false }),
+  });
+  assert.equal(strictRes.created, false);
+  assert.equal(strictRows.length, 0);
+});

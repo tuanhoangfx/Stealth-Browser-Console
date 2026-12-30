@@ -1,10 +1,12 @@
 import { parseApiErrorBody, rpcHeaders, userHeaders } from "./auth-session.js";
+import { fetchWithSupabaseMirrorFailover, normalizeSupabaseOrigin } from "./supabase-mirror-failover.js";
 import { canUseVault, decryptVault, decryptVaultPayload, encryptVault, vaultPassphrase } from "./vault-crypto.js";
 import {
   extraSetHostsForCookieHost,
   isFacebookDomain,
   isGoogleDomain,
   isGoogleOsidAppDomain,
+  isKalodataDomain,
   summarizeGoogleCookieNames,
 } from "./domain-routes.js";
 import { hasNonEmptyAuthStorage } from "./site-auth-storage.js";
@@ -103,8 +105,9 @@ export async function rpcVaultUpsert(auth, binding, encrypted, browserId, update
     p_has_facebook_login: metadata.hasFacebookLogin === true,
     p_key_names: Array.isArray(metadata.keyNames) ? metadata.keyNames : [],
   };
-  const permissionUrl = `${auth.supabase_url}/rest/v1/rpc/note_vault_upsert_v3`;
-  const permissionRes = await fetch(permissionUrl, {
+  const baseUrl = normalizeSupabaseOrigin(auth.supabase_url);
+  const permissionUrl = `${baseUrl}/rest/v1/rpc/note_vault_upsert_v3`;
+  const permissionRes = await fetchWithSupabaseMirrorFailover(permissionUrl, {
     method: "POST",
     headers: userHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(versionedBody),
@@ -120,8 +123,8 @@ export async function rpcVaultUpsert(auth, binding, encrypted, browserId, update
     throw new Error(`vault upsert v3 ${permissionRes.status}: ${parseApiErrorBody(permissionText)}`);
   }
 
-  const versionedUrl = `${auth.supabase_url}/rest/v1/rpc/note_vault_upsert_v2`;
-  const versionedRes = await fetch(versionedUrl, {
+  const versionedUrl = `${baseUrl}/rest/v1/rpc/note_vault_upsert_v2`;
+  const versionedRes = await fetchWithSupabaseMirrorFailover(versionedUrl, {
     method: "POST",
     headers: rpcHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(versionedBody),
@@ -137,8 +140,8 @@ export async function rpcVaultUpsert(auth, binding, encrypted, browserId, update
     throw new Error(`vault upsert v2 ${versionedRes.status}: ${parseApiErrorBody(versionedText)}`);
   }
 
-  const url = `${auth.supabase_url}/rest/v1/rpc/note_vault_upsert`;
-  const res = await fetch(url, {
+  const url = `${baseUrl}/rest/v1/rpc/note_vault_upsert`;
+  const res = await fetchWithSupabaseMirrorFailover(url, {
     method: "POST",
     headers: rpcHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(body),
@@ -158,8 +161,9 @@ export async function rpcVaultFetch(auth, binding) {
     p_domain: binding.domain,
     p_pass: vaultPassphrase(binding) || null,
   };
-  const permissionUrl = `${auth.supabase_url}/rest/v1/rpc/note_vault_fetch_v3`;
-  const permissionRes = await fetch(permissionUrl, {
+  const baseUrl = normalizeSupabaseOrigin(auth.supabase_url);
+  const permissionUrl = `${baseUrl}/rest/v1/rpc/note_vault_fetch_v3`;
+  const permissionRes = await fetchWithSupabaseMirrorFailover(permissionUrl, {
     method: "POST",
     headers: userHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(body),
@@ -170,8 +174,8 @@ export async function rpcVaultFetch(auth, binding) {
     throw new Error(`vault fetch v3 ${permissionRes.status}: ${parseApiErrorBody(permissionText)}`);
   }
 
-  const versionedUrl = `${auth.supabase_url}/rest/v1/rpc/note_vault_fetch_v2`;
-  const versionedRes = await fetch(versionedUrl, {
+  const versionedUrl = `${baseUrl}/rest/v1/rpc/note_vault_fetch_v2`;
+  const versionedRes = await fetchWithSupabaseMirrorFailover(versionedUrl, {
     method: "POST",
     headers: rpcHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(body),
@@ -182,8 +186,8 @@ export async function rpcVaultFetch(auth, binding) {
     throw new Error(`vault fetch v2 ${versionedRes.status}: ${parseApiErrorBody(versionedText)}`);
   }
 
-  const url = `${auth.supabase_url}/rest/v1/rpc/note_vault_fetch`;
-  const res = await fetch(url, {
+  const url = `${baseUrl}/rest/v1/rpc/note_vault_fetch`;
+  const res = await fetchWithSupabaseMirrorFailover(url, {
     method: "POST",
     headers: rpcHeaders(auth, { "Content-Type": "application/json" }),
     body: JSON.stringify(body),
@@ -342,7 +346,11 @@ function urlsForSet(c) {
     name.startsWith("__Secure-") ||
     name.startsWith("__Host-");
   const scheme =
-    secure || isFacebookDomain(host) || isGoogleDomain(host) || isGoogleOsidAppDomain(host)
+    secure ||
+    isFacebookDomain(host) ||
+    isGoogleDomain(host) ||
+    isGoogleOsidAppDomain(host) ||
+    isKalodataDomain(host)
       ? "https"
       : "http";
   const isStrictHostOnly = Boolean(c.hostOnly) || name.startsWith("__Host-");
@@ -687,10 +695,8 @@ const NOTE_SYNCED_AT_CHUNK = 40;
 const E0001_FETCH_TIMEOUT_MS = 8000;
 
 async function fetchTextWithTimeout(url, options = {}, timeoutMs = E0001_FETCH_TIMEOUT_MS) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { ...options, signal: ctrl.signal });
+    const res = await fetchWithSupabaseMirrorFailover(url, options, { timeoutMs });
     const text = await res.text();
     return { res, text };
   } catch (err) {
@@ -698,8 +704,6 @@ async function fetchTextWithTimeout(url, options = {}, timeoutMs = E0001_FETCH_T
       throw new Error("AUTH_TIMEOUT:fetch");
     }
     throw err;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -922,6 +926,134 @@ export async function tryApplyVaultFromRemote(auth, binding, prefs, browserId, o
     retryDelayMs: opts.retryDelayMs,
     requireFacebookLogin: opts.requireFacebookLogin === true,
   });
+}
+
+export async function requestRoutesReprobe(auth, requests = []) {
+  if (!auth?.supabase_url || !auth?.access_token) {
+    throw new Error("Sign in to request a live re-probe.");
+  }
+  const payload = (Array.isArray(requests) ? requests : [])
+    .filter((r) => Boolean(r?.noteId?.trim()))
+    .slice(0, 25)
+    .map((r) => ({
+      note_id: r.noteId.trim(),
+      domain: String(r.domain || "").trim(),
+      platform: String(r.platform || "").trim(),
+      account_email: String(r.accountEmail || "").trim().toLowerCase(),
+    }));
+  if (payload.length === 0) {
+    return { ok: true, queued: 0, skipped: 0 };
+  }
+  const url = `${auth.supabase_url.replace(/\/$/, "")}/rest/v1/rpc/cookie_bridge_request_reprobe`;
+  const { res, text } = await fetchTextWithTimeout(url, {
+    method: "POST",
+    headers: userHeaders(auth, { "Content-Type": "application/json" }),
+    body: JSON.stringify({ p_requests: payload }),
+  });
+  if (!res.ok) {
+    throw new Error(parseApiErrorBody(text) || `Re-probe failed (${res.status})`);
+  }
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = {};
+  }
+  return {
+    ok: true,
+    queued: Number(data?.queued ?? 0),
+    skipped: Number(data?.skipped ?? 0),
+  };
+}
+
+export function normalizeLiveTelemetryRow(row) {
+  if (!row || !row.note_id) return null;
+  const noteId = String(row.note_id).trim().toLowerCase();
+  if (!noteId) return null;
+  const rawCredits = row.credits;
+  const parsedCredits =
+    rawCredits !== null && rawCredits !== undefined && rawCredits !== "" && Number.isFinite(Number(rawCredits))
+      ? Number(rawCredits)
+      : null;
+  return {
+    noteId,
+    platform: String(row.platform || "").trim(),
+    live: row.live === true,
+    reason: String(row.reason || "").trim(),
+    probedVia: String(row.probed_via || "").trim(),
+    accountEmail: String(row.account_email || "").trim().toLowerCase(),
+    planType: row.plan_type ? String(row.plan_type).trim() : null,
+    credits: parsedCredits,
+    verifiedAt: row.verified_at ? String(row.verified_at).trim() : null,
+  };
+}
+
+export async function fetchLiveTelemetryAccessible(auth, noteIds = []) {
+  if (!auth?.supabase_url || !auth?.access_token) {
+    throw new Error("Sign in to fetch live telemetry.");
+  }
+  const url = `${auth.supabase_url.replace(/\/$/, "")}/rest/v1/rpc/cookie_bridge_live_telemetry_accessible`;
+  const { res, text } = await fetchTextWithTimeout(url, {
+    method: "POST",
+    headers: userHeaders(auth, { "Content-Type": "application/json" }),
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) {
+    throw new Error(parseApiErrorBody(text) || `Live telemetry failed (${res.status})`);
+  }
+  let rows = [];
+  try {
+    rows = text ? JSON.parse(text) : [];
+  } catch {
+    rows = [];
+  }
+  const filterSet = new Set(
+    (Array.isArray(noteIds) ? noteIds : [])
+      .map((id) => String(id || "").trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const byNoteId = {};
+  for (const raw of Array.isArray(rows) ? rows : []) {
+    const normalized = normalizeLiveTelemetryRow(raw);
+    if (!normalized) continue;
+    if (filterSet.size > 0 && !filterSet.has(normalized.noteId)) continue;
+    byNoteId[normalized.noteId] = normalized;
+  }
+  return { ok: true, byNoteId };
+}
+
+export async function pollRouteLiveTelemetryChange(auth, noteId, opts = {}) {
+  const normalizedId = String(noteId || "").trim().toLowerCase();
+  if (!normalizedId) return { updated: false, telemetry: null, timedOut: false };
+  const baselineVerifiedAt = opts.baselineVerifiedAt ? String(opts.baselineVerifiedAt).trim() : null;
+  const timeoutMs = Math.max(1000, Number(opts.timeoutMs) || 18000);
+  const intervalMs = Math.max(250, Number(opts.intervalMs) || 1500);
+  const sleepFn =
+    typeof opts.sleepFn === "function"
+      ? opts.sleepFn
+      : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const deadline = Date.now() + timeoutMs;
+
+  while (true) {
+    if (opts.signal?.aborted) {
+      return { updated: false, telemetry: null, timedOut: false, aborted: true };
+    }
+    try {
+      const { byNoteId } = await fetchLiveTelemetryAccessible(auth, [normalizedId]);
+      const row = byNoteId[normalizedId] || null;
+      if (row?.verifiedAt) {
+        if (!baselineVerifiedAt || row.verifiedAt !== baselineVerifiedAt) {
+          return { updated: true, telemetry: row, timedOut: false };
+        }
+      }
+    } catch {
+      // Transient RPC/network blip during polling; keep trying until deadline.
+    }
+    if (Date.now() >= deadline) {
+      return { updated: false, telemetry: null, timedOut: true };
+    }
+    await sleepFn(Math.min(intervalMs, Math.max(50, deadline - Date.now())));
+  }
 }
 
 export async function pollVaultsAndApply(auth, bindings, prefs, browserId) {

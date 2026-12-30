@@ -1,5 +1,117 @@
 # Changelog
 
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.738`
+- Timestamp: 2026-12-30 14:57 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.737`
+- Timestamp: 2026-12-30 14:55 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.736`
+- Timestamp: 2026-12-30 14:54 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Patch bump for completed agent task
+
+- Version: `9.2.735`
+- Timestamp: 2026-12-30 14:52 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed P0003 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-30 - Raise useHubVisitedTabsLru maxMounted to 5 to stop 5-panel remount thrashing
+
+- Version: `9.2.734`
+- Timestamp: 2026-12-30 03:37 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Raised StealthAppShell useHubVisitedTabsLru maxMounted from 2 to 5 so all 5 operational panels stay warm while System evicts cleanly; enforced via verify-multi-tab-leader-ssot.mjs.
+
+### Verification
+
+- tsc --noEmit 0 errors; verify-multi-tab-leader-ssot.mjs 16/16 PASS.
+
+---
+## 2026-12-30 - V2 Spotlight Ping Trend Sparkline & Dismiss ANR quick control
+
+- Version: `9.2.733`
+- Timestamp: 2026-12-30 03:34 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added rolling 12-point Ping Trend SVG sparkline, ANR alert banner with Dismiss ANR button, and 1-click Fix ANR macro wired to P0002 dismiss-anr action on V2 Focus Spotlight Hero.
+
+### Verification
+
+- tsc --noEmit (0 errors), zero-kill hot-patch v9.2.732 live
+
+---
+## 2026-12-30 - Mobile Farm V2 Focus Spotlight, Live Control rename & scrcpy reaper fix
+
+- Version: `9.2.732`
+- Timestamp: 2026-12-30 03:12 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Promoted Mobile Farm V2 Focus Spotlight + 2x2 Live Filmstrip into production and deleted mobile-farm-realtime-v2 mock preview, renamed Scrcpy UI labels to Control/Live Control, and added filterOrphanAdbScrcpyPids to protect live scrcpy.exe child adb.exe processes from orphan reaping.
+
+### Verification
+
+- tsc --noEmit (0 errors), vitest (9/9), node --test orphan reaper (2/2), agent-verify-gate light P0003 ready=true
+
+---
 ## 2026-12-29 - Guard Muse CCV checkpoint and Hacked Appeal rows against disk cookie scan overwrite
 
 - Version: `9.2.731`
