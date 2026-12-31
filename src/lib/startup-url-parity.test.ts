@@ -6,7 +6,6 @@ import {
   resolveProfileLaunchUrl,
   resolveStartupUrlSave,
 } from "./startup-url";
-import { DEFAULT_BROWSER_HOME_URL } from "./browser-home";
 
 const require = createRequire(import.meta.url);
 const electronStartup = require("../../electron/lib/startup-url.cjs") as {

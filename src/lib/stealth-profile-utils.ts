@@ -215,11 +215,11 @@ export function randomFingerprintSeed() {
 
 /** Filesystem-safe profile label for export/download basenames. */
 export function sanitizeProfileExportBasename(name: string) {
-  const token = String(name || "profile")
-    .trim()
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
-    .replace(/\s+/g, " ")
-    .slice(0, 80);
+  const stripped = Array.from(String(name || "profile").trim(), (ch) => {
+    const code = ch.charCodeAt(0);
+    return code <= 0x1f || '<>:"/\\|?*'.includes(ch) ? "_" : ch;
+  }).join("");
+  const token = stripped.replace(/\s+/g, " ").slice(0, 80);
   return token || "profile";
 }
 

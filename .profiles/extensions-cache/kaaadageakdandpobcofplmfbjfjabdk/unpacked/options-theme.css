@@ -1,0 +1,3 @@
+/** Unified Hub-UI Options CSS entry — zero duplicate standalone styles. */
+@import "./hub-workspace-user-modal.css";
+@import "./hub-shell-chrome-lite.css";

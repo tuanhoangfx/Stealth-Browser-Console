@@ -2294,6 +2294,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>▶️</span>}
                   label="Controls"
                   title="Expand Farm Control Rail"
+                  hint={{
+                    title: "Show Control Rail",
+                    titleGlyph: { emoji: "▶️" },
+                    description: "Expand the left Farm Control & Sliders panel.",
+                    optionsLabel: "Layout",
+                    lines: [{ label: "Panel", detail: "Sliders, pool, Wi-Fi heal" }],
+                  }}
                   onClick={() => setRailCollapsed(false)}
                 />
               ) : null}
@@ -2321,6 +2328,16 @@ export const MobileFarmView = memo(function MobileFarmView({
                 }
                 selectedCount={selectedCardIds.size > 0 ? selectedCardIds.size : undefined}
                 title="Select or unselect all currently filtered screens for batch operations"
+                hint={{
+                  title: "Select Filtered Screens",
+                  titleGlyph: { emoji: "☑️" },
+                  description: "Select or clear all currently filtered phone cards for batch actions.",
+                  optionsLabel: "Selection",
+                  lines: [
+                    { label: "Filtered", detail: `${filteredCards.length} screen(s)` },
+                    { label: "Selected", detail: `${selectedCardIds.size} selected` },
+                  ],
+                }}
                 onClick={handleSelectAllFiltered}
               />
               <HubSegmentToggle<FarmEngineMode>
@@ -2345,6 +2362,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                 icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>▦</span>}
                 label={`4x Virtual Pool (${virtualPoolCount}/4)`}
                 title="Spawn 4 concurrent Virtual Displays (Display 1..4) bound to Multi-User U10..U13"
+                hint={{
+                  title: "4x Virtual Pool",
+                  titleGlyph: { emoji: "▦" },
+                  description: "Spawn 4 concurrent virtual displays bound to Multi-User U10..U13.",
+                  optionsLabel: "Pool",
+                  lines: [{ label: "Mounted", detail: `${virtualPoolCount}/4 active` }],
+                }}
                 disabled={Boolean(actionBusy)}
                 onClick={() => void handleEnsureVirtualDisplayPool()}
               />
@@ -2354,6 +2378,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                 iconPulsing={patrolRunning}
                 label={patrolRunning ? `Auto Patrol #${liveState?.patrolStepCount || 0}` : "Auto Patrol"}
                 title="Run autonomous Antidetect feed scroll & swipe behavior across active displays"
+                hint={{
+                  title: "Auto Patrol",
+                  titleGlyph: { emoji: "📡" },
+                  description: "Toggle autonomous feed scrolling and touch patrol across active screens.",
+                  optionsLabel: "Status",
+                  lines: [{ label: "Step", detail: patrolRunning ? `#${liveState?.patrolStepCount || 0}` : "Idle" }],
+                }}
                 disabled={Boolean(actionBusy)}
                 onClick={() => void handleTogglePatrol()}
               />
@@ -2362,6 +2393,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                 icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⬅️</span>}
                 label="Back"
                 title="Send Android Hardware Back Key (KEYCODE_BACK)"
+                hint={{
+                  title: "Hardware Back",
+                  titleGlyph: { emoji: "⬅️" },
+                  description: "Send KEYCODE_BACK to the active Android display.",
+                  optionsLabel: "Key",
+                  lines: [{ label: "Target", detail: "KEYCODE_BACK" }],
+                }}
                 onClick={() => void dispatchControl({ action: "keyevent", keyCode: "KEYCODE_BACK" }, "Sent Back Key")}
               />
               <HubBulkActionButton
@@ -2369,6 +2407,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                 icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⚪</span>}
                 label="Home"
                 title="Send Android Hardware Home Key (KEYCODE_HOME)"
+                hint={{
+                  title: "Hardware Home",
+                  titleGlyph: { emoji: "⚪" },
+                  description: "Return the active Android display to the Home screen.",
+                  optionsLabel: "Key",
+                  lines: [{ label: "Target", detail: "KEYCODE_HOME" }],
+                }}
                 onClick={() => void dispatchControl({ action: "keyevent", keyCode: "KEYCODE_HOME" }, "Sent Home Key")}
               />
               <HubBulkActionButton
@@ -2376,6 +2421,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                 icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>🗂️</span>}
                 label="Recents"
                 title="Open Android Recent Apps Switcher (KEYCODE_APP_SWITCH)"
+                hint={{
+                  title: "Recent Apps",
+                  titleGlyph: { emoji: "🗂️" },
+                  description: "Open the Android recent apps switcher on the active display.",
+                  optionsLabel: "Key",
+                  lines: [{ label: "Target", detail: "KEYCODE_APP_SWITCH" }],
+                }}
                 onClick={() =>
                   void dispatchControl({ action: "keyevent", keyCode: "KEYCODE_APP_SWITCH" }, "Opened Recents")
                 }
@@ -2385,6 +2437,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                 icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>📘</span>}
                 label="Open FB"
                 title="Launch Facebook on Foreground User"
+                hint={{
+                  title: "Open Facebook",
+                  titleGlyph: { emoji: "📘" },
+                  description: "Launch Facebook (com.facebook.katana) on the current foreground Android user.",
+                  optionsLabel: "User",
+                  lines: [{ label: "Slot", detail: `U${liveState?.currentUserId ?? 0}` }],
+                }}
                 onClick={() =>
                   void dispatchControl(
                     {
@@ -2401,6 +2460,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                 icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>💬</span>}
                 label="Messenger"
                 title="Launch Messenger on Foreground User"
+                hint={{
+                  title: "Open Messenger",
+                  titleGlyph: { emoji: "💬" },
+                  description: "Launch Messenger (com.facebook.orca) on the current foreground Android user.",
+                  optionsLabel: "User",
+                  lines: [{ label: "Slot", detail: `U${liveState?.currentUserId ?? 0}` }],
+                }}
                 onClick={() =>
                   void dispatchControl(
                     {
@@ -2431,6 +2497,18 @@ export const MobileFarmView = memo(function MobileFarmView({
                       tone="emerald"
                       icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>💻</span>}
                       label="Launch PC Selected"
+                      hint={{
+                        title: "Launch PC Selected",
+                        titleGlyph: { emoji: "💻" },
+                        description: "Open selected Android profiles in PC Emulation browser mode.",
+                        optionsLabel: "Selected",
+                        lines: [
+                          {
+                            label: "Profiles",
+                            detail: `${selectedCards.filter((c) => c.kind === "profile").length} ready`,
+                          },
+                        ],
+                      }}
                       selectedCount={selectedCards.filter((c) => c.kind === "profile").length}
                       disabled={Boolean(actionBusy)}
                       title="Launch selected Android profiles in PC Emulation Browser mode (independent of Pixel 6a)"
@@ -2440,6 +2518,18 @@ export const MobileFarmView = memo(function MobileFarmView({
                       tone="rose"
                       icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⏹️</span>}
                       label="Stop PC Selected"
+                      hint={{
+                        title: "Stop PC Selected",
+                        titleGlyph: { emoji: "⏹️" },
+                        description: "Close running PC Emulation browser windows for the selected profiles.",
+                        optionsLabel: "Running",
+                        lines: [
+                          {
+                            label: "Active",
+                            detail: `${selectedCards.filter((c) => c.kind === "profile" && c.isPcRunning).length} browser(s)`,
+                          },
+                        ],
+                      }}
                       selectedCount={selectedCards.filter((c) => c.kind === "profile" && c.isPcRunning).length || undefined}
                       disabled={Boolean(actionBusy)}
                       title="Close selected running PC Emulation browsers"
@@ -2451,6 +2541,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                   tone="indigo"
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>📘</span>}
                   label="Open FB Selected"
+                  hint={{
+                    title: "Open Facebook Selected",
+                    titleGlyph: { emoji: "📘" },
+                    description: "Launch Facebook across all selected screens or user slots.",
+                    optionsLabel: "Batch",
+                    lines: [{ label: "Targets", detail: `${selectedCardIds.size} screen(s)` }],
+                  }}
                   selectedCount={selectedCardIds.size}
                   disabled={Boolean(actionBusy)}
                   title="Launch Facebook App across all selected screens/slots"
@@ -2460,6 +2557,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                   tone="sky"
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>💬</span>}
                   label="Messenger Selected"
+                  hint={{
+                    title: "Open Messenger Selected",
+                    titleGlyph: { emoji: "💬" },
+                    description: "Launch Messenger across all selected screens or user slots.",
+                    optionsLabel: "Batch",
+                    lines: [{ label: "Targets", detail: `${selectedCardIds.size} screen(s)` }],
+                  }}
                   selectedCount={selectedCardIds.size}
                   disabled={Boolean(actionBusy)}
                   title="Launch Messenger across all selected screens/slots"
@@ -2469,6 +2573,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                   tone="emerald"
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⬆️</span>}
                   label="Wake & Scroll Selected"
+                  hint={{
+                    title: "Wake & Scroll Selected",
+                    titleGlyph: { emoji: "⬆️" },
+                    description: "Wake displays and execute Antidetect feed scrolling on all selected screens.",
+                    optionsLabel: "Batch",
+                    lines: [{ label: "Targets", detail: `${selectedCardIds.size} screen(s)` }],
+                  }}
                   selectedCount={selectedCardIds.size}
                   disabled={Boolean(actionBusy)}
                   title="Wake displays and perform Antidetect feed scroll across all selected screens"
@@ -2478,6 +2589,18 @@ export const MobileFarmView = memo(function MobileFarmView({
                   tone="rose"
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⏹️</span>}
                   label="Stop Users Selected"
+                  hint={{
+                    title: "Stop Secondary Users",
+                    titleGlyph: { emoji: "⏹️" },
+                    description: "Stop selected secondary Android user slots (U10..U21) to reclaim RAM.",
+                    optionsLabel: "Slots",
+                    lines: [
+                      {
+                        label: "Secondary",
+                        detail: `${selectedCards.filter((c) => c.userId >= 10).length} user slot(s)`,
+                      },
+                    ],
+                  }}
                   selectedCount={selectedCards.filter((c) => c.userId >= 10).length || undefined}
                   disabled={Boolean(actionBusy)}
                   title="Stop selected background secondary Android users (U10..U21) to free RAM"
@@ -2489,6 +2612,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>✖️</span>}
                   label="Clear"
                   title="Clear selection"
+                  hint={{
+                    title: "Clear Selection",
+                    titleGlyph: { emoji: "✖️" },
+                    description: "Deselect all selected phone cards.",
+                    optionsLabel: "Selection",
+                    lines: [{ label: "Selected", detail: `${selectedCardIds.size} screen(s)` }],
+                  }}
                   onClick={() => setSelectedCardIds(new Set())}
                 />
               </div>
@@ -2540,6 +2670,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>💻</span>}
                   label={`Use PC Emulation (${profiles.length || 52})`}
                   title="Switch to 100% independent PC Android 14 Emulation mode"
+                  hint={{
+                    title: "PC Emulation Mode",
+                    titleGlyph: { emoji: "💻" },
+                    description: "Switch to independent PC Android 14 emulation without Pixel 6a ADB.",
+                    optionsLabel: "Profiles",
+                    lines: [{ label: "Available", detail: `${profiles.length || 52} hardware profile(s)` }],
+                  }}
                   onClick={() => setEngineMode("pc_emulation")}
                 />
                 <HubBulkActionButton
@@ -2548,6 +2685,13 @@ export const MobileFarmView = memo(function MobileFarmView({
                   iconSpinning={actionBusy === "wifi-adb"}
                   label={actionBusy === "wifi-adb" ? "Scanning LAN…" : "Reconnect Wi-Fi / USB"}
                   title="Scan LAN for Wireless Debugging or USB ADB"
+                  hint={{
+                    title: "Reconnect Wi-Fi / USB",
+                    titleGlyph: { emoji: "📶" },
+                    description: "Scan the LAN for Wireless Debugging ports or rebind USB ADB.",
+                    optionsLabel: "Transport",
+                    lines: [{ label: "Status", detail: actionBusy === "wifi-adb" ? "Scanning…" : "Ready" }],
+                  }}
                   disabled={Boolean(actionBusy)}
                   onClick={() => void handleReconnectWifiAdb()}
                 />

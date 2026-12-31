@@ -70,7 +70,7 @@ export const WorkflowStoreDirectoryPanel = memo(function WorkflowStoreDirectoryP
   installedIds,
   onInstall,
   tablePageSize,
-  onTablePageSizeChange,
+  onTablePageSizeChange: _onTablePageSizeChange,
   installingId,
   loading,
   errors,

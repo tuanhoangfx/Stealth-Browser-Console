@@ -127,6 +127,13 @@ export const WorkflowAiStepsPanel = memo(function WorkflowAiStepsPanel({
             }
             label="Gen"
             title="Generate and apply to workflow"
+            hint={{
+              title: "AI Workflow Generate",
+              titleGlyph: { emoji: "⚡" },
+              description: "Generate workflow steps from your natural-language prompt and apply them.",
+              optionsLabel: "Scope",
+              lines: [{ label: "Target", detail: scope === "step-set" ? "Current step selection" : "Full workflow" }],
+            }}
             tone="indigo"
             disabled={busy || !prompt.trim()}
             iconSpinning={busy}

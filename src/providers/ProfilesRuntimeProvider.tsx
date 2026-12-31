@@ -26,9 +26,7 @@ import {
   updateProfile,
 } from "../api";
 import {
-  catalogStatsToKpiNumbers,
   patchCatalogStatsForSessionEvent,
-  patchCatalogStatsForStatusChange,
   reconcileCatalogStats,
 } from "../features/profiles/profile-catalog-stats-patch";
 import { useCatalogStatsFocusReconcile } from "../features/profiles/useCatalogStatsFocusReconcile";

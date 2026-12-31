@@ -116,7 +116,7 @@ export function StealthAppProviders({
   setAndroidTab,
   workflowTab,
   setWorkflowTab,
-  visited,
+  visited: _visited,
   children,
 }: {
   view: StealthScreen;

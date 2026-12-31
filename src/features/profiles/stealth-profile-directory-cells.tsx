@@ -9,7 +9,6 @@ import {
   HubDirectoryEmptyCell,
   HubDirectoryProfileCell,
   HubDirectoryRunToggle,
-  HubDirectorySearchHighlightText,
   HubDirectoryValuePopover,
   HubTwofaCopyControl,
   HubUsersOnOffLabel,

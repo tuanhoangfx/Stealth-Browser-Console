@@ -4,6 +4,7 @@ import {
   healExtensionServiceWorkers,
   installStoreExtension,
   purgeBrokenExtensionPrefs,
+  reloadOpenProfilesExtensions,
   setCookieBridgeSource,
 } from "../../../api";
 import { COOKIE_BRIDGE_STORE_ID } from "../../../lib/stealth-extension-store-ids";
@@ -129,6 +130,30 @@ export const ExtensionDetailCookieBridgePanel = memo(function ExtensionDetailCoo
     }
   }, [pushToast, status?.source, status?.sourceMode]);
 
+  const onReloadTarget = useCallback(
+    async (target: "e0001" | "all") => {
+      setBusy(true);
+      setUpdateMsg("");
+      setError("");
+      try {
+        const res = await reloadOpenProfilesExtensions(target);
+        const nonce = target === "e0001" ? res.e0001ReloadNonce ?? res.reloadNonce : res.reloadNonce;
+        const label = target === "e0001" ? "E0001 Cookie Bridge" : "E0001 & E0002";
+        const message = `Reload signal #${String(nonce).slice(-6)} sent for ${label}.`;
+        setUpdateMsg(message);
+        pushToast(message, "success");
+        await refresh();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+        pushToast(message, "error");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [pushToast, refresh],
+  );
+
   return (
     <div className="rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-3 py-3 text-xs">
       <p className="hub-analytics-caption uppercase tracking-wider text-cyan-300">E0001 Cookie Bridge</p>
@@ -163,6 +188,24 @@ export const ExtensionDetailCookieBridgePanel = memo(function ExtensionDetailCoo
               : `Use Workspace${status.workspaceVersion ? ` (v${status.workspaceVersion})` : ""}`}
           </button>
         ) : null}
+        <button
+          type="button"
+          className="hub-btn hub-btn--ghost text-xs"
+          disabled={busy}
+          onClick={() => void onReloadTarget("e0001")}
+          title="Broadcast targeted live reload to E0001 Cookie Bridge without restarting E0002"
+        >
+          Reload E0001 Only
+        </button>
+        <button
+          type="button"
+          className="hub-btn hub-btn--ghost text-xs"
+          disabled={busy}
+          onClick={() => void onReloadTarget("all")}
+          title="Broadcast live reload to both E0001 & E0002 in all open profiles"
+        >
+          Reload All
+        </button>
         <button type="button" className="hub-btn hub-btn--ghost text-xs" disabled={busy} onClick={() => void onHealSw()}>
           Heal SW
         </button>

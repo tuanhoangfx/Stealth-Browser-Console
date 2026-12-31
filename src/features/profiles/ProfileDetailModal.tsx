@@ -45,10 +45,7 @@ import { ProfileFormFields } from "./ProfileFormFields";
 import { ProfileDetailNoteRail } from "./ProfileDetailNoteRail";
 import { ProfileDetailLogRail } from "./ProfileDetailLogRail";
 import { ProfileDetailTocNav } from "./ProfileDetailTocNav";
-import {
-  PROFILE_DETAIL_SECTION_CREDENTIALS,
-  PROFILE_DETAIL_TOC,
-} from "./profile-detail-toc";
+import { PROFILE_DETAIL_SECTION_CREDENTIALS } from "./profile-detail-toc";
 import { profileDetailTocNavItems } from "./profile-detail-toc-nav";
 import { PROFILE_EDIT_MODAL_SHELL_CLASS } from "./profile-form-modal";
 import type { ProfileDetailModalProps } from "./profile-detail-modal-props";

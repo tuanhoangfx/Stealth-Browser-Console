@@ -8,17 +8,21 @@ export const STORAGE_TOTP_CLOCK_OFFSET = "p0020_totp_clock_offset_ms_v1";
 
 const MIN_UNIX_MS = 1_000_000_000_000;
 const SYNC_GAP_MS = 15_000;
-const FETCH_TIMEOUT_MS = 3_500;
+const LOCAL_FETCH_TIMEOUT_MS = 900;
+const REMOTE_FETCH_TIMEOUT_MS = 2_200;
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const MAX_TOTP_KEY_CACHE = 32;
 
-const CLOCK_CANDIDATE_URLS = [
+const LOCAL_CLOCK_URL = "http://127.0.0.1:5198/api/quota-time";
+const REMOTE_CLOCK_URLS = [
   "https://databox.infi28.com/api/quota-time",
-  "https://infi28.com/api/quota-time",
   "https://sb-api.infi28.com/api/quota-time",
   "https://databox.czpgo.workers.dev/__infi_proxy/sb-api.infi28.com/api/quota-time",
+  "https://infi28.com/api/quota-time",
   "https://hub.czpgo.workers.dev/__infi_proxy/sb-api.infi28.com/api/quota-time",
-  "http://127.0.0.1:5198/api/quota-time",
 ];
+
+const totpCryptoKeyCache = new Map();
 
 function readLocalOffsetSync() {
   try {
@@ -95,30 +99,56 @@ function parseServerUnixMs(body, dateHeader) {
   return null;
 }
 
+export function hasSyncedTotpClock() {
+  return lastSyncAt > 0;
+}
+
+async function fetchServerUnixMsFromUrl(url, timeoutMs) {
+  const startedAt = Date.now();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let res;
+  try {
+    res = await fetch(url, { cache: "no-store", signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res?.ok) throw new Error(`HTTP ${res?.status || 0}`);
+  const endedAt = Date.now();
+  const body = await res.json().catch(() => null);
+  const serverUnixMs = parseServerUnixMs(body, res.headers?.get?.("date") ?? null);
+  if (serverUnixMs === null) throw new Error("missing_clock_payload");
+  return { serverUnixMs, midpointMs: Math.floor((startedAt + endedAt) / 2) };
+}
+
 async function pullTotpClock() {
-  for (const url of CLOCK_CANDIDATE_URLS) {
-    try {
-      const startedAt = Date.now();
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-      let res;
-      try {
-        res = await fetch(url, { cache: "no-store", signal: ctrl.signal });
-      } finally {
-        clearTimeout(timer);
-      }
-      if (!res?.ok) continue;
-      const endedAt = Date.now();
-      const body = await res.json().catch(() => null);
-      const serverUnixMs = parseServerUnixMs(body, res.headers?.get?.("date") ?? null);
-      if (serverUnixMs !== null) {
-        applyServerUnixMs(serverUnixMs, Math.floor((startedAt + endedAt) / 2));
-        lastSyncAt = Date.now();
-        return;
-      }
-    } catch {
-      /* try next candidate */
-    }
+  // Fast local P0020 endpoint first (<900ms), then race top remote mirrors in parallel
+  try {
+    const localHit = await fetchServerUnixMsFromUrl(LOCAL_CLOCK_URL, LOCAL_FETCH_TIMEOUT_MS);
+    applyServerUnixMs(localHit.serverUnixMs, localHit.midpointMs);
+    lastSyncAt = Date.now();
+    return;
+  } catch {
+    /* local :5198 offline — race primary remote mirrors */
+  }
+  try {
+    const raced = await Promise.any(
+      REMOTE_CLOCK_URLS.slice(0, 3).map((url) => fetchServerUnixMsFromUrl(url, REMOTE_FETCH_TIMEOUT_MS)),
+    );
+    applyServerUnixMs(raced.serverUnixMs, raced.midpointMs);
+    lastSyncAt = Date.now();
+    return;
+  } catch {
+    /* fallback mirrors */
+  }
+  try {
+    const fallback = await Promise.any(
+      REMOTE_CLOCK_URLS.slice(3).map((url) => fetchServerUnixMsFromUrl(url, REMOTE_FETCH_TIMEOUT_MS)),
+    );
+    applyServerUnixMs(fallback.serverUnixMs, fallback.midpointMs);
+    lastSyncAt = Date.now();
+  } catch {
+    /* offline */
   }
 }
 
@@ -160,23 +190,40 @@ function decodeBase32ToBytes(cleanSecret) {
   return bytes;
 }
 
+async function getOrImportTotpCryptoKey(cleanSecret) {
+  const cached = totpCryptoKeyCache.get(cleanSecret);
+  if (cached) {
+    // Refresh LRU position
+    totpCryptoKeyCache.delete(cleanSecret);
+    totpCryptoKeyCache.set(cleanSecret, cached);
+    return cached;
+  }
+  const keyBytes = decodeBase32ToBytes(cleanSecret);
+  const cryptoKey = await globalThis.crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "HMAC", hash: "SHA-1" },
+    false,
+    ["sign"],
+  );
+  totpCryptoKeyCache.set(cleanSecret, cryptoKey);
+  if (totpCryptoKeyCache.size > MAX_TOTP_KEY_CACHE) {
+    const oldest = totpCryptoKeyCache.keys().next().value;
+    if (oldest) totpCryptoKeyCache.delete(oldest);
+  }
+  return cryptoKey;
+}
+
 export async function generateTotpCode(secret, atMs = totpNowMs()) {
   const clean = normalizeTotpSecret(secret);
   if (!clean || !globalThis.crypto?.subtle) return null;
   try {
-    const keyBytes = decodeBase32ToBytes(clean);
     const counter = Math.floor(atMs / 1000 / 30);
     const counterBuf = new ArrayBuffer(8);
     const view = new DataView(counterBuf);
     view.setUint32(0, Math.floor(counter / 0x100000000), false);
     view.setUint32(4, counter >>> 0, false);
-    const cryptoKey = await globalThis.crypto.subtle.importKey(
-      "raw",
-      keyBytes,
-      { name: "HMAC", hash: "SHA-1" },
-      false,
-      ["sign"],
-    );
+    const cryptoKey = await getOrImportTotpCryptoKey(clean);
     const sig = new Uint8Array(await globalThis.crypto.subtle.sign("HMAC", cryptoKey, counterBuf));
     const offset = sig[sig.length - 1] & 0x0f;
     const bin =

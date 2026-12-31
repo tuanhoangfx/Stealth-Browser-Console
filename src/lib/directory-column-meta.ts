@@ -24,19 +24,6 @@ import {
   STEALTH_WORKFLOW_STORE_DIRECTORY_HINT_LINES,
 } from "./stealth-directory-column-hints";
 import {
-  STEALTH_BACKUP_COLUMN_KEYS,
-  STEALTH_PROFILE_COLUMN_KEYS,
-  STEALTH_WORKFLOW_PANEL_COLUMN_KEYS,
-  STEALTH_WORKFLOW_RAIL_COLUMN_KEYS,
-  STEALTH_WORKFLOW_STORE_COLUMN_KEYS,
-  type StealthBackupColumnKey,
-  type StealthProfileColumnKey,
-  type StealthWorkflowPanelColumnKey,
-  type StealthWorkflowRailColumnKey,
-  STEALTH_EXTENSIONS_COLUMN_KEYS,
-  type StealthExtensionsColumnKey,
-} from "./directory-column-keys";
-import {
   STEALTH_BACKUP_COLUMN_STICKER,
   STEALTH_PROFILE_COLUMN_STICKER,
   STEALTH_WORKFLOW_COLUMN_STICKER,

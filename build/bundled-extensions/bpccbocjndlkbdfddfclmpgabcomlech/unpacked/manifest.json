@@ -3,7 +3,7 @@
 
     "manifest_version":  3,
     "name":  "E0002 Browser Operator",
-    "version":  "0.1.72",
+    "version":  "0.1.94",
     "description":  "In-page operator for Data Box workspace tools: Muse approval, Facebook group join, and 2FA/Captcha challenge automation.",
     "icons":  {
                   "16":  "icons/icon16.png",
@@ -91,6 +91,17 @@
                                            "content-airwallex.js"
                                        ],
                                 "run_at":  "document_idle"
+                            },
+                            {
+                                "matches":  [
+                                                "https://*.sheerid.com/*"
+                                            ],
+                                "js":  [
+                                           "hub-vanilla/dist/hub-hud-shared.iife.js",
+                                           "content-sheerid-student.js"
+                                       ],
+                                "run_at":  "document_idle",
+                                "all_frames":  true
                             },
                             {
                                 "matches":  [

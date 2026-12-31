@@ -95,7 +95,7 @@ export function ProfileBasicsFields({
   showName = true,
   onAutoGeoSync,
 }: ProfileBasicsFieldsProps) {
-  const { createGroup, updateProfile, openOne, closeOne, runningHeadlessIds } = useProfilesRuntime();
+  const { createGroup, updateProfile } = useProfilesRuntime();
   const { addLog } = useRunLogs();
   const { pushToast } = useAppToast();
   const [globalToggles, setGlobalToggles] = useState<ExtensionToggles>(DEFAULT_EXTENSION_TOGGLES);

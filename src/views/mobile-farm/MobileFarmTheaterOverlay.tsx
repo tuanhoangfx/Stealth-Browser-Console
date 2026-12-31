@@ -304,6 +304,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>📤</span>}
                   label="Send"
                   title="Send typed text to Android display"
+                  hint={{
+                    title: "Send Text",
+                    titleGlyph: { emoji: "📤" },
+                    description: "Inject the typed text directly into the focused input on this display.",
+                    optionsLabel: "Target",
+                    lines: [{ label: "Display", detail: `#${theaterCard.titleCode} (D${theaterCard.displayId})` }],
+                  }}
                   disabled={!theaterText.trim()}
                   onClick={() => {
                     if (!theaterText.trim()) return;
@@ -327,6 +334,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>📋</span>}
                   label="Paste Clipboard"
                   title="Paste PC Clipboard directly into phone input field"
+                  hint={{
+                    title: "Paste Clipboard",
+                    titleGlyph: { emoji: "📋" },
+                    description: "Read the PC clipboard and inject it into the active phone input field.",
+                    optionsLabel: "Target",
+                    lines: [{ label: "Display", detail: `#${theaterCard.titleCode} (D${theaterCard.displayId})` }],
+                  }}
                   onClick={() => {
                     void navigator.clipboard
                       ?.readText()
@@ -355,6 +369,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>📷</span>}
                   label="Copy Screenshot"
                   title="Copy current live H.264 frame as PNG to PC Clipboard"
+                  hint={{
+                    title: "Copy Screenshot",
+                    titleGlyph: { emoji: "📷" },
+                    description: "Copy the current live display frame as a PNG image to the PC clipboard.",
+                    optionsLabel: "Format",
+                    lines: [{ label: "Target", detail: `Display #${theaterCard.displayId}` }],
+                  }}
                   onClick={() => void handleCopyCardScreenshot(theaterCard)}
                 />
               </div>
@@ -371,6 +392,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⬅️</span>}
                   label="Back"
                   title="Send Back key (KEYCODE_BACK)"
+                  hint={{
+                    title: "Back",
+                    titleGlyph: { emoji: "⬅️" },
+                    description: "Send Android hardware Back key to this display.",
+                    optionsLabel: "Keyevent",
+                    lines: [{ label: "Code", detail: "KEYCODE_BACK (4)" }],
+                  }}
                   onClick={() =>
                     void dispatchControl({
                       action: "keyevent",
@@ -386,6 +414,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⚪</span>}
                   label="Home"
                   title="Send Home key (KEYCODE_HOME)"
+                  hint={{
+                    title: "Home",
+                    titleGlyph: { emoji: "⚪" },
+                    description: "Return to the Android home launcher on this display.",
+                    optionsLabel: "Keyevent",
+                    lines: [{ label: "Code", detail: "KEYCODE_HOME (3)" }],
+                  }}
                   onClick={() =>
                     void dispatchControl({
                       action: "keyevent",
@@ -401,6 +436,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>🗂️</span>}
                   label="Recents"
                   title="Open Recent Apps (KEYCODE_APP_SWITCH)"
+                  hint={{
+                    title: "Recents",
+                    titleGlyph: { emoji: "🗂️" },
+                    description: "Open the Android app switcher on this display.",
+                    optionsLabel: "Keyevent",
+                    lines: [{ label: "Code", detail: "KEYCODE_APP_SWITCH (187)" }],
+                  }}
                   onClick={() =>
                     void dispatchControl({
                       action: "keyevent",
@@ -416,6 +458,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>☀️</span>}
                   label="Wake"
                   title="Wake display (KEYCODE_WAKEUP)"
+                  hint={{
+                    title: "Wake Display",
+                    titleGlyph: { emoji: "☀️" },
+                    description: "Wake up the Android display if sleeping or dimmed.",
+                    optionsLabel: "Keyevent",
+                    lines: [{ label: "Code", detail: "KEYCODE_WAKEUP (224)" }],
+                  }}
                   onClick={() =>
                     void dispatchControl(
                       {
@@ -434,6 +483,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⬆️</span>}
                   label="Scroll Feed"
                   title="Swipe up to scroll feed down"
+                  hint={{
+                    title: "Scroll Feed",
+                    titleGlyph: { emoji: "⬆️" },
+                    description: "Perform a vertical swipe-up gesture to scroll the feed downward.",
+                    optionsLabel: "Gesture",
+                    lines: [{ label: "Duration", detail: "320ms touch swipe" }],
+                  }}
                   onClick={() =>
                     void dispatchControl({
                       action: "swipe",
@@ -453,6 +509,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⬇️</span>}
                   label="Scroll Up"
                   title="Swipe down to scroll feed up"
+                  hint={{
+                    title: "Scroll Up",
+                    titleGlyph: { emoji: "⬇️" },
+                    description: "Perform a vertical swipe-down gesture to scroll back up.",
+                    optionsLabel: "Gesture",
+                    lines: [{ label: "Duration", detail: "320ms touch swipe" }],
+                  }}
                   onClick={() =>
                     void dispatchControl({
                       action: "swipe",
@@ -472,6 +535,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⌫</span>}
                   label="Backspace"
                   title="Send Backspace key (KEYCODE_DEL)"
+                  hint={{
+                    title: "Backspace",
+                    titleGlyph: { emoji: "⌫" },
+                    description: "Delete one character from the focused Android input.",
+                    optionsLabel: "Keyevent",
+                    lines: [{ label: "Code", detail: "KEYCODE_DEL (67)" }],
+                  }}
                   onClick={() =>
                     void dispatchControl({
                       action: "keyevent",
@@ -487,6 +557,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⏎</span>}
                   label="Enter"
                   title="Send Enter key (KEYCODE_ENTER)"
+                  hint={{
+                    title: "Enter",
+                    titleGlyph: { emoji: "⏎" },
+                    description: "Submit or confirm the focused Android input.",
+                    optionsLabel: "Keyevent",
+                    lines: [{ label: "Code", detail: "KEYCODE_ENTER (66)" }],
+                  }}
                   onClick={() =>
                     void dispatchControl({
                       action: "keyevent",
@@ -564,6 +641,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                     icon={app.icon}
                     label={app.label}
                     title={`Launch ${app.label} on Display #${theaterCard.displayId} (U${theaterCard.userId})`}
+                    hint={{
+                      title: `Launch ${app.label}`,
+                      titleGlyph: { emoji: "📲" },
+                      description: `Open ${app.label} inside this Android display and user slot.`,
+                      optionsLabel: "Package",
+                      lines: [{ label: app.pkg, detail: `D${theaterCard.displayId} · U${theaterCard.userId}` }],
+                    }}
                     onClick={() =>
                       void dispatchControl(
                         {
@@ -594,6 +678,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
                   : `Mount Profile #${theaterCard.code}`
               }
               title="Activate or mount this profile/user slot onto the phone foreground"
+              hint={{
+                title: theaterCard.kind === "user_slot" ? `Switch to U${theaterCard.userId}` : `Mount #${theaterCard.code}`,
+                titleGlyph: { emoji: "▶️" },
+                description: "Bring this Android user slot or Stealth profile to the active foreground display.",
+                optionsLabel: "Target",
+                lines: [{ label: "Display", detail: `D${theaterCard.displayId} · U${theaterCard.userId}` }],
+              }}
               onClick={() => void handleActivateCard(theaterCard)}
             />
             <HubBulkActionButton
@@ -601,6 +692,13 @@ export const MobileFarmTheaterOverlay = memo(function MobileFarmTheaterOverlay({
               icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>↗️</span>}
               label="Pop Out Live Control Window"
               title="Open native 60fps Live Control window for this display"
+              hint={{
+                title: "Pop Out Live Control",
+                titleGlyph: { emoji: "↗️" },
+                description: "Open a dedicated 60fps scrcpy control window for this Android display.",
+                optionsLabel: "Display",
+                lines: [{ label: "Target", detail: `D${theaterCard.displayId}` }],
+              }}
               onClick={() =>
                 void dispatchControl(
                   { action: "open-scrcpy", serial: theaterCard.deviceSerial, displayId: theaterCard.displayId },

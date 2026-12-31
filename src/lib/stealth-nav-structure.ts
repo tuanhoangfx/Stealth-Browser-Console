@@ -1,6 +1,6 @@
 import type { NavStructureEntry } from "@tool-workspace/hub-ui";
 import { isNavViewGroup, navBadgeIconClass } from "@tool-workspace/hub-ui";
-import { Archive, ClipboardList, Database, MonitorSmartphone, Palette, Puzzle, Settings2, Shield, Smartphone, Store } from "lucide-react";
+import { Archive, ClipboardList, Database, Palette, Puzzle, Settings2, Shield, Smartphone, Store } from "lucide-react";
 import type { StealthAndroidTab } from "./stealth-android-tab";
 import type { StealthScreen } from "./stealth-screen";
 import { isStealthDesignTabVisible, type StealthSystemTab } from "./stealth-system-tab";

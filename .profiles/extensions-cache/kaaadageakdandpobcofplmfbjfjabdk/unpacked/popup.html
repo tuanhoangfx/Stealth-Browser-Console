@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en" class="theme-hub">
+  <head>
+    <meta charset="UTF-8" />
+    <title>E0001 Cookie Bridge</title>
+    <link rel="stylesheet" href="hub-workspace-user-modal.css" />
+    <link rel="stylesheet" href="hub-directory-popover.css" />
+    <link rel="stylesheet" href="popup-theme.css" />
+    <link rel="stylesheet" href="hub-shell-chrome-lite.css" />
+  </head>
+  <body>
+    <div class="hub-app shell">
+      <aside id="hub-extension-sidebar-root" class="hub-sidebar-shell" aria-label="Cookie Bridge navigation"></aside>
+      <main class="hub-main">
+        <header id="hub-extension-header-root" class="app-tab-header" aria-label="Routes"></header>
+
+        <div id="tab-panel-routes" class="body-scroll hub-main__body">
+          <div id="route-filter-bar-root" class="route-filter-bar hub-filter-bar"></div>
+          <div id="route-table-wrap" class="table-wrap table-wrap--max-five hub-directory-table-body-scroll hub-scrollbar"></div>
+          <nav id="route-table-pager" class="hub-table-pager route-table-pager" aria-label="Table pages"></nav>
+        </div>
+
+        <div id="tab-panel-cookie" class="body-scroll hub-main__body" hidden>
+          <div id="cookie-filter-bar-root" class="route-filter-bar hub-filter-bar"></div>
+          <div id="cookie-table-wrap" class="table-wrap table-wrap--max-five hub-directory-table-body-scroll hub-scrollbar"></div>
+          <nav id="cookie-jar-pager" class="hub-table-pager route-table-pager" aria-label="Cookie pages"></nav>
+        </div>
+      </main>
+    </div>
+    <div id="apply-progress-modal" class="apply-progress-modal" role="dialog" aria-modal="true" aria-live="polite" hidden></div>
+    <div id="toast-host" class="toast-host" aria-live="polite"></div>
+    <div id="extension-login-modal" class="auth-gate-root" role="dialog" aria-modal="true" aria-labelledby="extension-login-title" hidden></div>
+    <div id="user-modal" class="modal-backdrop modal-backdrop--tool-detail hub-workspace-user-modal hub-full-user-account-modal" role="presentation" hidden></div>
+    <div id="settings-modal" class="modal-backdrop modal-backdrop--tool-detail hub-workspace-user-modal hub-settings-modal" role="presentation" hidden></div>
+    <div id="cookie-share-panel" class="cookie-share-panel" hidden></div>
+    <div id="cookie-import-panel" class="cookie-share-panel cookie-import-panel" hidden></div>
+    <div id="route-new-modal" class="cookie-share-panel cookie-import-panel route-new-modal" hidden></div>
+    <script src="build-info.js"></script>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

@@ -10,7 +10,7 @@ import {
   type FilterValues,
   type HubDirectoryBulkMoreAction,
 } from "@tool-workspace/hub-ui";
-import { BookOpen, Puzzle, RefreshCw } from "lucide-react";
+import { Puzzle } from "lucide-react";
 import { StealthDisplayBandToolbar } from "../../../components/StealthDisplayBandToolbar";
 import { openStealthGuide } from "../../../lib/app-meta";
 import { defaultsForPrefItems, isHubPrefVisible } from "../../../lib/display-pref-helpers";
@@ -117,24 +117,6 @@ export const SystemExtensionsFilterPane = memo(function SystemExtensionsFilterPa
               iconSpinning: busy,
               title: "Sync E0001 & E0002 stages and broadcast instant reload signal to all open profiles",
               onClick: () => onReloadOpenProfiles("all"),
-            },
-            {
-              key: "reload-e0001-only",
-              label: "Reload E0001 Only",
-              emoji: "🔄",
-              tone: "sky" as const,
-              disabled: busy,
-              title: "Sync E0001 Cookie Bridge stage and broadcast targeted reload without restarting E0002",
-              onClick: () => onReloadOpenProfiles("e0001"),
-            },
-            {
-              key: "reload-e0002-only",
-              label: "Reload E0002 Only",
-              emoji: "🔄",
-              tone: "sky" as const,
-              disabled: busy,
-              title: "Sync E0002 Browser Operator stage and broadcast targeted reload without restarting E0001",
-              onClick: () => onReloadOpenProfiles("e0002"),
             },
           ]
         : []),

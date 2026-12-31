@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "E0002 Browser Operator",
-  "version": "0.1.124",
+  "version": "0.1.239",
   "description": "In-page operator for Data Box workspace tools: Muse approval, Facebook group join, and 2FA/Captcha challenge automation.",
   "icons": {
     "16": "icons/icon16.png",
@@ -11,7 +11,8 @@
   },
   "permissions": [
     "storage",
-    "tabs"
+    "tabs",
+    "scripting"
   ],
   "host_permissions": [
     "http://*/*",
@@ -57,7 +58,22 @@
         "https://*.funcaptcha.com/*",
         "https://*.recaptcha.net/*",
         "https://www.google.com/recaptcha/*",
-        "https://accounts.google.com/*"
+        "https://recaptcha.google.com/*",
+        "https://*.hcaptcha.com/*",
+        "https://challenges.cloudflare.com/*",
+        "https://accounts.google.com/*",
+        "https://claude.ai/*",
+        "https://*.cursor.sh/*",
+        "https://*.cursor.com/*",
+        "https://discord.com/*",
+        "https://*.tiktok.com/*",
+        "https://*.geetest.com/*",
+        "https://*.awswaf.com/*",
+        "https://chatgpt.com/*",
+        "https://openai.com/*",
+        "https://*.openai.com/*",
+        "https://*.stripe.com/*",
+        "https://*.elevenlabs.io/*"
       ],
       "js": [
         "content-fb-auth.js"
@@ -68,7 +84,10 @@
     {
       "matches": [
         "https://chatgpt.com/*",
+        "https://openai.com/*",
         "https://*.openai.com/*",
+        "https://*.stripe.com/*",
+        "https://*.elevenlabs.io/*",
         "https://*.stripe.com/*",
         "https://pay.google.com/*",
         "https://*.elevenlabs.io/*"
@@ -133,8 +152,5 @@
       "description": "Toggle E0002 Floating HUD expanded / compact pill"
     }
   },
-  "options_page": "options.html",
-  "chrome_url_overrides": {
-    "newtab": "newtab.html"
-  }
+  "options_page": "options.html"
 }

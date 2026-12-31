@@ -18,6 +18,8 @@ import {
 const STORAGE_WEB_SHEET_CACHE = "e0002-web-sheet-cache-v1";
 const STORAGE_WEB_SHEET_PREFS = "e0002-web-sheet-prefs-v1";
 const WEB_SHEET_CACHE_TTL_MS = 15 * 60_000;
+const REMOTE_PREFS_FRESH_MS = 120_000;
+const lastRemotePrefsSyncByUser = new Map();
 
 export async function readLocalWebSheetPrefs(userId) {
   try {
@@ -110,6 +112,7 @@ export async function loadMergedWebSheetPrefs(dataAuth, userId, { skipRemote = f
   if (skipRemote) return local;
   const remote = await fetchRemoteWebSheetPrefs(dataAuth, userId);
   if (!remote) return local;
+  lastRemotePrefsSyncByUser.set(userId, Date.now());
   const merged = mergeWebSheetPrefs(local, remote);
   if (!webSheetPrefsEqual(merged, local)) {
     await writeLocalWebSheetPrefs(userId, merged);
@@ -129,6 +132,7 @@ export async function toggleUserWebSheetPin({ url = "" } = {}, { requireSession 
   if (!pinKey) return { ok: false, error: "Invalid link URL for pinning." };
   await writeLocalWebSheetPrefs(userId, nextPrefs);
   const cloudSynced = await upsertRemoteWebSheetPrefs(dataAuth, userId, nextPrefs);
+  if (cloudSynced) lastRemotePrefsSyncByUser.set(userId, Date.now());
   return { ok: true, pinned, pinKey, prefs: nextPrefs, cloudSynced };
 }
 
@@ -143,6 +147,7 @@ export async function recordUserWebSheetOpen({ urls = [] } = {}, { requireSessio
   const nextPrefs = recordOpenInWebPrefs(current, urls, Date.now());
   await writeLocalWebSheetPrefs(userId, nextPrefs);
   const cloudSynced = await upsertRemoteWebSheetPrefs(dataAuth, userId, nextPrefs);
+  if (cloudSynced) lastRemotePrefsSyncByUser.set(userId, Date.now());
   return { ok: true, prefs: nextPrefs, cloudSynced };
 }
 
@@ -165,6 +170,12 @@ export async function loadUserWebSheetDirectory(
     WEB_SHEET_CACHE_TTL_MS,
   );
   if (!forceRefresh && swrHit && swrFresh && Array.isArray(swrHit.rows) && swrHit.rows.length > 0) {
+    const prefsFresh = Date.now() - Number(lastRemotePrefsSyncByUser.get(userId) || 0) < REMOTE_PREFS_FRESH_MS;
+    if (prefsFresh) {
+      const localPrefs = await readLocalWebSheetPrefs(userId);
+      void loadMergedWebSheetPrefs(dataAuth, userId).catch(() => {});
+      return { ...swrHit, prefs: localPrefs, ok: true, cached: true };
+    }
     const prefs = await loadMergedWebSheetPrefs(dataAuth, userId);
     return { ...swrHit, prefs, ok: true, cached: true };
   }

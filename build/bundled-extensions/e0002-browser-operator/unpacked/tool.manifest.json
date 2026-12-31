@@ -37,7 +37,7 @@
     "note": "CWS in_review v0.1.94 (live v0.1.72) — bpccbocjndlkbdfddfclmpgabcomlech"
   },
   "release": {
-    "version": "0.1.124",
+    "version": "0.1.239",
     "readiness": [
       "manifest-v3",
       "operator-cdp-contract",
@@ -49,10 +49,10 @@
       "url": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/tag/v0.1.72",
       "publishedAt": "2026-12-28T11:19:35.032Z",
       "asset": {
-        "name": "E0002-browser-operator-v0.1.115.zip",
-        "downloadUrl": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/download/v0.1.115/E0002-browser-operator-v0.1.115.zip",
-        "size": 500669,
-        "sha256": "acc62bfd50e8682f083c0a35a9dcfd025f5941a14b3ca6652405760f699e65b6"
+        "name": "E0002-browser-operator-v0.1.135.zip",
+        "downloadUrl": "https://github.com/tuanhoangfx/E0002-browser-operator/releases/download/v0.1.135/E0002-browser-operator-v0.1.135.zip",
+        "size": 505163,
+        "sha256": "c9b16a95862f5488f073a2ce9d51a7f371b640c6155ba32263057e7c51234ad6"
       }
     }
   },
@@ -65,9 +65,9 @@
     "chromeWebStorePublisherId": "2a7913fe-ce44-44df-817f-c62be3f9cef2",
     "privacyPolicy": "https://databox.infi28.com/e0002-privacy.html"
   },
-  "manifestUpdatedAt": "2026-12-30T19:51:44.662Z",
+  "manifestUpdatedAt": "2026-12-31T07:49:20.280Z",
   "versions": {
-    "current": "0.1.124",
+    "current": "0.1.239",
     "latestPublished": "0.1.72"
   },
   "ship": {
@@ -89,10 +89,10 @@
     "listingStatus": "in_review",
     "visibility": "public",
     "submittedAt": "2026-12-30",
-    "lastStatusAt": "2026-12-30T19:47:33.705Z",
+    "lastStatusAt": "2026-12-31T06:17:04.833Z",
     "submittedVersion": "0.1.94",
     "submittedState": "PENDING_REVIEW",
     "publishedVersion": "0.1.72",
-    "queuedVersion": "0.1.121"
+    "queuedVersion": "0.1.239"
   }
 }

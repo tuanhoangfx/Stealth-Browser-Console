@@ -1385,6 +1385,9 @@ function doesOperatorMatchUrl(opId, urlStr) {
   if (opId === "stripe-checkout-autofill") {
     return /chatgpt\.com|openai\.com|stripe\.com|pay\.google\.com|elevenlabs\.io/i.test(url);
   }
+  if (opId === "sheerid-student-autofill") {
+    return /sheerid\.com|elevenlabs\.io/i.test(url);
+  }
   return false;
 }
 
@@ -1627,6 +1630,30 @@ function buildOperatorRows() {
       primaryAction: {
         id: "open-url",
         url: "https://chatgpt.com/veterans-claim",
+        label: "Open",
+        icon: "external",
+        primary: true,
+      },
+      secondaryAction: { id: "verify-status", label: "Verify", icon: "sync" },
+    },
+    {
+      id: "sheerid-student-autofill",
+      emoji: "🎓",
+      name: "SheerID Student Autofill",
+      platform: "checkout",
+      statusKey: "ok",
+      statusDisplay: {
+        label: "OK",
+        tone: "ok",
+        icon: "check",
+        title: "content-sheerid-student.js active on *.sheerid.com (all frames) — stops before Turnstile",
+      },
+      scope: "services.sheerid.com · all frames",
+      metrics: "Biometric + .edu Pre-fill",
+      synced: syncedLabel,
+      primaryAction: {
+        id: "open-url",
+        url: "https://elevenlabs.io/app/home?studentProgram=true&platform=creative",
         label: "Open",
         icon: "external",
         primary: true,

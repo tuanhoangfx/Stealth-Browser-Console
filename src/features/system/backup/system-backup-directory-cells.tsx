@@ -1,12 +1,10 @@
 import { RotateCcw, ShieldCheck } from "lucide-react";
 import {
-  DIRECTORY_CELL_TRUNCATE,
   DirectoryTableBodyCell,
   formatHubTimestampCompact,
   getDirectorySearchHighlight,
   HubDirectoryEmptyCell,
   HubDirectoryProfileCell,
-  HubDirectorySearchHighlightText,
   HubDirectoryTimestampTooltipCell,
   HubDirectoryValuePopover,
   HubUsersOnOffLabel,

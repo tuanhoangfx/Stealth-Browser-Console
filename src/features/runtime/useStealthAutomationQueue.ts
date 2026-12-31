@@ -8,7 +8,7 @@ import {
   workflowStepsNeedMailCredentials,
 } from "../../lib/vault-scope-preflight";
 import type { WorkflowConfig } from "../workflows/workflow-types";
-import type { ProfileRow, RunHistoryItem } from "../../types";
+import type { ProfileRow } from "../../types";
 
 type LogFn = (level: "info" | "success" | "error" | "warn", source: string, message: string) => void;
 

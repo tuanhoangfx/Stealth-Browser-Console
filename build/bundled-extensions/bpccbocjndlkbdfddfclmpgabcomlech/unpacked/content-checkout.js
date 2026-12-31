@@ -211,7 +211,9 @@ function fillFirstMatchingSelector(selectors, value) {
   for (const sel of selectors) {
     let nodes = [];
     try {
-      nodes = Array.from(document.querySelectorAll(sel));
+      nodes = CHECKOUT_HUD_SSOT?.queryAllDeep
+        ? CHECKOUT_HUD_SSOT.queryAllDeep(sel, document)
+        : Array.from(document.querySelectorAll(sel));
     } catch {
       nodes = [];
     }
@@ -326,7 +328,7 @@ function clickOfferClaimButtonInTopFrame() {
   if (document.querySelector('iframe[src*="/checkout/"]')) return false;
   const candidates = Array.from(document.querySelectorAll("button, a[role='button'], a")).filter(isVisibleElement);
   const claimBtn = candidates.find((el) => {
-    const txt = (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ");
+    const txt = (el.textContent || "").trim().replace(/\s+/g, " ");
     return /^(claim offer|claim free offer|try plus free|start free trial|nhận ưu đãi miễn phí|dùng thử miễn phí)$/i.test(txt);
   });
   if (claimBtn) {
@@ -335,7 +337,11 @@ function clickOfferClaimButtonInTopFrame() {
     } catch {
       /* ignore */
     }
-    claimBtn.click();
+    if (CHECKOUT_HUD_SSOT?.clickElementReliableSsot) {
+      CHECKOUT_HUD_SSOT.clickElementReliableSsot(claimBtn);
+    } else {
+      claimBtn.click();
+    }
     return true;
   }
   return false;
@@ -362,7 +368,7 @@ function clickSubscribeSubmitButtonInTopFrame() {
       ),
     ).filter(isVisibleElement);
     const match = candidates.find((el) => {
-      const txt = (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ");
+      const txt = (el.textContent || "").trim().replace(/\s+/g, " ");
       return /^(subscribe|start trial|start free trial|pay|complete order|đăng ký|thanh toán)$/i.test(txt);
     });
     if (match) {
@@ -376,7 +382,11 @@ function clickSubscribeSubmitButtonInTopFrame() {
     } catch {
       /* ignore */
     }
-    subBtn.click();
+    if (CHECKOUT_HUD_SSOT?.clickElementReliableSsot) {
+      CHECKOUT_HUD_SSOT.clickElementReliableSsot(subBtn);
+    } else {
+      subBtn.click();
+    }
     return true;
   }
   return false;
@@ -513,7 +523,9 @@ function detectVisibleCaptchaChallenge() {
       const rect = el.getBoundingClientRect();
       return rect.width > 40 && rect.height > 40;
     });
-    const bodyText = String(document.body?.innerText || "");
+    const bodyText = CHECKOUT_HUD_SSOT?.readBoundedTextFast
+      ? CHECKOUT_HUD_SSOT.readBoundedTextFast(document.body, 3200)
+      : String(document.body?.textContent || "").slice(0, 3200);
     const hasChallengeText = /one more step before you[’']?re done|select the checkbox below to continue/i.test(bodyText);
     if (hasVisibleIframe || hasChallengeText) {
       if (autoSubmitTimerId) {
@@ -833,7 +845,7 @@ function checkPageDeclineAlert() {
   );
   for (const node of alertNodes) {
     if (!isVisibleElement(node)) continue;
-    const txt = (node.innerText || node.textContent || "").trim();
+    const txt = (node.textContent || "").trim();
     if (txt && DECLINE_TEXT_RE.test(txt)) {
       const m = txt.match(DECLINE_TEXT_RE);
       const reason = m ? m[0] : txt.slice(0, 80);
@@ -866,6 +878,7 @@ let lastPausedNoticeShown = false;
 function tickCheckoutOperator() {
   try {
     if (checkoutContextInvalidated) return;
+    if (document.hidden) return;
     if (IS_TOP_FRAME) {
       if (!e0002SignedIn) return;
       const captchaVisible = detectVisibleCaptchaChallenge();
@@ -928,8 +941,24 @@ function tickCheckoutOperator() {
   }
 }
 
+let checkoutMutTimer = null;
+function scheduleCheckoutTick() {
+  if (checkoutMutTimer || checkoutContextInvalidated || document.hidden) return;
+  checkoutMutTimer = setTimeout(() => {
+    checkoutMutTimer = null;
+    tickCheckoutOperator();
+  }, 220);
+}
+
 tickCheckoutOperator();
-setInterval(tickCheckoutOperator, 1800);
+if (document.documentElement && typeof MutationObserver !== "undefined") {
+  const checkoutObserver = new MutationObserver(() => scheduleCheckoutTick());
+  checkoutObserver.observe(document.documentElement, { childList: true, subtree: true });
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) tickCheckoutOperator();
+});
+setInterval(tickCheckoutOperator, 3000);
 
 chrome.runtime?.onMessage?.addListener?.((msg, _sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return false;

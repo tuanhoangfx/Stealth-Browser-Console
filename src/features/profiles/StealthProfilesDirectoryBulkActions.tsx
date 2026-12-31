@@ -215,6 +215,20 @@ export function StealthProfilesDirectoryBulkActions({
         icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>⏹️</span>}
         label="Close"
         title={closeTitle}
+        hint={{
+          title: closeAllMode ? "Close All Running" : "Close Profiles",
+          titleGlyph: { emoji: "⏹️" },
+          description: closeAllMode
+            ? "Stop every currently running Stealth browser session."
+            : "Stop running browser sessions for the selected profiles.",
+          optionsLabel: "Scope",
+          lines: [
+            {
+              label: closeAllMode ? "Target" : "Selected",
+              detail: closeAllMode ? "All active sessions" : `${selectedCount} profile(s)`,
+            },
+          ],
+        }}
         tone="rose"
         disabled={!closeEnabled || syncBusy}
         onClick={closeAllMode ? onCloseAllRunning : onClose}

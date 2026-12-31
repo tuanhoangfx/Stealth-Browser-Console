@@ -30,7 +30,7 @@
   let statusText = "Ready to fill Student form";
   let statusTone = "info";
 
-  function sendMsg(payload) {
+  function sendMsg(payload, attempt = 0) {
     if (contextInvalidated || !chrome?.runtime?.id) {
       return Promise.resolve({ ok: false, contextInvalidated: true });
     }
@@ -40,7 +40,17 @@
           const err = chrome.runtime?.lastError;
           if (err) {
             const m = String(err.message || err);
-            if (/Extension context invalidated/i.test(m)) contextInvalidated = true;
+            if (/Extension context invalidated/i.test(m)) {
+              contextInvalidated = true;
+              resolve({ ok: false, error: m });
+              return;
+            }
+            if (attempt < 2 && /Receiving end does not exist|Could not establish connection/i.test(m)) {
+              setTimeout(() => {
+                sendMsg(payload, attempt + 1).then(resolve);
+              }, 350 * (attempt + 1));
+              return;
+            }
             resolve({ ok: false, error: m });
             return;
           }
@@ -153,53 +163,73 @@
     if (SSOT?.isRestrictedHumanChallengeElement?.(inputEl)) return false;
     const inputId = String(inputEl.id || "").trim();
     const isSchoolInput = inputId === "sid-college-name";
-    if (!isSchoolInput) {
-      try {
-        inputEl.focus?.({ preventScroll: true });
-        inputEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, view: window }));
-        inputEl.click?.();
-      } catch {
-        /* ignore */
-      }
+    try {
+      inputEl.scrollIntoView?.({ block: "center", behavior: "instant" });
+    } catch {
+      /* ignore */
     }
+    try {
+      inputEl.focus?.({ preventScroll: true });
+      inputEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, view: window }));
+      inputEl.click?.();
+    } catch {
+      /* ignore */
+    }
+    await sleep(isSchoolInput ? 120 : 60);
     setComboboxInputText(inputEl, searchText);
-    await sleep(isSchoolInput ? 280 : 200);
+    await sleep(isSchoolInput ? 350 : 200);
 
+    const searchLow = String(searchText || "").trim().toLowerCase();
     const normalizedTerms = [searchText, ...matchTerms]
       .map((t) => String(t || "").trim().toLowerCase())
       .filter(Boolean);
 
+    const ariaControls = String(inputEl.getAttribute("aria-controls") || "").trim();
+    const ctrlBase = ariaControls.replace(/-menu$/i, "");
+    const ctrlPrefixSelector = ctrlBase ? `[id^="${CSS.escape(`${ctrlBase}-item-`)}"]` : "";
     const itemPrefix = inputId ? `${inputId}-item-` : "";
     const strictPrefixSelector = inputId ? `[id^="${CSS.escape(itemPrefix)}"]` : "";
-    const fallbackSelector = '[role="option"], [role="listbox"] li';
-    const combinedSelector = isSchoolInput && strictPrefixSelector
-      ? strictPrefixSelector
-      : strictPrefixSelector
-        ? `${strictPrefixSelector}, ${fallbackSelector}`
-        : fallbackSelector;
+    const fallbackSelector = ariaControls
+      ? `#${CSS.escape(ariaControls)} [role="option"], #${CSS.escape(ariaControls)} li, [role="option"], [role="listbox"] li`
+      : '[role="option"], [role="listbox"] li';
+    const combinedSelector = [strictPrefixSelector, ctrlPrefixSelector, fallbackSelector].filter(Boolean).join(", ");
+
+    const scoreOption = (el) => {
+      const idLow = String(el?.id || "").toLowerCase();
+      if (isSchoolInput && (idLow.startsWith("sid-country-") || idLow.startsWith("sid-birthdate"))) {
+        return -1;
+      }
+      if (!isSchoolInput && itemPrefix && idLow.includes("-item-") && !idLow.startsWith(itemPrefix.toLowerCase())) {
+        return -1;
+      }
+      const rect = el.getBoundingClientRect?.();
+      if (!rect || rect.height <= 0) return -1;
+      const txt = String(el.textContent || "").trim().toLowerCase();
+      if (!txt) return -1;
+      let best = 0;
+      for (const term of normalizedTerms) {
+        if (txt === term) best = Math.max(best, 100);
+        else if (term !== searchLow && txt.includes(term)) best = Math.max(best, 85);
+        else if (txt.startsWith(searchLow)) best = Math.max(best, 65);
+        else if (txt.includes(term)) best = Math.max(best, 30);
+      }
+      return best;
+    };
 
     const opt = await waitForSelector(combinedSelector, {
       timeoutMs,
-      predicate: (el) => {
-        if (itemPrefix && el.id && el.id.includes("-item-") && !el.id.startsWith(itemPrefix)) {
-          return false;
-        }
-        const txt = String(el.textContent || "").trim().toLowerCase();
-        if (!txt) return false;
-        const rect = el.getBoundingClientRect?.();
-        if (!rect || rect.height <= 0) return false;
-        return normalizedTerms.some((term) => txt.includes(term));
-      },
+      predicate: (el) => scoreOption(el) > 0,
     });
 
-    const targetOpt =
-      opt ||
-      Array.from(document.querySelectorAll(isSchoolInput ? strictPrefixSelector : strictPrefixSelector || fallbackSelector)).find((el) => {
-        const rect = el.getBoundingClientRect?.();
-        return rect && rect.height > 0 && String(el.textContent || "").trim().length > 0;
-      });
+    const allCandidates = Array.from(document.querySelectorAll(combinedSelector))
+      .map((el) => ({ el, score: scoreOption(el) }))
+      .filter((x) => x.score >= (opt ? 1 : 0))
+      .sort((a, b) => b.score - a.score);
+
+    const targetOpt = allCandidates[0]?.el || opt || null;
 
     if (targetOpt) {
+      targetOpt.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
       targetOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
       targetOpt.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
       targetOpt.click();
@@ -216,7 +246,7 @@
           /* ignore */
         }
       }
-      return true;
+      return Boolean(String(inputEl.value || "").trim()) || !stillOpen;
     }
 
     // Downshift fallback via ArrowDown + Enter
@@ -253,10 +283,13 @@
       }
 
       // Wait for #sid-college-name to become enabled after Country selection
-      const schoolEl = await waitForSelector("#sid-college-name", {
-        predicate: (el) => !el.disabled,
-        timeoutMs: 3000,
-      });
+      const schoolEl = await waitForSelector(
+        '#sid-college-name, input[aria-controls*="sid-college-name"], input[aria-labelledby*="sid-college-name"]',
+        {
+          predicate: (el) => !el.disabled,
+          timeoutMs: 3000,
+        },
+      );
       if (schoolEl && (student.schoolSearchQuery || student.schoolName)) {
         const schoolQuery = student.schoolSearchQuery || student.schoolName;
         let okSchool = await selectComboboxOption(
@@ -321,6 +354,17 @@
       const emailEl = document.querySelector("#sid-email");
       if (emailEl && student.email && setInputVal(emailEl, student.email)) {
         filledFields.push("email");
+      }
+
+      // Guard against late Downshift blur clearing #sid-college-name
+      if (schoolEl && !String(schoolEl.value || "").trim() && (student.schoolSearchQuery || student.schoolName)) {
+        const reOk = await selectComboboxOption(
+          schoolEl,
+          student.schoolSearchQuery || student.schoolName,
+          [student.schoolName, student.schoolSearchQuery],
+          { timeoutMs: 5000 },
+        );
+        if (reOk && !filledFields.includes("school")) filledFields.push("school");
       }
 
       document.documentElement.dataset.e0002SheeridFilled = "1";
@@ -439,7 +483,8 @@
         border-radius: 8px;
         padding: 7px;
       }
-      .custom-box input {
+      .custom-box input,
+      .custom-box textarea {
         width: 100%;
         box-sizing: border-box;
         border-radius: 6px;
@@ -448,6 +493,8 @@
         color: #f1f5f9;
         padding: 4px 7px;
         font-size: 11px;
+        font-family: inherit;
+      }
       }
     `;
   }
@@ -505,6 +552,11 @@
                      <button type="button" class="primary" data-action="apply-custom">Apply & Fill</button>
                      <button type="button" class="secondary" data-action="toggle-custom">Cancel</button>
                    </div>
+                   <textarea rows="3" data-custom="batch" placeholder="Batch CSV/lines: Full Name, YYYY-MM-DD, student@school.edu, School Name"></textarea>
+                   <div class="actions">
+                     <button type="button" class="secondary" data-action="save-batch">Save Batch Roster</button>
+                     <button type="button" class="secondary" data-action="clear-batch">Clear Roster</button>
+                   </div>
                  </div>`
               : ""
           }
@@ -543,6 +595,12 @@
     });
     hudShadow.querySelector('[data-action="apply-custom"]')?.addEventListener("click", () => {
       void applyCustomStudentAndFill();
+    });
+    hudShadow.querySelector('[data-action="save-batch"]')?.addEventListener("click", () => {
+      void saveBatchRosterAndFill();
+    });
+    hudShadow.querySelector('[data-action="clear-batch"]')?.addEventListener("click", () => {
+      void clearBatchRoster();
     });
     hudShadow.querySelector('[data-action="open-webmail"]')?.addEventListener("click", () => {
       if (activeWebmailUrl) window.open(activeWebmailUrl, "_blank", "noopener");
@@ -610,6 +668,36 @@
     statusText = res.ok
       ? `Pre-filled custom ${email} — tick Cloudflare verification & click Submit.`
       : `Partial fill (${(res.filledFields || []).join(", ") || "none"}) — check form fields.`;
+    renderHud();
+  }
+
+  async function saveBatchRosterAndFill() {
+    if (!hudShadow || busyFill) return;
+    const rawText = String(hudShadow.querySelector('[data-custom="batch"]')?.value || "").trim();
+    if (!rawText) {
+      statusTone = "warn";
+      statusText = "Paste 1 or more student lines (Name, DOB, .edu Email, School).";
+      renderHud();
+      return;
+    }
+    const res = await sendMsg({ type: "E0002_STUDENT_SAVE_ROSTER", rawText, resetUsed: false });
+    if (!res?.ok || !res?.count) {
+      statusTone = "warn";
+      statusText = res?.error || "No valid .edu email rows found in batch text.";
+      renderHud();
+      return;
+    }
+    customEditorOpen = false;
+    statusTone = "ok";
+    statusText = `Saved ${res.count} class student(s) — auto-filling first unused…`;
+    renderHud();
+    await runLoadAndFill({ rotate: false, forceFill: true });
+  }
+
+  async function clearBatchRoster() {
+    await sendMsg({ type: "E0002_STUDENT_CLEAR_ROSTER" });
+    statusTone = "info";
+    statusText = "Cleared saved class roster — switched back to P0020 .edu pool.";
     renderHud();
   }
 
@@ -705,6 +793,7 @@
       renderHud();
       await sendMsg({
         type: "E0002_STUDENT_MARK_EDU_USED",
+        email: currentAssist?.student?.email || "",
         eduRowId: currentAssist?.student?.eduRowId || "",
         eduService: currentAssist?.student?.eduService || "",
         profileCode: currentAssist?.profileCode || "",
@@ -720,10 +809,11 @@
 
   async function markEduClaimedNow() {
     const st = currentAssist?.student;
-    if (!st?.eduRowId) return;
+    if (!st?.eduRowId && !st?.email) return;
     const res = await sendMsg({
       type: "E0002_STUDENT_MARK_EDU_USED",
-      eduRowId: st.eduRowId,
+      email: st.email || "",
+      eduRowId: st.eduRowId || "",
       eduService: st.eduService || "Temp Mail",
       profileCode: currentAssist?.profileCode || "",
       pageEmail: extractPageHintEmail(),
@@ -746,11 +836,12 @@
     }
     renderHud();
     if (formReady && !busyFill && !autoFilledVerificationKey && !autoFillAttempted) {
-      const firstEmpty = !String(document.querySelector("#sid-first-name")?.value || "").trim();
-      const emailEmpty = !String(document.querySelector("#sid-email")?.value || "").trim();
-      if (firstEmpty && emailEmpty) {
+      const curFirst = String(document.querySelector("#sid-first-name")?.value || "").trim();
+      const curEmail = String(document.querySelector("#sid-email")?.value || "").trim();
+      const hasEduEmail = /\.edu(?:\.[a-z]{2,})?$/i.test(curEmail);
+      if (!curFirst || !hasEduEmail) {
         autoFillAttempted = true;
-        void runLoadAndFill({ rotate: false, forceFill: false });
+        void runLoadAndFill({ rotate: false, forceFill: true });
       }
     }
   }

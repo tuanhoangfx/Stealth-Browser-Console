@@ -104,6 +104,32 @@
                   </button>
                 </div>
               </div>
+
+              <div class="solver-form-row vault-p0020-runner-row">
+                <label class="solver-form-label" for="vaultP0020ActionSelect">
+                  <span>⚡</span>
+                  <span>P0020 Action</span>
+                </label>
+                <div class="vault-p0020-runner-controls">
+                  <div class="hub-ext-select-host">
+                    <div id="vault-p0020-action-dd-root"></div>
+                    <select id="vaultP0020ActionSelect" class="solver-select" hidden>
+                      <option value="probe_quota">Probe Plan &amp; Quota</option>
+                      <option value="reauth_session_sso">Login &amp; Check</option>
+                      <option value="enroll_2fa_totp">Enroll / Sync 2FA</option>
+                      <option value="link_standalone_password">Sync Password</option>
+                      <option value="harvest_api_key">Harvest Key &amp; Session</option>
+                      <option value="rotate_password_logout_sessions">Rotate Pass &amp; Logout</option>
+                      <option value="submit_appeal">Submit Appeal</option>
+                      <option value="recheck_appeals">Recheck Appealed</option>
+                    </select>
+                  </div>
+                  <button type="button" id="vaultRunP0020ActionBtn" class="cookie-bulk-btn cookie-bulk-btn--active" title="Run selected P0020 account automation on active Stealth slot">
+                    <span data-icon="bolt" aria-hidden="true"></span>
+                    <span>Run Action</span>
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div class="solver-form-card">
@@ -169,47 +195,117 @@
 
             <div class="solver-form-card">
               <div class="solver-form-card__head">
-                <span>Solver Routing &amp; API Credentials</span>
+                <span>Live Provider Balances &amp; Health</span>
+                <button type="button" id="solverRefreshBalancesBtn" class="operator-action-btn" title="Probe live balances &amp; readiness across all providers">
+                  <span data-icon="refresh" aria-hidden="true"></span>
+                  <span>Check Balances</span>
+                </button>
+              </div>
+              <div id="solverBreakdownGrid" class="solver-breakdown-grid"></div>
+            </div>
+
+            <div id="solverAdaptiveMatrixCard" class="solver-form-card">
+              <div class="solver-form-card__head">
+                <span>Adaptive Cost &amp; Success-Rate Allocation</span>
+                <span id="solverAdaptiveStrategyBadge" class="solver-tier-badge">Cost × Success Weighted</span>
+              </div>
+              <div id="solverAdaptiveMatrixBody" class="solver-matrix-list"></div>
+            </div>
+
+            <div id="solverRecentSolvesCard" class="solver-form-card">
+              <div class="solver-form-card__head">
+                <span>Recent Captcha Solves &amp; Avg Latency</span>
+                <span id="solverAvgLatencyBadge" class="solver-tier-badge">Avg — ms</span>
+              </div>
+              <div id="solverRecentSolvesList" class="solver-recent-list"></div>
+            </div>
+
+            <div id="solverDiscoveryCard" class="solver-form-card">
+              <div class="solver-form-card__head">
+                <span>Coverage Audit &amp; API Key Advisor</span>
+                <span id="solverCoverageBadge" class="solver-tier-badge">Coverage —</span>
+              </div>
+              <div id="solverAdvisorList" class="solver-advisor-list"></div>
+              <div id="solverDiscoveryGapsList" class="solver-recent-list"></div>
+            </div>
+
+            <div class="solver-form-card">
+              <div class="solver-form-card__head">
+                <span>Multi-Source Solver Routing &amp; API Credentials</span>
+                <span id="solverReadyProvidersBadge" class="solver-tier-badge">Multi-Tier</span>
               </div>
 
               <div class="solver-form-row">
                 <label class="solver-form-label" for="providerSelect">
-                  <span>🤖</span>
+                  <span>🛡️</span>
                   <span>Preferred Provider</span>
                 </label>
                 <div class="hub-ext-select-host">
                   <div id="solver-provider-dd-root"></div>
                   <select id="providerSelect" class="solver-select" hidden>
-                    <option value="auto">Auto Waterfall (CapSolver → 2Captcha → 9Router Vision AI)</option>
+                    <option value="auto">Auto Waterfall (Multi-Source → 9Router Vision AI)</option>
                     <option value="9router_vision">9Router Vision AI Only ($0 Included)</option>
+                    <option value="omocaptcha">OmoCaptcha API (FunCaptcha / TikTok / Grid)</option>
                     <option value="capsolver">CapSolver Commercial API</option>
                     <option value="2captcha">2Captcha Commercial API</option>
+                    <option value="anticaptcha">Anti-Captcha API</option>
+                    <option value="yescaptcha">YesCaptcha API</option>
                   </select>
                 </div>
               </div>
 
-              <div class="solver-form-row">
-                <label class="solver-form-label" for="capsolverKey">
-                  <span>🔑</span>
-                  <span>CapSolver API Key</span>
-                </label>
-                <input id="capsolverKey" class="solver-input" type="password" placeholder="CAP-… (leave blank to keep saved)" autocomplete="off" spellcheck="false" />
+              <div id="solverSupportedTypesInfo" class="solver-supported-pills">
+                Supported: FunCaptcha / Arkose · reCAPTCHA v2 &amp; Enterprise · Turnstile · hCaptcha · GeeTest v3/v4 · AWS WAF · TikTok 3D/Rotate/Slider · OCR · Vision AI Fallback
               </div>
 
-              <div class="solver-form-row">
-                <label class="solver-form-label" for="twocaptchaKey">
-                  <span>🔐</span>
-                  <span>2Captcha API Key</span>
-                </label>
-                <input id="twocaptchaKey" class="solver-input" type="password" placeholder="32-char hex key (optional)" autocomplete="off" spellcheck="false" />
+              <div class="solver-keys-grid">
+                <div class="solver-form-row">
+                  <label class="solver-form-label" for="omocaptchaKey">
+                    <span>⚡</span>
+                    <span>OmoCaptcha API Key</span>
+                  </label>
+                  <input id="omocaptchaKey" class="solver-input" type="password" placeholder="apitoken… (leave blank to keep saved)" autocomplete="off" spellcheck="false" />
+                </div>
+
+                <div class="solver-form-row">
+                  <label class="solver-form-label" for="capsolverKey">
+                    <span>🔑</span>
+                    <span>CapSolver API Key</span>
+                  </label>
+                  <input id="capsolverKey" class="solver-input" type="password" placeholder="CAP-… (leave blank to keep saved)" autocomplete="off" spellcheck="false" />
+                </div>
+
+                <div class="solver-form-row">
+                  <label class="solver-form-label" for="twocaptchaKey">
+                    <span>🔐</span>
+                    <span>2Captcha API Key</span>
+                  </label>
+                  <input id="twocaptchaKey" class="solver-input" type="password" placeholder="32-char hex key (optional)" autocomplete="off" spellcheck="false" />
+                </div>
+
+                <div class="solver-form-row">
+                  <label class="solver-form-label" for="anticaptchaKey">
+                    <span>⚙️</span>
+                    <span>Anti-Captcha API Key</span>
+                  </label>
+                  <input id="anticaptchaKey" class="solver-input" type="password" placeholder="32-char API key (optional)" autocomplete="off" spellcheck="false" />
+                </div>
+
+                <div class="solver-form-row">
+                  <label class="solver-form-label" for="yescaptchaKey">
+                    <span>🌐</span>
+                    <span>YesCaptcha API Key</span>
+                  </label>
+                  <input id="yescaptchaKey" class="solver-input" type="password" placeholder="Client key (optional)" autocomplete="off" spellcheck="false" />
+                </div>
               </div>
 
               <div class="solver-actions-bar">
                 <div id="statusMsg" class="solver-status-msg">Ready.</div>
                 <div class="solver-actions-btns">
                   <button type="button" id="testBtn" class="cookie-bulk-btn cookie-bulk-btn--import">
-                    <span data-icon="bolt" aria-hidden="true"></span>
-                    <span>Test Vision AI</span>
+                    <span data-icon="FlaskConical" aria-hidden="true"></span>
+                    <span>Test Solver</span>
                   </button>
                   <button type="button" id="saveBtn" class="cookie-bulk-btn cookie-bulk-btn--active">
                     <span data-icon="save" aria-hidden="true"></span>

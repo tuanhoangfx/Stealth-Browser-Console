@@ -131,6 +131,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
             icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>◀️</span>}
             label="Hide"
             title="Collapse Farm Control Rail"
+            hint={{
+              title: "Hide Control Rail",
+              titleGlyph: { emoji: "◀️" },
+              description: "Collapse the left Farm Control & Sliders panel to widen the Phone Wall.",
+              optionsLabel: "Layout",
+              lines: [{ label: "Restore", detail: "Use Controls button in top bar" }],
+            }}
             onClick={onCollapse}
             className="!h-6 !px-1.5"
           />
@@ -205,6 +212,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
               }
               label={autoStream ? "Live On" : "Paused"}
               title="Toggle live H.264 & JPEG screen auto-stream"
+              hint={{
+                title: autoStream ? "Pause Auto-Stream" : "Resume Auto-Stream",
+                titleGlyph: { emoji: autoStream ? "⏸️" : "▶️" },
+                description: "Toggle live screen frame refresh across Mobile Farm display cards.",
+                optionsLabel: "Stream",
+                lines: [{ label: "Rate", detail: `${(refreshIntervalMs / 1000).toFixed(2)}s interval` }],
+              }}
               onClick={() => setAutoStream((v) => !v)}
               className="w-full justify-center !px-2"
             />
@@ -215,6 +229,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
               iconPulsing={patrolRunning}
               label={patrolRunning ? "Patrol ON" : "Auto Patrol"}
               title="Autonomous Antidetect feed scroll & touch patrol across active displays"
+              hint={{
+                title: "Auto Patrol",
+                titleGlyph: { emoji: "📡" },
+                description: "Run automated Antidetect feed scrolling and touch patrol across active screens.",
+                optionsLabel: "State",
+                lines: [{ label: "Mode", detail: patrolRunning ? "Patrol running" : "Standby" }],
+              }}
               disabled={Boolean(actionBusy)}
               onClick={() => void handleTogglePatrol()}
               className="w-full justify-center !px-2"
@@ -225,6 +246,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
               icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>▦</span>}
               label={`4x Pool (${virtualPoolCount}/4)`}
               title="Spawn 4 concurrent Virtual Displays (D1–D4) bound to isolated Multi-User slots (U10–U13)"
+              hint={{
+                title: "4x Virtual Pool",
+                titleGlyph: { emoji: "▦" },
+                description: "Spawn 4 concurrent Virtual Displays bound to isolated Android user slots.",
+                optionsLabel: "Pool",
+                lines: [{ label: "Active", detail: `${virtualPoolCount}/4 displays mounted` }],
+              }}
               disabled={Boolean(actionBusy)}
               onClick={() => void handleEnsureVirtualDisplayPool()}
               className="w-full justify-center !px-2"
@@ -235,6 +263,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
               icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>🖥️</span>}
               label={dualWall ? "Dual Wall ON" : "Dual Wall"}
               title="Show all connected Android devices side-by-side on the Phone Wall with independent touch routing"
+              hint={{
+                title: "Dual Wall",
+                titleGlyph: { emoji: "🖥️" },
+                description: "Display all online Android devices side-by-side with independent touch routing.",
+                optionsLabel: "View",
+                lines: [{ label: "State", detail: dualWall ? "All devices visible" : "Active device only" }],
+              }}
               onClick={() => {
                 setDualWall((v) => !v);
                 pushToast(
@@ -256,6 +291,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
               }
               label={syncMaster ? "Sync ON" : "Sync All"}
               title="Broadcast taps, swipes, and keyevents across all active displays"
+              hint={{
+                title: "Master Sync",
+                titleGlyph: { emoji: syncMaster ? "🟢" : "📡" },
+                description: "Broadcast taps, swipes, and keyevents simultaneously across all active displays.",
+                optionsLabel: "Sync",
+                lines: [{ label: "State", detail: syncMaster ? "Broadcasting input" : "Single screen input" }],
+              }}
               onClick={() => {
                 setSyncMaster((v) => !v);
                 pushToast(
@@ -273,6 +315,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
               icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>📶</span>}
               label="Wi-Fi Heal"
               title="Auto-scan Android 11-16 dynamic Wireless Debugging port & reconnect ADB over Wi-Fi"
+              hint={{
+                title: "Wi-Fi ADB Heal",
+                titleGlyph: { emoji: "📶" },
+                description: "Scan the LAN for dynamic Wireless Debugging ports and reconnect ADB.",
+                optionsLabel: "Transport",
+                lines: [{ label: "Mode", detail: "Wireless / USB ADB recovery" }],
+              }}
               disabled={Boolean(actionBusy)}
               onClick={() => void handleReconnectWifiAdb()}
               className="w-full justify-center !px-2"
@@ -283,6 +332,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
               icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>➕</span>}
               label="+1 Display"
               title="Spawn 1 parallel 1080x2400 virtual display for background Agent tasks"
+              hint={{
+                title: "Add Virtual Display",
+                titleGlyph: { emoji: "➕" },
+                description: "Spawn one parallel 1080x2400 Android virtual display for background tasks.",
+                optionsLabel: "Target",
+                lines: [{ label: "Resolution", detail: "1080x2400 virtual screen" }],
+              }}
               disabled={Boolean(actionBusy)}
               onClick={() => void handleEnsureVirtualDisplay()}
               className="w-full justify-center !px-2"
@@ -293,6 +349,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
               icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>↗️</span>}
               label="Live Control"
               title="Open native 60fps Live Control window"
+              hint={{
+                title: "Live Control Window",
+                titleGlyph: { emoji: "↗️" },
+                description: "Open the native 60fps scrcpy Live Control window for the active device.",
+                optionsLabel: "Stream",
+                lines: [{ label: "Engine", detail: "60fps low-latency window" }],
+              }}
               onClick={() => void dispatchControl({ action: "open-scrcpy" }, "Opened 60fps Live Control Window")}
               className="w-full justify-center !px-2"
             />
@@ -303,6 +366,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
               iconSpinning={loading}
               label="Refresh"
               title="Capture fresh frame across all displays now"
+              hint={{
+                title: "Refresh Displays",
+                titleGlyph: { emoji: "🔄" },
+                description: "Capture a fresh screenshot frame and telemetry state from every connected display.",
+                optionsLabel: "Action",
+                lines: [{ label: "Status", detail: loading ? "Refreshing…" : "On-demand capture" }],
+              }}
               disabled={loading}
               onClick={() => void pullFarmLiveState(true)}
               className="w-full justify-center !px-2"
@@ -315,6 +385,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
               icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>✖️</span>}
               label={`Close ${virtualPoolCount} Virtual Display(s)`}
               title="Release virtual displays D1..D4"
+              hint={{
+                title: "Close Virtual Displays",
+                titleGlyph: { emoji: "✖️" },
+                description: "Tear down and release active Android virtual displays D1..D4.",
+                optionsLabel: "Active",
+                lines: [{ label: "Count", detail: `${virtualPoolCount} display(s)` }],
+              }}
               disabled={Boolean(actionBusy)}
               onClick={() => void handleCloseVirtualDisplayPool()}
               className="w-full justify-center !px-2"
@@ -591,6 +668,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
                     icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>🗑️</span>}
                     label="Reap RAM & Prune"
                     title="Stop idle secondary Android users (u10..u99), drop kernel caches, and prune stale slots"
+                    hint={{
+                      title: "Reap RAM & Prune",
+                      titleGlyph: { emoji: "🗑️" },
+                      description: "Stop idle secondary Android users (u10..u99), drop kernel caches, and free RAM.",
+                      optionsLabel: "Action",
+                      lines: [{ label: "Scope", detail: "Idle u10..u99 slots" }],
+                    }}
                     disabled={Boolean(actionBusy)}
                     onClick={() =>
                       void dispatchControl(
@@ -606,6 +690,13 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
                   icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>🛡️</span>}
                   label={actionBusy === "provision-npo" ? "Provisioning 80–85%…" : "Verify / Provision 80–85% Never-Power-Off"}
                   title="Push 01-p0002-stealth-boot.sh & 99-stealth-server-hardening.sh, enforce 80-85% charge hysteresis & Display 0 OFF"
+                  hint={{
+                    title: "Never-Power-Off Hardening",
+                    titleGlyph: { emoji: "🛡️" },
+                    description: "Enforce 80-85% battery charge hysteresis and Display 0 doze mode on Pixel 6a.",
+                    optionsLabel: "Policy",
+                    lines: [{ label: "Battery Band", detail: "80% – 85% hysteresis" }],
+                  }}
                   disabled={Boolean(actionBusy)}
                   onClick={async () => {
                     setActionBusy("provision-npo");
@@ -655,6 +746,18 @@ export const MobileFarmControlRail = memo(function MobileFarmControlRail({
                       ? `30m Auto-Harvester ON · Last scan: ${new Date(liveState.gmailMarlHarvester.lastRunAt).toLocaleTimeString()} · Next: ${liveState.gmailMarlHarvester.nextRunAt ? new Date(liveState.gmailMarlHarvester.nextRunAt).toLocaleTimeString() : "in 30m"}`
                       : "Scan all pending 48h recovery_appeal_submitted Gmail accounts via MS Graph OAuth2 & auto-unlock linked Gmail + Facebook"
                   }
+                  hint={{
+                    title: "Harvest 48h Recovery Links",
+                    titleGlyph: { emoji: "🔄" },
+                    description: "Scan 48h recovery mailboxes via MS Graph OAuth2 and auto-unlock linked Gmail/FB accounts.",
+                    optionsLabel: "Queue",
+                    lines: [
+                      {
+                        label: "Pending",
+                        detail: `${liveState?.gmailMarlHarvester?.pendingCount ?? 8} account(s)`,
+                      },
+                    ],
+                  }}
                   disabled={Boolean(actionBusy)}
                   onClick={async () => {
                     setActionBusy("harvest-marl");

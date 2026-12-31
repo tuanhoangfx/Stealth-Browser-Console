@@ -31,7 +31,7 @@ import {
 const WEB_TABLE_COLUMNS = [
   { key: "category", label: "Category", colClassName: "col-web-category", emoji: "🔖", hintKey: "category" },
   { key: "platform", label: "Platform", colClassName: "col-web-platform", emoji: "🏷️", hintKey: "platform" },
-  { key: "actions", label: "Actions", colClassName: "col-web-actions", emoji: "⚡", hintKey: "actions" },
+  { key: "actions", label: "Action", colClassName: "col-web-actions", emoji: "▶️", hintKey: "actions" },
   { key: "hyperlink", label: "Hyperlink", colClassName: "col-web-hyperlink", emoji: "🔗", hintKey: "hyperlink" },
   { key: "feature", label: "Feature", colClassName: "col-web-feature", emoji: "🎯", hintKey: "feature" },
 ];
@@ -661,11 +661,11 @@ export function createWebTabController({
         },
         cells: {
           category: {
-            kind: "badge",
+            kind: "text",
             cellTitle: row.category,
             popoverTitle: "Category",
             text: `${row.categoryEmoji} ${row.categoryLabel}`,
-            badgeClassName: "web-category-pill",
+            spanClassName: "web-category-pill",
           },
           platform: {
             kind: "operator-title",
@@ -718,18 +718,18 @@ export function createWebTabController({
             ],
           },
           hyperlink: {
-            kind: "badge",
+            kind: "text",
             cellTitle: row.hyperlink,
             popoverTitle: `${row.platform} · Hyperlink`,
             text: row.hyperlink,
-            badgeClassName: "operator-mono-pill",
+            spanClassName: "hub-users-directory-body-text web-hyperlink-text",
           },
           feature: {
-            kind: "badge",
-            cellTitle: row.feature || "—",
+            kind: "text",
+            cellTitle: row.feature || "",
             popoverTitle: `${row.platform} · Feature`,
-            text: row.feature || "—",
-            badgeClassName: "web-feature-text",
+            text: row.feature || "",
+            spanClassName: "hub-users-directory-body-text web-feature-text",
           },
         },
       };

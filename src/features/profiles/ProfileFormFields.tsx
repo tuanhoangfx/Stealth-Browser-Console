@@ -241,7 +241,7 @@ export function ProfileFormFields({
               onChange={(value) => editDevice({ userAgent: value })}
               placeholder="⚙️ Auto (Coherent UA)"
               trailingAction={
-                Boolean(String(device.userAgent || "").trim()) ? (
+                String(device.userAgent || "").trim() ? (
                   <span
                     role="button"
                     tabIndex={0}

@@ -23,6 +23,7 @@ import {
   P0020_CORE_ACTION_META,
   populateHubWorkspaceUserModal,
   renderHubUserModalLog,
+  resolveE0002P0020ActionCatalog,
   splitHubShortcutKeys,
 } from "./hub-workspace-user-modal.js";
 import {
@@ -63,6 +64,7 @@ import { generateStandardVaultPassword } from "./vault-plan-capture.js";
 const P0002_BASES = [
   window.E0002_BUILD?.socialHubApi || "http://127.0.0.1:3002",
   window.E0002_BUILD?.socialHubWeb || "http://127.0.0.1:5174",
+  "http://100.88.80.113:8814",
 ];
 
 const ACTIVITY_HOUR_MS = 3600_000;
@@ -111,8 +113,8 @@ const ICONS = {
 };
 
 const OPERATOR_COLUMN_HEADER_EMOJI = {
-  operator: "🤖",
-  actions: "⚡",
+  operator: "🧩",
+  actions: "▶️",
   status: "🚦",
   scope: "🎯",
   metrics: "📊",
@@ -122,7 +124,7 @@ const OPERATOR_COLUMN_HEADER_EMOJI = {
 const OPERATOR_COLUMN_HINTS = {
   operator: {
     title: "Operator Module",
-    description: "In-page MV3 content script or background P0020 Vault / Solver module managed by E0002.",
+    description: "In-page MV3 content script or background P0020 Vault / Multi-Source Solver module.",
     optionsLabel: "Badges",
     lines: [
       { emoji: "🔐", label: "Vault Auto-Fill", detail: "Zero-select Mail, Password, TOTP & Email OTP" },
@@ -130,13 +132,13 @@ const OPERATOR_COLUMN_HINTS = {
     ],
   },
   actions: {
-    title: "Quick Actions",
-    description: "Trigger auto-fill on active tab, run diagnostic test, or configure module.",
+    title: "Action",
+    description: "Trigger auto-fill on active tab, run solver self-test, or configure module.",
     optionsLabel: "Actions",
     lines: [
       { icon: "bolt", toneClass: "hint-tone-accent", label: "Trigger / Test", detail: "Run operator immediately on active tab" },
       { icon: "external", toneClass: "hint-tone-accent", label: "Open / Vault", detail: "Open platform URL or switch to Vault tab" },
-      { icon: "sync", toneClass: "hint-tone-accent", label: "Sync / Verify", detail: "Refresh live telemetry from P0020 / P0003" },
+      { icon: "sync", toneClass: "hint-tone-accent", label: "Refresh / Sync", detail: "Refresh live telemetry from P0020 / P0003" },
     ],
   },
   status: {
@@ -159,10 +161,10 @@ const OPERATOR_COLUMN_HINTS = {
   },
   metrics: buildHubDirectoryProfileHintContent({
     title: "Metrics",
-    scopeIntro: "Active P0003 profile #XXXX, matched P0020 service slot, or Captcha solver tier.",
+    scopeIntro: "Active P0003 profile code, matched P0020 service slot, or Multi-Source Captcha Solver pool.",
   }),
   synced: {
-    title: "Last Synced",
+    title: "Last Updated",
     description: "Most recent status sync with P0020 Data Box, P0003 Stealth (:6003), or Social Hub (:3002).",
     optionsLabel: "Activity age",
     lines: HUB_ACTIVITY_AGE_HINT_LINES,
@@ -277,6 +279,9 @@ const vaultMagicLinkBtn = document.getElementById("vaultMagicLinkBtn");
 const vaultOpenMailBtn = document.getElementById("vaultOpenMailBtn");
 const vaultCheckPlanGraphBtn = document.getElementById("vaultCheckPlanGraphBtn");
 const vaultAutofillTabBtn = document.getElementById("vaultAutofillTabBtn");
+const vaultP0020ActionSelect = document.getElementById("vaultP0020ActionSelect");
+const vaultP0020ActionDdRoot = document.getElementById("vault-p0020-action-dd-root");
+const vaultRunP0020ActionBtn = document.getElementById("vaultRunP0020ActionBtn");
 const vaultCaptureAccountInput = document.getElementById("vaultCaptureAccountInput");
 const vaultCapturePassInput = document.getElementById("vaultCapturePassInput");
 const vaultCaptureSecretInput = document.getElementById("vaultCaptureSecretInput");
@@ -292,12 +297,13 @@ const solvedStats = document.getElementById("solvedStats");
 const providerSelect = document.getElementById("providerSelect");
 const solverProviderDdRoot = document.getElementById("solver-provider-dd-root");
 let vaultAccountDdController = null;
+let vaultP0020ActionDdController = null;
 let solverProviderDdController = null;
 
 const SOLVER_PROVIDER_OPTIONS = [
   {
     value: "auto",
-    label: "Auto Waterfall (CapSolver → 2Captcha → 9Router)",
+    label: "Auto Waterfall (Multi-Source → Vision AI)",
     emoji: "⚡",
     badge: "Recommended",
     badgeTone: "emerald",
@@ -308,6 +314,13 @@ const SOLVER_PROVIDER_OPTIONS = [
     emoji: "🤖",
     badge: "$0 Included",
     badgeTone: "emerald",
+  },
+  {
+    value: "omocaptcha",
+    label: "OmoCaptcha API (FunCaptcha / TikTok / Grid)",
+    emoji: "🛡️",
+    badge: "VN API",
+    badgeTone: "indigo",
   },
   {
     value: "capsolver",
@@ -323,6 +336,20 @@ const SOLVER_PROVIDER_OPTIONS = [
     badge: "API Key",
     badgeTone: "indigo",
   },
+  {
+    value: "anticaptcha",
+    label: "Anti-Captcha API",
+    emoji: "⚙️",
+    badge: "API Key",
+    badgeTone: "indigo",
+  },
+  {
+    value: "yescaptcha",
+    label: "YesCaptcha API",
+    emoji: "🌐",
+    badge: "API Key",
+    badgeTone: "indigo",
+  },
 ];
 
 function syncSolverProviderDropdownUi() {
@@ -331,7 +358,7 @@ function syncSolverProviderDropdownUi() {
     id: "solver-provider-dd",
     value: val,
     options: SOLVER_PROVIDER_OPTIONS,
-    triggerEmoji: "🤖",
+    triggerEmoji: "🛡️",
     searchable: false,
     ariaLabel: "Preferred Captcha Solver Provider",
     onChange: (nextVal) => {
@@ -348,8 +375,21 @@ function syncSolverProviderDropdownUi() {
     solverProviderDdController = mountHubExtensionSelectDropdown(solverProviderDdRoot, props);
   }
 }
+const omocaptchaKeyInput = document.getElementById("omocaptchaKey");
 const capsolverKeyInput = document.getElementById("capsolverKey");
 const twocaptchaKeyInput = document.getElementById("twocaptchaKey");
+const anticaptchaKeyInput = document.getElementById("anticaptchaKey");
+const yescaptchaKeyInput = document.getElementById("yescaptchaKey");
+const solverReadyProvidersBadge = document.getElementById("solverReadyProvidersBadge");
+const solverSupportedTypesInfo = document.getElementById("solverSupportedTypesInfo");
+const solverBreakdownGrid = document.getElementById("solverBreakdownGrid");
+const solverRefreshBalancesBtn = document.getElementById("solverRefreshBalancesBtn");
+const solverAdaptiveMatrixCard = document.getElementById("solverAdaptiveMatrixCard");
+const solverAdaptiveMatrixBody = document.getElementById("solverAdaptiveMatrixBody");
+const solverAdaptiveStrategyBadge = document.getElementById("solverAdaptiveStrategyBadge");
+const solverRecentSolvesCard = document.getElementById("solverRecentSolvesCard");
+const solverRecentSolvesList = document.getElementById("solverRecentSolvesList");
+const solverAvgLatencyBadge = document.getElementById("solverAvgLatencyBadge");
 const saveBtn = document.getElementById("saveBtn");
 const testBtn = document.getElementById("testBtn");
 const statusMsg = document.getElementById("statusMsg");
@@ -430,11 +470,11 @@ const operatorFilters = {
 const FILTER_DEFS = {
   platform: {
     label: "Platform",
-    triggerEmoji: "🔗",
+    triggerEmoji: "🏷️",
     searchPlaceholder: "Search platform...",
     options: [
       { value: "vault", label: "P0020 Vault", emoji: "🔐" },
-      { value: "solver", label: "9Router / Captcha", emoji: "🤖" },
+      { value: "solver", label: "Multi-Solver Captcha", emoji: "🛡️" },
       { value: "facebook", label: "Facebook", emoji: "📘" },
       { value: "checkout", label: "Stripe / Checkout", emoji: "💳" },
       { value: "muse", label: "Muse AI", emoji: "🎬" },
@@ -484,10 +524,19 @@ function reloadExtensionWorker() {
   }, 80);
 }
 
-function sendRuntimeMessage(payload) {
+function sendRuntimeMessage(payload, timeoutMs = 8000) {
   return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({ __transportError: "Worker response timeout" });
+    }, Math.max(1500, timeoutMs));
     try {
       chrome.runtime.sendMessage(payload, (res) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         const lastErr = chrome.runtime?.lastError;
         if (lastErr) {
           resolve({ __transportError: String(lastErr.message || lastErr) });
@@ -496,6 +545,9 @@ function sendRuntimeMessage(payload) {
         resolve(res ?? { __transportError: "Empty worker response" });
       });
     } catch (err) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       resolve({ __transportError: String(err?.message || err) });
     }
   });
@@ -1049,18 +1101,7 @@ function syncExtensionChromeUi() {
       linked: hasUser,
       onOpenUser: () => openUserModal(),
     },
-    extraFooterItems: [
-      {
-        id: "sidebar-tier-btn",
-        iconId: "sidebar-tier-icon",
-        labelId: "sidebar-tier-label",
-        iconName: "bolt",
-        iconToneClass: "hub-icon-tone-emerald",
-        label: currentSidebarTierLabel,
-        title: "Active solver tier — click to configure",
-        onClick: () => switchScreen("solver"),
-      },
-    ],
+    extraFooterItems: [],
     logItems: combinedLogs,
     logEmptyText: "No operator activity yet.",
     logButtonTitle: logBtnTitle,
@@ -1130,7 +1171,7 @@ function formatSolveHistoryLine(entry) {
   return `${hhmmss} · [${provider}] ${subType} → ${outcome} (${dur}ms)`;
 }
 
-function collectRecentSolveLogLines() {
+function getMergedRecentSolves(limit = 15) {
   const remoteList = Array.isArray(latestSolverState.remote?.stats?.recentSolves)
     ? latestSolverState.remote.stats.recentSolves
     : [];
@@ -1147,8 +1188,11 @@ function collectRecentSolveLogLines() {
     merged.push(item);
   }
   merged.sort((a, b) => (Date.parse(b.at || "") || 0) - (Date.parse(a.at || "") || 0));
-  return merged
-    .slice(0, 15)
+  return merged.slice(0, limit);
+}
+
+function collectRecentSolveLogLines() {
+  return getMergedRecentSolves(15)
     .map((entry) => formatSolveHistoryLine(entry))
     .filter(Boolean);
 }
@@ -1307,6 +1351,42 @@ function renderVaultPanel() {
   }
   if (vaultCopyEmailBtn) vaultCopyEmailBtn.disabled = !acct;
   if (vaultCopyPassBtn) vaultCopyPassBtn.disabled = !acct?.password;
+
+  if (vaultP0020ActionDdRoot) {
+    const actionCatalog = resolveE0002P0020ActionCatalog({
+      activeAccount: acct,
+      fallbackService: svcName,
+      fallbackProfileCode: profCode,
+    });
+    const currentAct =
+      vaultP0020ActionSelect?.value && actionCatalog.some((a) => a.id === vaultP0020ActionSelect.value && !a.disabled)
+        ? vaultP0020ActionSelect.value
+        : actionCatalog.find((a) => a.id === "probe_quota" && !a.disabled)?.id || actionCatalog[0]?.id || "probe_quota";
+    if (vaultP0020ActionSelect) vaultP0020ActionSelect.value = currentAct;
+    const actDdProps = {
+      id: "vault-p0020-action-dd",
+      value: currentAct,
+      options: actionCatalog.map((a) => ({
+        value: a.id,
+        label: a.label,
+        emoji: a.emoji || "⚡",
+        badge: a.disabled ? a.disabledBadge || "Blocked" : a.lastRunText || a.scheduleBadge || "",
+        badgeTone: a.disabled ? "amber" : "indigo",
+        disabled: Boolean(a.disabled),
+        title: a.hint || a.label,
+      })),
+      searchable: false,
+      triggerEmoji: "⚡",
+      disabled: !acct,
+      ariaLabel: "P0020 Account Action",
+      onChange: (nextVal) => {
+        if (vaultP0020ActionSelect) vaultP0020ActionSelect.value = nextVal;
+      },
+    };
+    if (vaultP0020ActionDdController) vaultP0020ActionDdController.update(actDdProps);
+    else vaultP0020ActionDdController = mountHubExtensionSelectDropdown(vaultP0020ActionDdRoot, actDdProps);
+  }
+  if (vaultRunP0020ActionBtn) vaultRunP0020ActionBtn.disabled = !acct;
 }
 
 function buildPopupZeroWidthNonce() {
@@ -1521,9 +1601,17 @@ function buildOperatorRows() {
   } else if (tier === "omocaptcha") {
     const bal = remote?.omocaptcha?.balance ?? stored.omocaptchaBalance;
     tierShort = bal != null ? `OmoCaptcha $${Number(bal).toFixed(2)}` : "OmoCaptcha";
+  } else if (tier === "anticaptcha") {
+    const bal = remote?.anticaptcha?.balance ?? stored.anticaptchaBalance;
+    tierShort = bal != null ? `Anti-Captcha $${Number(bal).toFixed(2)}` : "Anti-Captcha";
+  } else if (tier === "yescaptcha") {
+    const bal = remote?.yescaptcha?.balance ?? stored.yescaptchaBalance;
+    tierShort = bal != null ? `YesCaptcha $${Number(bal).toFixed(2)}` : "YesCaptcha";
   }
 
-  const profTag = detectedProfileState.code ? `#${detectedProfileState.code}` : "Auto-Profile";
+  const readyProviders = Array.isArray(remote?.readyProviders) ? remote.readyProviders : [];
+  const poolBadge = readyProviders.length > 1 ? ` (${readyProviders.length} ready)` : "";
+  const profTag = detectedProfileState.code ? `Profile ${detectedProfileState.code}` : "Auto-Profile";
   const vaultAcct = latestVaultAssist.activeAccount;
   const vaultMetrics = vaultAcct
     ? `${profTag} · ${vaultAcct.service} (${vaultAcct.account})`
@@ -1550,8 +1638,8 @@ function buildOperatorRows() {
     },
     {
       id: "captcha-vision-solver",
-      emoji: "🤖",
-      name: "9Router Vision & Captcha",
+      emoji: "🛡️",
+      name: "Multi-Solver Captcha",
       platform: "solver",
       statusKey: nineReady || tier !== "9router_vision" ? "ok" : "ready",
       statusDisplay:
@@ -1560,7 +1648,7 @@ function buildOperatorRows() {
               label: "OK",
               tone: "ok",
               icon: "check",
-              title: `Active solver tier: ${tier} (${visionModel})`,
+              title: `Active solver tier: ${tier} (${visionModel})${readyProviders.length ? ` · Ready: ${readyProviders.join(", ")}` : ""}`,
             }
           : {
               label: "Ready",
@@ -1568,8 +1656,8 @@ function buildOperatorRows() {
               icon: "scan",
               title: "Standby local fallback — waiting for Social Hub or 9Router Vision AI",
             },
-      scope: "arkoselabs · funcaptcha · recaptcha",
-      metrics: `${tierShort} · ${totalSolved} solved`,
+      scope: "arkose · recaptcha · hcaptcha · tiktok · ocr",
+      metrics: `${tierShort}${poolBadge} · ${totalSolved} solved`,
       synced: syncedLabel,
       primaryAction: { id: "test-solver", label: "Test", icon: "bolt", primary: true },
       secondaryAction: { id: "open-solver", label: "Config", icon: "settings" },
@@ -1762,7 +1850,7 @@ function syncOperatorToolbarUi(filtered, all) {
       id: "operator-search",
       clearId: "operator-search-clear",
       kbdId: "operator-search-kbd",
-      placeholder: "Search operators by module, domain, scope...",
+      placeholder: "Search operators by name, scope, metrics...",
       value: operatorFilters.query,
       onChange: (next) => {
         operatorFilters.query = next;
@@ -1804,8 +1892,8 @@ function syncOperatorToolbarUi(filtered, all) {
         labelId: "operator-bulk-verify-label",
         className: "cookie-bulk-btn cookie-bulk-btn--import",
         iconName: "sync",
-        label: "Verify Status",
-        title: "Verify P0003 active profile, P0020 Vault & Social Hub solver",
+        label: "Refresh",
+        title: "Refresh P0003 active profile, P0020 Vault & Multi-Source Solver status",
         onClick: () => {
           void loadSolverStatus(true, true);
         },
@@ -1814,9 +1902,9 @@ function syncOperatorToolbarUi(filtered, all) {
         id: "operator-bulk-test-btn",
         labelId: "operator-bulk-test-label",
         className: "cookie-bulk-btn cookie-bulk-btn--active",
-        iconName: "bolt",
-        label: "Test Vision AI",
-        title: "Run 9Router Vision AI diagnostic self-test",
+        iconName: "FlaskConical",
+        label: "Test Solver",
+        title: "Run Multi-Source Captcha Solver diagnostic self-test",
         onClick: () => {
           void runVisionSelfTest();
         },
@@ -1880,11 +1968,11 @@ function syncOperatorToolbarUi(filtered, all) {
 
 const OPERATOR_TABLE_COLUMNS = [
   { key: "operator", label: "Operator", colClassName: "col-operator", emoji: OPERATOR_COLUMN_HEADER_EMOJI.operator, hintKey: "operator" },
-  { key: "actions", label: "Actions", colClassName: "col-actions", emoji: OPERATOR_COLUMN_HEADER_EMOJI.actions, hintKey: "actions" },
+  { key: "actions", label: "Action", colClassName: "col-actions", emoji: OPERATOR_COLUMN_HEADER_EMOJI.actions, hintKey: "actions" },
   { key: "status", label: "Status", colClassName: "col-status", emoji: OPERATOR_COLUMN_HEADER_EMOJI.status, hintKey: "status" },
   { key: "scope", label: "Scope", colClassName: "col-scope", emoji: OPERATOR_COLUMN_HEADER_EMOJI.scope, hintKey: "scope" },
   { key: "metrics", label: "Metrics", colClassName: "col-metrics", emoji: OPERATOR_COLUMN_HEADER_EMOJI.metrics, hintKey: "metrics" },
-  { key: "synced", label: "Synced", colClassName: "col-synced", emoji: OPERATOR_COLUMN_HEADER_EMOJI.synced, hintKey: "synced" },
+  { key: "synced", label: "Update", colClassName: "col-synced", emoji: OPERATOR_COLUMN_HEADER_EMOJI.synced, hintKey: "synced" },
 ];
 
 function executeOperatorAction(actionSpec, opId) {
@@ -1923,9 +2011,9 @@ function renderOperatorTable() {
   const okCount = all.filter((r) => r.statusKey === "ok").length;
   currentHeaderCenterStats = [
     ...(detectedProfileState.code
-      ? [{ title: "Stealth Profile", emoji: "🛡️", value: `#${detectedProfileState.code}` }]
+      ? [{ title: "Profile", emoji: "🖥️", value: detectedProfileState.code }]
       : []),
-    { title: "Active Operators", emoji: "🚦", value: `${okCount}/${all.length}` },
+    { title: "Operators", emoji: "🚦", value: `${okCount}/${all.length}` },
   ];
   syncExtensionChromeUi();
 
@@ -2007,28 +2095,28 @@ function renderOperatorTable() {
           },
         },
         scope: {
-          kind: "badge",
+          kind: "text",
           cellTitle: row.scope,
           popoverTitle: `${row.name} · Scope`,
           text: row.scope,
-          badgeClassName: "operator-mono-pill",
+          spanClassName: "hub-users-directory-body-text operator-cell-text",
         },
         metrics: {
-          kind: "badge",
+          kind: "text",
           cellTitle: row.metrics,
           popoverTitle: `${row.name} · Metrics`,
           text: row.metrics,
-          badgeClassName: "operator-mono-pill",
+          spanClassName: "hub-users-directory-body-text operator-cell-text",
         },
         synced: {
           kind: "timestamp",
           cellTitle: `${row.synced} (${row.syncedExact})`,
-          popoverTitle: `Synced · ${row.syncedExact}`,
+          popoverTitle: `Update · ${row.syncedExact}`,
           popoverAlways: true,
           label: row.synced,
           toneClass: row.syncedToneClass,
           popoverContent: {
-            title: `Last Synced · ${row.syncedExact}`,
+            title: `Last Updated · ${row.syncedExact}`,
             description: `Relative age: ${row.synced} · Synced with P0020 Data Box & P0003 Stealth.`,
             optionsLabel: "Activity age",
             lines: HUB_ACTIVITY_AGE_HINT_LINES,
@@ -2144,6 +2232,16 @@ function renderSolverStatus(res) {
       activeTierBadge.textContent = bal != null ? `OmoCaptcha ($${Number(bal).toFixed(2)})` : "OmoCaptcha Active";
       activeTierBadge.className = "solver-tier-badge";
       currentSidebarTierLabel = "OmoCaptcha";
+    } else if (tier === "anticaptcha") {
+      const bal = remote?.anticaptcha?.balance ?? stored.anticaptchaBalance;
+      activeTierBadge.textContent = bal != null ? `Anti-Captcha ($${Number(bal).toFixed(2)})` : "Anti-Captcha Active";
+      activeTierBadge.className = "solver-tier-badge";
+      currentSidebarTierLabel = "Anti-Captcha";
+    } else if (tier === "yescaptcha") {
+      const bal = remote?.yescaptcha?.balance ?? stored.yescaptchaBalance;
+      activeTierBadge.textContent = bal != null ? `YesCaptcha ($${Number(bal).toFixed(2)})` : "YesCaptcha Active";
+      activeTierBadge.className = "solver-tier-badge";
+      currentSidebarTierLabel = "YesCaptcha";
     } else if (tier === "9router_vision") {
       activeTierBadge.textContent = "9Router Vision AI";
       activeTierBadge.className = "solver-tier-badge";
@@ -2153,6 +2251,14 @@ function renderSolverStatus(res) {
       activeTierBadge.className = "solver-tier-badge solver-tier-badge--warn";
       currentSidebarTierLabel = "Standby";
     }
+  }
+
+  const readyList = Array.isArray(remote?.readyProviders) ? remote.readyProviders : [];
+  if (solverReadyProvidersBadge) {
+    solverReadyProvidersBadge.textContent = readyList.length > 0 ? `${readyList.length} Sources Ready` : "Multi-Tier";
+  }
+  if (solverSupportedTypesInfo && Array.isArray(remote?.supportedKinds) && remote.supportedKinds.length > 0) {
+    solverSupportedTypesInfo.textContent = `Supported: ${remote.supportedKinds.join(" · ")}`;
   }
 
   if (nineRouterInfo) {
@@ -2180,16 +2286,245 @@ function renderSolverStatus(res) {
   }
   syncSolverProviderDropdownUi();
 
+  if (omocaptchaKeyInput && remote?.omocaptcha?.maskedKey && !omocaptchaKeyInput.value) {
+    const balTxt = typeof remote.omocaptcha.balance === "number" ? ` ($${Number(remote.omocaptcha.balance).toFixed(2)})` : "";
+    omocaptchaKeyInput.placeholder = `Saved: ${remote.omocaptcha.maskedKey}${balTxt}`;
+  }
   if (capsolverKeyInput && remote?.capsolver?.maskedKey && !capsolverKeyInput.value) {
     capsolverKeyInput.placeholder = `Saved: ${remote.capsolver.maskedKey}`;
   }
   if (twocaptchaKeyInput && remote?.twocaptcha?.maskedKey && !twocaptchaKeyInput.value) {
     twocaptchaKeyInput.placeholder = `Saved: ${remote.twocaptcha.maskedKey}`;
   }
+  if (anticaptchaKeyInput && remote?.anticaptcha?.maskedKey && !anticaptchaKeyInput.value) {
+    anticaptchaKeyInput.placeholder = `Saved: ${remote.anticaptcha.maskedKey}`;
+  }
+  if (yescaptchaKeyInput && remote?.yescaptcha?.maskedKey && !yescaptchaKeyInput.value) {
+    yescaptchaKeyInput.placeholder = `Saved: ${remote.yescaptcha.maskedKey}`;
+  }
 
+  renderSolverBreakdownAndMatrix(remote, stored);
   renderOperatorTable();
   renderVaultPanel();
   renderLogPanels();
+}
+
+const SOLVER_BREAKDOWN_SPECS = [
+  { id: "omocaptcha", remoteKey: "omocaptcha", label: "OmoCaptcha", emoji: "⚡", defaultCost: 0.0006, defaultRate: 92 },
+  { id: "9router_vision", remoteKey: "nineRouter", label: "9Router Vision", emoji: "🤖", defaultCost: 0, defaultRate: 88 },
+  { id: "capsolver", remoteKey: "capsolver", label: "CapSolver", emoji: "🔑", defaultCost: 0.0008, defaultRate: 94 },
+  { id: "2captcha", remoteKey: "twocaptcha", label: "2Captcha", emoji: "🔐", defaultCost: 0.0025, defaultRate: 86 },
+  { id: "anticaptcha", remoteKey: "anticaptcha", label: "Anti-Captcha", emoji: "⚙️", defaultCost: 0.002, defaultRate: 85 },
+  { id: "yescaptcha", remoteKey: "yescaptcha", label: "YesCaptcha", emoji: "🌐", defaultCost: 0.0012, defaultRate: 89 },
+];
+
+const SOLVER_MATRIX_KINDS = [
+  { key: "funcaptcha", label: "FunCaptcha / Arkose", fallback: "9router_vision" },
+  { key: "recaptcha", label: "reCAPTCHA v2", fallback: "omocaptcha" },
+  { key: "recaptcha_v3", label: "reCAPTCHA v3 Action", fallback: "yescaptcha" },
+  { key: "recaptcha_enterprise", label: "reCAPTCHA Enterprise", fallback: "yescaptcha" },
+  { key: "turnstile", label: "Cloudflare Turnstile", fallback: "omocaptcha" },
+  { key: "hcaptcha", label: "hCaptcha Token", fallback: "yescaptcha" },
+  { key: "geetest", label: "GeeTest v3", fallback: "yescaptcha" },
+  { key: "geetest_v4", label: "GeeTest v4", fallback: "yescaptcha" },
+  { key: "awswaf", label: "AWS WAF Token", fallback: "yescaptcha" },
+  { key: "canvas", label: "hCaptcha Canvas", fallback: "9router_vision" },
+  { key: "tiktok_whirl", label: "TikTok Whirl / 3D", fallback: "omocaptcha" },
+  { key: "slider_puzzle", label: "Slider Puzzle", fallback: "omocaptcha" },
+  { key: "text_ocr", label: "Text / Image OCR", fallback: "9router_vision" },
+  { key: "vision_fallback", label: "Vision AI Fallback", fallback: "9router_vision" },
+];
+
+function renderSolverBreakdownAndMatrix(remote, stored = {}) {
+  if (solverBreakdownGrid) {
+    solverBreakdownGrid.innerHTML = SOLVER_BREAKDOWN_SPECS.map((spec) => {
+      const meta = remote?.[spec.remoteKey] || null;
+      const isRouter = spec.id === "9router_vision";
+      const ready = Boolean(meta?.ready ?? (isRouter && stored.nineRouterReady !== false));
+      const configured = Boolean(meta?.configured ?? (isRouter || stored[`${spec.remoteKey}ApiKey`]));
+      const bal = typeof meta?.balance === "number" ? meta.balance : typeof stored[`${spec.remoteKey}Balance`] === "number" ? stored[`${spec.remoteKey}Balance`] : null;
+      const valid = meta?.valid;
+      const costPerSolve = Number(meta?.costUsdPerSolve ?? spec.defaultCost);
+      const ratePct = Number(meta?.successRatePct ?? spec.defaultRate);
+      const successes = Number(meta?.successes ?? (isRouter ? stored.solvedCount ?? 0 : 0));
+
+      let stateClass = "solver-breakdown-card--unset";
+      let balLabel = "Unset";
+      if (isRouter) {
+        stateClass = ready ? "solver-breakdown-card--ready" : "solver-breakdown-card--revoked";
+        balLabel = ready ? "$0 Included" : "Offline";
+      } else if (valid === false || (typeof bal === "number" && bal <= 0)) {
+        stateClass = "solver-breakdown-card--revoked";
+        balLabel = bal === 0 ? "$0.00 (Empty)" : "Revoked / Invalid";
+      } else if (typeof bal === "number") {
+        stateClass = ready ? "solver-breakdown-card--ready" : "solver-breakdown-card--unset";
+        balLabel = `$${bal.toFixed(bal < 1 ? 3 : 2)}`;
+      } else if (configured) {
+        stateClass = "solver-breakdown-card--ready";
+        balLabel = "Configured";
+      }
+
+      const costText = costPerSolve === 0 ? "$0/solve" : `$${costPerSolve.toFixed(4)}/s`;
+      const avgLat = Number(meta?.avgLatencyMs || 0);
+      const latTxt = avgLat > 0 ? ` · ${avgLat >= 1000 ? `${(avgLat / 1000).toFixed(1)}s` : `${avgLat}ms`}` : "";
+      const ptsVal = Number(meta?.balancePoints ?? (spec.id === "yescaptcha" ? stored.yescaptchaPoints : null));
+      if (spec.id === "yescaptcha" && typeof bal === "number" && bal > 0 && Number.isFinite(ptsVal) && ptsVal > 0) {
+        balLabel = `$${bal.toFixed(2)} · ${(ptsVal / 1000).toFixed(1)}k pts`;
+      }
+      const needsTopUp = !isRouter && (valid === false || (typeof bal === "number" && bal < 0.25) || !configured);
+      const topUpHref = !isRouter && needsTopUp && meta?.topUpUrl ? String(meta.topUpUrl) : "";
+      const topUpHtml = topUpHref
+        ? `<a class="solver-topup-pill" href="${escapeHtml(topUpHref)}" target="_blank" rel="noopener noreferrer" title="Open ${escapeHtml(spec.label)} billing / QR top-up">Top Up</a>`
+        : "";
+      const metaLine = `${ratePct.toFixed(0)}% OK · ${costText} · ${successes} solved${latTxt}`;
+      return `<div class="solver-breakdown-card ${stateClass}" data-provider="${escapeHtml(spec.id)}">
+        <div class="solver-breakdown-card__head"><span>${spec.emoji} ${escapeHtml(spec.label)}</span>${topUpHtml}</div>
+        <div class="solver-breakdown-card__bal">${escapeHtml(balLabel)}</div>
+        <div class="solver-breakdown-card__meta" title="${escapeHtml(metaLine)}">${escapeHtml(metaLine)}</div>
+      </div>`;
+    }).join("");
+  }
+
+  const recentSolves = getMergedRecentSolves(12);
+  if (solverAvgLatencyBadge) {
+    const remoteAvg = Number(remote?.stats?.avgLatencyMs || 0);
+    const sampleDurs = recentSolves.map((s) => Number(s?.durationMs || 0)).filter((n) => n > 0);
+    const effAvg =
+      remoteAvg > 0
+        ? remoteAvg
+        : sampleDurs.length > 0
+          ? Math.round(sampleDurs.reduce((a, b) => a + b, 0) / sampleDurs.length)
+          : 0;
+    solverAvgLatencyBadge.textContent = effAvg > 0 ? `Avg ${effAvg >= 1000 ? `${(effAvg / 1000).toFixed(2)}s` : `${effAvg}ms`}` : "Avg — ms";
+  }
+  if (solverRecentSolvesList) {
+    if (recentSolves.length === 0) {
+      solverRecentSolvesList.innerHTML =
+        '<div class="solver-recent-row"><span class="solver-recent-row__main">No recent captcha solves recorded yet.</span><span class="solver-recent-row__meta">—</span></div>';
+    } else {
+      solverRecentSolvesList.innerHTML = recentSolves
+        .map((entry) => {
+          const ok = entry.solved !== false;
+          const statusGlyph = ok ? "✅" : "⚠️";
+          const prov = String(entry.provider || "solver");
+          const kind = String(entry.subType || "captcha");
+          const outcome = !ok && entry.reason ? String(entry.reason) : String(entry.action || "solved");
+          const dur = Number(entry.durationMs || 0);
+          const timeTs = entry.at ? Date.parse(entry.at) : 0;
+          const agoTxt = timeTs > 0 ? formatRelativeAge(timeTs) : "recent";
+          const mainTxt = `${statusGlyph} [${prov}] ${kind} -> ${outcome}`;
+          const metaTxt = `${dur > 0 ? `${dur}ms · ` : ""}${agoTxt}`;
+          return `<div class="solver-recent-row ${ok ? "solver-recent-row--ok" : "solver-recent-row--fail"}" title="${escapeHtml(`${mainTxt} (${metaTxt})`)}">
+            <span class="solver-recent-row__main">${escapeHtml(mainTxt)}</span>
+            <span class="solver-recent-row__meta">${escapeHtml(metaTxt)}</span>
+          </div>`;
+        })
+        .join("");
+    }
+  }
+
+  const matrix = remote?.adaptiveRouting?.routingMatrix || null;
+  const localKindStats = stored?.solverKindStats && typeof stored.solverKindStats === "object" ? stored.solverKindStats : {};
+  if (solverAdaptiveStrategyBadge) {
+    solverAdaptiveStrategyBadge.textContent = remote?.adaptiveRouting?.strategy ? "Cost × Success × Latency" : "Local Telemetry Fallback";
+  }
+  if (solverAdaptiveMatrixBody) {
+    solverAdaptiveMatrixBody.innerHTML = SOLVER_MATRIX_KINDS.map((entry) => {
+      const plan = matrix?.[entry.key] || null;
+      const locStat = localKindStats[entry.key] || null;
+      const locAtt = Number(locStat?.attempts || 0);
+      const locSucc = Number(locStat?.successes || 0);
+      const remAtt = Number(plan?.measuredAttempts || 0);
+      const remSucc = Number(plan?.measuredSuccesses || 0);
+      const totAtt = locAtt + remAtt;
+      const totSucc = locSucc + remSucc;
+      let recId = String(plan?.recommendedProvider || entry.fallback || "9router_vision");
+      if (!plan && locStat?.lastProvider) {
+        const cleanLast = String(locStat.lastProvider).replace(/_direct$/, "");
+        if (SOLVER_BREAKDOWN_SPECS.some((s) => s.id === cleanLast)) recId = cleanLast;
+      }
+      const recSpec = SOLVER_BREAKDOWN_SPECS.find((s) => s.id === recId) || SOLVER_BREAKDOWN_SPECS[1];
+      const measuredPct = totAtt > 0 ? Math.round((totSucc / totAtt) * 100) : null;
+      const ratePct =
+        measuredPct !== null
+          ? `${measuredPct}% (${totSucc}/${totAtt})`
+          : plan?.successRatePct != null
+            ? `${Number(plan.successRatePct).toFixed(0)}%`
+            : `${recSpec.defaultRate}%`;
+      const locAvgMs = locAtt > 0 && locStat?.totalDurationMs > 0 ? Math.round(locStat.totalDurationMs / locAtt) : 0;
+      const latTag = locAvgMs > 0 ? ` · ${locAvgMs}ms` : "";
+      const costVal = Number(plan?.costUsdPerSolve ?? recSpec.defaultCost);
+      const costTag = costVal === 0 ? "$0" : `$${costVal.toFixed(4)}`;
+      const fallbackOrder = Array.isArray(plan?.topOrder) && plan.topOrder.length > 0 ? plan.topOrder.join(" -> ") : recId;
+      return `<div class="solver-matrix-row" data-kind="${escapeHtml(entry.key)}" title="${escapeHtml(`Order: ${fallbackOrder}${totAtt > 0 ? ` · Measured: ${totSucc}/${totAtt} OK` : ""}`)}">
+        <span class="solver-matrix-row__kind">${escapeHtml(entry.label)}</span>
+        <span class="solver-matrix-row__plan">${recSpec.emoji} ${escapeHtml(recSpec.label)} · ${escapeHtml(ratePct)}${escapeHtml(latTag)} · ${escapeHtml(costTag)}</span>
+      </div>`;
+    }).join("");
+  }
+
+  const coverageAudit = remote?.coverageAudit || null;
+  const coverageBadge = document.getElementById("solverCoverageBadge");
+  const advisorListEl = document.getElementById("solverAdvisorList");
+  const discoveryListEl = document.getElementById("solverDiscoveryGapsList");
+  if (coverageBadge) {
+    if (coverageAudit) {
+      coverageBadge.textContent = `${coverageAudit.integratedCount || 14}/${coverageAudit.catalogTotal || 23} Covered · ${coverageAudit.learnedRouteCount || 0} Learned`;
+    } else {
+      coverageBadge.textContent = "14 Core Types · Local";
+    }
+  }
+  if (advisorListEl) {
+    const recs = Array.isArray(coverageAudit?.purchaseRecommendations) ? coverageAudit.purchaseRecommendations : [];
+    if (recs.length === 0) {
+      advisorListEl.innerHTML =
+        '<div class="solver-recent-row solver-recent-row--ok"><span class="solver-recent-row__main">Active keys cover all detected challenges (9Router Vision covers custom visuals at $0).</span><span class="solver-recent-row__meta">Optimal</span></div>';
+    } else {
+      advisorListEl.innerHTML = recs
+        .map((rec) => {
+          const prio = rec.priority === "high" ? "High ROI" : rec.priority === "medium" ? "Recommended" : "Optional";
+          const actionLabel = rec.action === "top_up" ? "Top Up" : "Buy Key";
+          const href = String(rec.action === "top_up" ? rec.topUpUrl || rec.registerUrl : rec.registerUrl || rec.topUpUrl || "");
+          const cta = href
+            ? `<a class="solver-topup-pill" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(actionLabel)} $${Number(rec.estimatedTopUpUsd || 5)}</a>`
+            : "";
+          const unlocks = Array.isArray(rec.unlocksVendors) ? rec.unlocksVendors.slice(0, 3).join(", ") : "";
+          const mainTxt = `${rec.label} (${prio}) -> Unlocks: ${unlocks || "Extended types"}`;
+          return `<div class="solver-recent-row ${rec.priority === "high" ? "solver-recent-row--fail" : ""}" title="${escapeHtml(`${rec.reason || mainTxt}`)}">
+            <span class="solver-recent-row__main">${escapeHtml(mainTxt)}</span>
+            <span class="solver-recent-row__meta">${cta || escapeHtml(prio)}</span>
+          </div>`;
+        })
+        .join("");
+    }
+  }
+  if (discoveryListEl) {
+    const gaps = Array.isArray(coverageAudit?.discoveredGaps) ? coverageAudit.discoveredGaps : [];
+    if (gaps.length === 0) {
+      discoveryListEl.innerHTML =
+        '<div class="solver-recent-row"><span class="solver-recent-row__main">No unintegrated anti-bot signatures detected yet. Auto-scanner active on all tabs.</span><span class="solver-recent-row__meta">Listening</span></div>';
+    } else {
+      discoveryListEl.innerHTML = gaps
+        .slice(0, 8)
+        .map((g) => {
+          const stTxt =
+            g.status === "learned_vision"
+              ? "Learned (Vision)"
+              : g.status === "promoted_route"
+                ? "Auto-Promoted"
+                : g.status === "needs_api_key"
+                  ? `Need ${g.recommendedProvider || "API"}`
+                  : "Detected";
+          const mainTxt = `[${g.sampleHost || "site"}] ${g.label} (${g.seenCount || 1}x)`;
+          const rowCls = g.status === "learned_vision" || g.status === "promoted_route" ? "solver-recent-row--ok" : g.status === "needs_api_key" ? "solver-recent-row--fail" : "";
+          return `<div class="solver-recent-row ${rowCls}" title="${escapeHtml(`${mainTxt} · Task: ${g.recommendedTaskType || "Vision"}`)}">
+            <span class="solver-recent-row__main">${escapeHtml(mainTxt)}</span>
+            <span class="solver-recent-row__meta">${escapeHtml(stTxt)}</span>
+          </div>`;
+        })
+        .join("");
+    }
+  }
 }
 
 async function loadSolverStatus(verify = false, notifyToast = false) {
@@ -2272,8 +2607,19 @@ async function saveSolverConfiguration() {
     type: "E0002_SAVE_SOLVER_CONFIG",
     preferredProvider: providerSelect.value,
   };
+  if (omocaptchaKeyInput?.value.trim()) payload.omocaptchaApiKey = omocaptchaKeyInput.value.trim();
   if (capsolverKeyInput?.value.trim()) payload.capsolverApiKey = capsolverKeyInput.value.trim();
   if (twocaptchaKeyInput?.value.trim()) payload.twocaptchaApiKey = twocaptchaKeyInput.value.trim();
+  if (anticaptchaKeyInput?.value.trim()) payload.anticaptchaApiKey = anticaptchaKeyInput.value.trim();
+  if (yescaptchaKeyInput?.value.trim()) payload.yescaptchaApiKey = yescaptchaKeyInput.value.trim();
+
+  const clearInputs = () => {
+    if (omocaptchaKeyInput) omocaptchaKeyInput.value = "";
+    if (capsolverKeyInput) capsolverKeyInput.value = "";
+    if (twocaptchaKeyInput) twocaptchaKeyInput.value = "";
+    if (anticaptchaKeyInput) anticaptchaKeyInput.value = "";
+    if (yescaptchaKeyInput) yescaptchaKeyInput.value = "";
+  };
 
   const res = await sendRuntimeMessage(payload);
   if (res && !res.__transportError) {
@@ -2283,8 +2629,7 @@ async function saveSolverConfiguration() {
       return;
     }
     if (res.remote) {
-      if (capsolverKeyInput) capsolverKeyInput.value = "";
-      if (twocaptchaKeyInput) twocaptchaKeyInput.value = "";
+      clearInputs();
       renderSolverStatus({ remote: res.remote, stored: latestSolverState.stored });
       const msg = `Saved! Active tier: ${res.remote.activeTier}.`;
       if (statusMsg) statusMsg.textContent = msg;
@@ -2301,16 +2646,18 @@ async function saveSolverConfiguration() {
   setDirectModeActive(true);
   await writeLocalStorageSafe({
     preferredProvider: payload.preferredProvider,
+    ...(payload.omocaptchaApiKey ? { omocaptchaApiKey: payload.omocaptchaApiKey } : {}),
     ...(payload.capsolverApiKey ? { capsolverApiKey: payload.capsolverApiKey } : {}),
     ...(payload.twocaptchaApiKey ? { twocaptchaApiKey: payload.twocaptchaApiKey } : {}),
+    ...(payload.anticaptchaApiKey ? { anticaptchaApiKey: payload.anticaptchaApiKey } : {}),
+    ...(payload.yescaptchaApiKey ? { yescaptchaApiKey: payload.yescaptchaApiKey } : {}),
   });
   const remote = await fetchP0002JsonDirect("/api/stealth/captcha/config", {
     method: "POST",
     body: JSON.stringify({ ...payload, verify: true }),
     timeoutMs: 8000,
   });
-  if (capsolverKeyInput) capsolverKeyInput.value = "";
-  if (twocaptchaKeyInput) twocaptchaKeyInput.value = "";
+  clearInputs();
   const stored = await readLocalStorageSafe(null);
   renderSolverStatus({ remote, stored, activeTier: remote?.activeTier || payload.preferredProvider });
   const msg = remote ? `Direct save OK (${remote.activeTier}).` : "Saved locally (Direct Mode).";
@@ -2324,7 +2671,7 @@ async function runVisionSelfTest() {
     showLoginModal();
     return;
   }
-  if (statusMsg) statusMsg.textContent = "Testing 9Router Vision AI solver…";
+  if (statusMsg) statusMsg.textContent = "Testing Multi-Source Captcha Solver…";
   const tinyPng =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   const reqPayload = {
@@ -2342,7 +2689,7 @@ async function runVisionSelfTest() {
       return;
     }
     if (res.ok) {
-      const msg = `Vision AI OK (${res.provider || "9router"} · ${res.durationMs || 0}ms).`;
+      const msg = `Solver OK (${res.provider || "multi-source"} · ${res.durationMs || 0}ms).`;
       if (statusMsg) statusMsg.textContent = msg;
       showToast(msg, "success", 2800);
       pushActivityLog(msg);
@@ -2556,6 +2903,45 @@ vaultCopyTotpBtn?.addEventListener("click", async () => {
 
 vaultAutofillTabBtn?.addEventListener("click", () => {
   void triggerOperatorOnActiveTab("vault-auth-autofill");
+});
+
+vaultRunP0020ActionBtn?.addEventListener("click", async () => {
+  if (!sessionReadyCache) {
+    showLoginModal();
+    return;
+  }
+  const acct = latestVaultAssist.activeAccount;
+  const action = String(vaultP0020ActionSelect?.value || "probe_quota").trim();
+  if (!acct?.account && !acct?.id) {
+    showToast("No matched P0020 account for this tab.", "warn", 2400);
+    return;
+  }
+  vaultRunP0020ActionBtn.disabled = true;
+  if (vaultStatusMsg) vaultStatusMsg.textContent = `Running P0020 ${action} on #${acct.browser || detectedProfileState.code || "auto"}…`;
+  try {
+    const res = await sendRuntimeMessage({
+      type: "E0002_VAULT_RUN_ACTION",
+      action,
+      rowId: acct.id || null,
+      code: acct.browser || detectedProfileState.code || "",
+      service: acct.service || latestVaultAssist.service || "",
+      account: acct.account || "",
+    });
+    if (!res?.ok) {
+      const errText = res?.error || res?.blockedReason || `P0020 ${action} failed.`;
+      if (vaultStatusMsg) vaultStatusMsg.textContent = errText;
+      showToast(errText, "warn", 2800);
+      pushActivityLog(`P0020 ${action} failed: ${errText}`);
+      return;
+    }
+    const okMsg = `${action}: ${res.message || "Completed"}${res.planLabel ? ` · ${res.planLabel}` : ""}`;
+    if (vaultStatusMsg) vaultStatusMsg.textContent = okMsg;
+    showToast(okMsg, "success", 2600);
+    pushActivityLog(okMsg);
+    await loadVaultAssistForActiveTab({ forceRefresh: true });
+  } finally {
+    vaultRunP0020ActionBtn.disabled = false;
+  }
 });
 
 vaultCheckPlanGraphBtn?.addEventListener("click", async () => {
@@ -2794,6 +3180,20 @@ saveBtn?.addEventListener("click", () => {
 });
 testBtn?.addEventListener("click", () => {
   void runVisionSelfTest();
+});
+solverRefreshBalancesBtn?.addEventListener("click", async () => {
+  if (!sessionReadyCache) {
+    showLoginModal();
+    return;
+  }
+  solverRefreshBalancesBtn.disabled = true;
+  if (statusMsg) statusMsg.textContent = "Probing live provider balances…";
+  try {
+    await loadSolverStatus(true, true);
+    if (statusMsg) statusMsg.textContent = "Live balances & adaptive routing refreshed.";
+  } finally {
+    solverRefreshBalancesBtn.disabled = false;
+  }
 });
 
 document.addEventListener("click", () => {

@@ -3,6 +3,7 @@ import {
   buildHubStagedAsarNotifyAlert,
   type HubNotifyPanelProps,
 } from "@tool-workspace/hub-ui";
+import { APP_VERSION } from "./app-meta";
 import type { StagedAsarPromotionStatus } from "../components/StealthStagedAsarChip";
 
 export function buildStealthNotifyPanelProps(input: {
@@ -67,6 +68,7 @@ export function buildStealthNotifyPanelProps(input: {
   }
   const stagedAlert = buildHubStagedAsarNotifyAlert(input.stagedAsar, {
     busyUnitLabel: "open profile(s)",
+    runningUiVersion: APP_VERSION,
   });
   if (stagedAlert) alerts.push(stagedAlert);
 

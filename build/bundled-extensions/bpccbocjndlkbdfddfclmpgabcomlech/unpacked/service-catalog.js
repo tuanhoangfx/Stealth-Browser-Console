@@ -562,6 +562,200 @@ export const SERVICE_CATALOG = Object.freeze([
     authPathRe: /^\//i,
     otpRegex: /verification|code|otp/i,
   },
+  {
+    service: "U-NEXT",
+    aliases: ["U-NEXT", "Unext"],
+    accent: "#38bdf8",
+    badgeBg: "rgba(56,189,248,0.18)",
+    badgeColor: "#7dd3fc",
+    loginUrl: "https://account.unext.jp/account/input/LPFS0003",
+    hosts: [
+      "video.unext.jp",
+      "www.video.unext.jp",
+      "account.unext.jp",
+      "myaccount.unext.jp",
+      "support.unext.jp",
+      "id.unext.jp",
+      "registration.unext.jp",
+    ],
+    authHosts: ["account.unext.jp", "id.unext.jp", "registration.unext.jp"],
+    authPathRe: /^\/(?:account|login|sign-in|registration)/i,
+    alwaysMount: (h, p) =>
+      h === "account.unext.jp" ||
+      h === "myaccount.unext.jp" ||
+      h === "support.unext.jp" ||
+      /^\/(?:login|account|mypage|settings|service)/i.test(p),
+    authedSurface: (h, p) =>
+      ((h === "video.unext.jp" || h === "www.video.unext.jp") && !/^\/(?:lp\/|login)/i.test(p)) ||
+      h === "myaccount.unext.jp" ||
+      (h === "support.unext.jp" && /^\/service/i.test(p)),
+    compactOnAuthedChat: (h, p) =>
+      (h === "video.unext.jp" || h === "www.video.unext.jp") && !/^\/(?:mypage|settings)/i.test(p),
+    otpRegex: /u-?next|verification|認証|code/i,
+  },
+  {
+    service: "Meitu",
+    aliases: ["Meitu", "Meitu VIP", "Meitu VIP+", "Wink"],
+    accent: "#f472b6",
+    badgeBg: "rgba(244,114,182,0.18)",
+    badgeColor: "#fbcfe8",
+    loginUrl: "https://account.meitu.com/",
+    hosts: ["meitu.com", "www.meitu.com", "account.meitu.com", "xiuxiu.meitu.com", "design.meitu.com", "wink.meitu.com"],
+    authHosts: ["account.meitu.com"],
+    authPathRe: /^\/(?:login|sign-in|auth)/i,
+    alwaysMount: (h, p) =>
+      h === "account.meitu.com" ||
+      h === "xiuxiu.meitu.com" ||
+      h === "design.meitu.com" ||
+      /^\/(?:login|sign-in|auth|vip|member|account)/i.test(p),
+    authedSurface: (h, p) =>
+      (h === "account.meitu.com" ||
+        h === "xiuxiu.meitu.com" ||
+        h === "design.meitu.com" ||
+        h === "wink.meitu.com") &&
+      !/^\/(?:login|sign-in|auth)(\/|$)/i.test(p),
+    otpRegex: /meitu|wink|美图|verification|code/i,
+  },
+  {
+    service: "NordVPN",
+    aliases: ["NordVPN", "Nord", "NordAccount"],
+    accent: "#60a5fa",
+    badgeBg: "rgba(96,165,250,0.18)",
+    badgeColor: "#bfdbfe",
+    loginUrl: "https://nordaccount.com/login/",
+    hosts: ["nordaccount.com", "my.nordaccount.com", "nordvpn.com", "www.nordvpn.com"],
+    authHosts: ["nordaccount.com"],
+    authPathRe: /^\/(?:login|sign-in|oauth)/i,
+    alwaysMount: (h, p) =>
+      h === "nordaccount.com" ||
+      h === "my.nordaccount.com" ||
+      /^\/(?:login|sign-in|oauth|dashboard|billing)/i.test(p),
+    authedSurface: (h, p) =>
+      h === "my.nordaccount.com" && !/^\/(?:login|sign-in|oauth)(\/|$)/i.test(p),
+    twoStepEmailFirst: true,
+    otpRegex: /nord(?:vpn|account)|verification|code/i,
+  },
+  {
+    service: "Surfshark",
+    aliases: ["Surfshark", "Surfshark VPN"],
+    accent: "#2dd4bf",
+    badgeBg: "rgba(45,212,191,0.18)",
+    badgeColor: "#99f6e4",
+    loginUrl: "https://my.surfshark.com/auth/login",
+    hosts: ["surfshark.com", "www.surfshark.com", "my.surfshark.com"],
+    authHosts: [],
+    authPathRe: /^\/(?:auth\/login|login|sign-in)/i,
+    alwaysMount: (h, p) => h === "my.surfshark.com" || /^\/(?:auth\/login|login|sign-in)/i.test(p),
+    authedSurface: (h, p) =>
+      h === "my.surfshark.com" && !/^\/(?:auth\/|login|sign-in)(\/|$)/i.test(p),
+    otpRegex: /surfshark|verification|code/i,
+  },
+  {
+    service: "ExpressVPN",
+    aliases: ["ExpressVPN", "Express VPN"],
+    accent: "#ef4444",
+    badgeBg: "rgba(239,68,68,0.18)",
+    badgeColor: "#fca5a5",
+    loginUrl: "https://www.expressvpn.com/sign-in",
+    hosts: ["expressvpn.com", "www.expressvpn.com"],
+    authHosts: [],
+    authPathRe: /^\/(?:sign-in|login|setup)/i,
+    alwaysMount: (_h, p) => /^\/(?:sign-in|login|setup|subscriptions|my-account|account|active)/i.test(p),
+    authedSurface: (_h, p) => /^\/(?:subscriptions|setup|my-account|account|active)/i.test(p),
+    otpRegex: /expressvpn|verification|code/i,
+  },
+  {
+    service: "Figma",
+    aliases: ["Figma", "Figma Pro", "Figma Edu"],
+    accent: "#a78bfa",
+    badgeBg: "rgba(167,139,250,0.18)",
+    badgeColor: "#ddd6fe",
+    loginUrl: "https://www.figma.com/login",
+    hosts: ["figma.com"],
+    authHosts: [],
+    authPathRe: /^\/(?:login|signup|auth)/i,
+    alwaysMount: (_h, p) => /^\/(?:login|signup|auth|files|design|board|slides|settings|billing)/i.test(p),
+    authedSurface: (_h, p) => /^\/(?:files|design|board|slides|settings|billing)/i.test(p),
+    compactOnAuthedChat: (_h, p) => /^\/(?:files|design|board|slides)/i.test(p),
+    supportsGoogleOAuth: true,
+    otpRegex: /figma|verification|code/i,
+  },
+  {
+    service: "DeepSeek",
+    aliases: ["DeepSeek", "DeepSeek Chat"],
+    accent: "#38bdf8",
+    badgeBg: "rgba(56,189,248,0.18)",
+    badgeColor: "#bae6fd",
+    loginUrl: "https://chat.deepseek.com/sign_in",
+    hosts: ["chat.deepseek.com", "platform.deepseek.com", "deepseek.com"],
+    authHosts: [],
+    authPathRe: /^\/(?:sign_in|sign_up|login)/i,
+    alwaysMount: (h, p) =>
+      h === "chat.deepseek.com" || h === "platform.deepseek.com" || /^\/(?:sign_in|sign_up|login)/i.test(p),
+    authedSurface: (h, p) =>
+      (h === "chat.deepseek.com" || h === "platform.deepseek.com") && !/^\/(?:sign_in|sign_up|login)(\/|$)/i.test(p),
+    compactOnAuthedChat: (h, p) =>
+      h === "chat.deepseek.com" && !/^\/(?:sign_in|sign_up|login|settings)(\/|$)/i.test(p),
+    supportsGoogleOAuth: true,
+    otpRegex: /deepseek|verification|code/i,
+  },
+  {
+    service: "Spotify",
+    aliases: ["Spotify", "Spotify Premium"],
+    accent: "#10b981",
+    badgeBg: "rgba(16,185,129,0.18)",
+    badgeColor: "#6ee7b7",
+    loginUrl: "https://accounts.spotify.com/login",
+    hosts: ["accounts.spotify.com", "open.spotify.com", "spotify.com", "www.spotify.com"],
+    authHosts: ["accounts.spotify.com"],
+    authPathRe: /^\/(?:login|en\/login|status)/i,
+    alwaysMount: (h, p) =>
+      h === "accounts.spotify.com" ||
+      h === "open.spotify.com" ||
+      /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?account\//i.test(p),
+    authedSurface: (h, p) =>
+      h === "open.spotify.com" ||
+      ((h === "spotify.com" || h === "www.spotify.com") && /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?account\//i.test(p)),
+    compactOnAuthedChat: (h) => h === "open.spotify.com",
+    otpRegex: /spotify|login code|verification/i,
+  },
+  {
+    service: "Zoom",
+    aliases: ["Zoom", "Zoom Pro", "Zoom Workplace"],
+    accent: "#3b82f6",
+    badgeBg: "rgba(59,130,246,0.18)",
+    badgeColor: "#93c5fd",
+    loginUrl: "https://zoom.us/signin",
+    hosts: ["zoom.us", "us02web.zoom.us", "us04web.zoom.us", "us05web.zoom.us", "us06web.zoom.us", "app.zoom.us"],
+    authHosts: [],
+    authPathRe: /^\/(?:signin|signup|login)/i,
+    alwaysMount: (_h, p) => /^\/(?:signin|signup|login|profile|billing|account|meeting|wc|myhome)/i.test(p),
+    authedSurface: (_h, p) => /^\/(?:profile|billing|account|meeting|wc|myhome)/i.test(p),
+    compactOnAuthedChat: (_h, p) => /^\/(?:wc|meeting)/i.test(p),
+    supportsGoogleOAuth: true,
+    otpRegex: /zoom|verification|one-time|code/i,
+  },
+  {
+    service: "Grammarly",
+    aliases: ["Grammarly", "Grammarly Pro", "Grammarly Premium"],
+    accent: "#10b981",
+    badgeBg: "rgba(16,185,129,0.18)",
+    badgeColor: "#6ee7b7",
+    loginUrl: "https://www.grammarly.com/signin",
+    hosts: ["grammarly.com", "www.grammarly.com", "app.grammarly.com", "account.grammarly.com", "auth.grammarly.com"],
+    authHosts: ["auth.grammarly.com"],
+    authPathRe: /^\/(?:signin|signup|login)/i,
+    alwaysMount: (h, p) =>
+      h === "app.grammarly.com" ||
+      h === "account.grammarly.com" ||
+      h === "auth.grammarly.com" ||
+      /^\/(?:signin|signup|login)/i.test(p),
+    authedSurface: (h, p) =>
+      (h === "app.grammarly.com" || h === "account.grammarly.com") && !/^\/(?:signin|signup|login)(\/|$)/i.test(p),
+    compactOnAuthedChat: (h) => h === "app.grammarly.com",
+    supportsGoogleOAuth: true,
+    otpRegex: /grammarly|verification|code/i,
+  },
 ]);
 
 /** Internal workspace apps where E0002 floating HUD must NEVER mount (prevents cluttering P00xx Tool UIs). */
@@ -579,20 +773,6 @@ export function isExcludedAssistHost(hostname = "") {
   if (CAPTCHA_OR_PAYMENT_HOST_RE.test(h)) return true;
   if (h.endsWith(".czpgo.workers.dev")) return true;
   return false;
-}
-
-try {
-  globalThis.__E0002_SERVICE_CATALOG__ = {
-    SERVICE_CATALOG,
-    isExcludedAssistHost,
-    extractDomainBrandStem,
-    detectServiceFromUrl,
-    resolveHudPlatformSpec,
-    normalizeProfileCode,
-    doesRowMatchServiceSpec,
-  };
-} catch {
-  /* ignore */
 }
 
 export function extractDomainBrandStem(hostname = "") {
@@ -615,38 +795,42 @@ function hostMatchesEntry(host, entry) {
   return false;
 }
 
-try {
-  globalThis.__E0002_SERVICE_CATALOG__ = {
-    SERVICE_CATALOG,
-    isExcludedAssistHost,
-    extractDomainBrandStem,
-    detectServiceFromUrl,
-    resolveHudPlatformSpec,
-    normalizeProfileCode,
-    doesRowMatchServiceSpec,
-  };
-} catch {
-  /* ignore */
+const DETECT_SERVICE_CACHE_MAX = 64;
+const detectServiceUrlCache = new Map();
+
+function memoizeDetectedService(key, value) {
+  detectServiceUrlCache.set(key, value);
+  if (detectServiceUrlCache.size > DETECT_SERVICE_CACHE_MAX) {
+    const oldest = detectServiceUrlCache.keys().next().value;
+    if (oldest !== undefined) detectServiceUrlCache.delete(oldest);
+  }
+  return value;
 }
 
 /**
  * Resolve URL/host to a SERVICE_CATALOG spec, or build a dynamic fallback spec from hostname.
  */
 export function detectServiceFromUrl(rawUrl = "") {
+  const cacheKey = String(rawUrl || "");
+  if (detectServiceUrlCache.has(cacheKey)) {
+    return detectServiceUrlCache.get(cacheKey);
+  }
   let parsed;
   try {
-    parsed = new URL(String(rawUrl || ""));
+    parsed = new URL(cacheKey);
   } catch {
-    return null;
+    return memoizeDetectedService(cacheKey, null);
   }
-  if (!/^https?:$/i.test(parsed.protocol)) return null;
+  if (!/^https?:$/i.test(parsed.protocol)) return memoizeDetectedService(cacheKey, null);
   const host = parsed.hostname.toLowerCase();
   const pathname = parsed.pathname || "/";
-  if (isExcludedAssistHost(host)) return null;
+  if (isExcludedAssistHost(host)) return memoizeDetectedService(cacheKey, null);
 
   for (const entry of SERVICE_CATALOG) {
     if (!hostMatchesEntry(host, entry)) continue;
-    if (entry.excludePathRe && entry.excludePathRe.test(pathname)) return null;
+    if (entry.excludePathRe && entry.excludePathRe.test(pathname)) {
+      return memoizeDetectedService(cacheKey, null);
+    }
     const isDedicatedAuthHost = (entry.authHosts || []).some((ah) => host === ah || host.endsWith(`.${ah}`));
     const isAuthRoute = isDedicatedAuthHost || Boolean(entry.authPathRe?.test(pathname));
     const isAuthedDashboard = typeof entry.authedSurface === "function" ? entry.authedSurface(host, pathname) : false;
@@ -654,7 +838,7 @@ export function detectServiceFromUrl(rawUrl = "") {
       typeof entry.preferredServiceByHost === "function"
         ? entry.preferredServiceByHost(host, pathname)
         : [entry.service];
-    return {
+    return memoizeDetectedService(cacheKey, {
       ...entry,
       preferredServices,
       host,
@@ -663,18 +847,18 @@ export function detectServiceFromUrl(rawUrl = "") {
       isAuthRoute,
       isAuthedDashboard,
       isKnownCatalog: true,
-    };
+    });
   }
 
   const stem = extractDomainBrandStem(host);
-  if (!stem || stem.length < 2) return null;
+  if (!stem || stem.length < 2) return memoizeDetectedService(cacheKey, null);
   const prettyName = stem.charAt(0).toUpperCase() + stem.slice(1);
   const isGoogleDomain = stem === "google" || host === "google.com" || host.endsWith(".google.com");
   const aliases = isGoogleDomain
     ? ["Google", "Gmail", "Acc Gmail", "Google One", "Google Flow", "Google Cloud", "YouTube"]
     : [prettyName, stem];
   const isAuthRoute = /\/(?:login|sign-in|signin|auth|verify|two-factor|2fa|otp|session)/i.test(pathname);
-  return {
+  return memoizeDetectedService(cacheKey, {
     service: prettyName,
     aliases,
     ...(isGoogleDomain ? { googleEcosystem: true } : {}),
@@ -692,7 +876,7 @@ export function detectServiceFromUrl(rawUrl = "") {
     host,
     pathname,
     otpRegex: new RegExp(`${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|verification|security|code|otp`, "i"),
-  };
+  });
 }
 
 export function normalizeProfileCode(raw = "") {

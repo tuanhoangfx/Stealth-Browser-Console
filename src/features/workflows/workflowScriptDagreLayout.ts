@@ -22,10 +22,6 @@ const GAP_Y_GRID = Math.round(26 * WORKFLOW_CANVAS_VISUAL_SCALE);
 
 const WORKFLOW_LAYOUT_ORIGIN_PADDING = 48;
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
 function columnCount(stepCount: number): number {
   if (stepCount <= 1) return 1;
   if (stepCount <= V5_COLS_MAX) return stepCount;

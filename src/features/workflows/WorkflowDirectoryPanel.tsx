@@ -57,7 +57,7 @@ export const WorkflowDirectoryPanel = memo(function WorkflowDirectoryPanel({
   copyWorkflowId,
   onContextMenu,
   workflowTablePageSize,
-  onWorkflowTablePageSizeChange,
+  onWorkflowTablePageSizeChange: _onWorkflowTablePageSizeChange,
   kpis,
 }: WorkflowDirectoryPanelProps) {
   const { filters, filterValues, listResetKey, handleFilterValuesChange } = useWorkflowDirectoryFilters({

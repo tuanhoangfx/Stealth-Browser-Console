@@ -24,6 +24,15 @@ export function StealthWorkflowsDirectoryBulkActions({
         icon={<span className="inline-flex text-[13px] leading-none" aria-hidden>📋</span>}
         label="Copy"
         title={hasSelection ? "Duplicate selected workflows" : "Duplicate active workflow"}
+        hint={{
+          title: "Copy Workflow",
+          titleGlyph: { emoji: "📋" },
+          description: hasSelection
+            ? "Duplicate the selected workflows as editable copies."
+            : "Duplicate the active workflow as a new copy.",
+          optionsLabel: "Action",
+          lines: [{ label: "Mode", detail: hasSelection ? "Batch duplicate selection" : "Single workflow clone" }],
+        }}
         tone="indigo"
         disabled={!hasSelection}
         onClick={onCopy}
@@ -32,6 +41,13 @@ export function StealthWorkflowsDirectoryBulkActions({
         icon={<Trash2 size={14} aria-hidden />}
         label="Delete"
         title="Delete selected workflows"
+        hint={{
+          title: "Delete Workflows",
+          titleGlyph: { emoji: "🗑️" },
+          description: "Remove the selected custom workflows from the catalog.",
+          optionsLabel: "Guard",
+          lines: [{ label: "Scope", detail: canDelete ? "Ready to delete selection" : "Select editable rows first" }],
+        }}
         tone="rose"
         disabled={!canDelete}
         onClick={onDelete}

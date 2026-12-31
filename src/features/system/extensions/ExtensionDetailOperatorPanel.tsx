@@ -3,6 +3,7 @@ import {
   fetchOperatorExtensionStatus,
   healExtensionServiceWorkers,
   purgeBrokenExtensionPrefs,
+  reloadOpenProfilesExtensions,
   reloadOperatorExtension,
 } from "../../../api";
 import { useAppToast } from "../../../components/toast";
@@ -98,6 +99,30 @@ export const ExtensionDetailOperatorPanel = memo(function ExtensionDetailOperato
     }
   }, [pushToast, refresh]);
 
+  const onReloadTarget = useCallback(
+    async (target: "e0002" | "all") => {
+      setBusy(true);
+      setActionMsg("");
+      setError("");
+      try {
+        const res = await reloadOpenProfilesExtensions(target);
+        const nonce = target === "e0002" ? res.e0002ReloadNonce ?? res.reloadNonce : res.reloadNonce;
+        const label = target === "e0002" ? "E0002 Browser Operator" : "E0001 & E0002";
+        const message = `Reload signal #${String(nonce).slice(-6)} sent for ${label}.`;
+        setActionMsg(message);
+        pushToast(message, "success");
+        await refresh();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+        pushToast(message, "error");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [pushToast, refresh],
+  );
+
   const contractOk = status?.validation?.ok !== false;
   const runtimeFilesCount = status?.validation?.files?.length ?? 0;
 
@@ -121,6 +146,24 @@ export const ExtensionDetailOperatorPanel = memo(function ExtensionDetailOperato
           onClick={() => void onReloadOperator()}
         >
           Re-stage &amp; Reload E0002
+        </button>
+        <button
+          type="button"
+          className="hub-btn hub-btn--ghost text-xs"
+          disabled={busy}
+          onClick={() => void onReloadTarget("e0002")}
+          title="Broadcast targeted live reload to E0002 Browser Operator without restarting E0001"
+        >
+          Reload E0002 Only
+        </button>
+        <button
+          type="button"
+          className="hub-btn hub-btn--ghost text-xs"
+          disabled={busy}
+          onClick={() => void onReloadTarget("all")}
+          title="Broadcast live reload to both E0001 & E0002 in all open profiles"
+        >
+          Reload All
         </button>
         <button type="button" className="hub-btn hub-btn--ghost text-xs" disabled={busy} onClick={() => void onHealSw()}>
           Heal SW

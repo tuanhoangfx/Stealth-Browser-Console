@@ -48,7 +48,7 @@ export const ProfileDirectoryPanel = memo(function ProfileDirectoryPanel({
   sortKey,
   sortDir,
   onSort,
-  onTablePageSizeChange,
+  onTablePageSizeChange: _onTablePageSizeChange,
   syncBusy,
   selectedProfiles,
   selectedIds,

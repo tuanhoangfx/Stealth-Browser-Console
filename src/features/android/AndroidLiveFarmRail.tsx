@@ -572,7 +572,7 @@ export const AndroidLiveFarmRail = memo(function AndroidLiveFarmRail({
             const tempC = hw?.batteryTempC ?? 30.1;
             const startLv = hw?.chargeStartLevel ?? 80;
             const stopLv = hw?.chargeStopLevel ?? 85;
-            const { acOff, batCritical, bypassOn, badgeLabel } = resolveAndroidPowerBadgeState(
+            const { acOff, batCritical, badgeLabel } = resolveAndroidPowerBadgeState(
               hw,
               batLv,
               stopLv,

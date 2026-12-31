@@ -42,6 +42,22 @@ async function cacheResolveResult(cacheKey, result) {
   }
 }
 
+const RESOLVE_RETRY_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
+const RESOLVE_FAILOVER_URLS = [
+  HUB_RESOLVE_LOGIN_API_URL,
+  "https://api.infi28.net/hub/auth/resolve-login",
+  "https://hub.czpgo.workers.dev/__infi_proxy/api.infi28.com/hub/auth/resolve-login",
+  "https://databox.czpgo.workers.dev/__infi_proxy/api.infi28.com/hub/auth/resolve-login",
+];
+
+function buildResolveLoginCandidateUrls(explicitUrl = "") {
+  const clean = String(explicitUrl || "").trim();
+  if (clean && clean !== HUB_RESOLVE_LOGIN_API_URL) {
+    return [clean];
+  }
+  return RESOLVE_FAILOVER_URLS;
+}
+
 /**
  * Map username or registered phone -> real auth.users email via Hub gateway.
  * Email input skips (client already has the auth email).
@@ -54,34 +70,55 @@ export async function resolveHubLoginEmails(loginInput, options = {}) {
   const loginId = classified.kind === "phone" ? classified.phoneNormalized : classified.loginId;
   if (!loginId) return { emails: [], lookup: "skipped" };
 
-  const apiUrl = options.resolveLoginApiUrl || HUB_RESOLVE_LOGIN_API_URL;
+  const candidates = buildResolveLoginCandidateUrls(options.resolveLoginApiUrl);
   const cacheKey = resolveCacheKey(classified.kind, loginId);
   const cached = await readCachedResolveResult(cacheKey);
   if (cached) return cached;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), options.timeoutMs ?? RESOLVE_TIMEOUT_MS);
-  try {
-    const res = await fetch(apiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ loginId, identifierKind: classified.kind }),
-      signal: ctrl.signal,
-    });
-    if (!res.ok) return { emails: [], lookup: "unavailable", httpStatus: res.status, failureKind: "http" };
-    const payload = await res.json().catch(() => null);
-    const emails = (Array.isArray(payload?.authEmails) ? payload.authEmails : [])
-      .map((email) => String(email ?? "").trim().toLowerCase())
-      .filter(Boolean)
-      .slice(0, 5);
-    const result = { emails, lookup: emails.length ? "ok" : "not_found" };
-    await cacheResolveResult(cacheKey, result);
-    return result;
-  } catch (err) {
-    const isTimeout =
-      (err && typeof err === "object" && (err.name === "AbortError" || err.name === "TimeoutError")) ||
-      /timed out|timeout|aborted/i.test(String(err instanceof Error ? err.message : err ?? ""));
-    return { emails: [], lookup: "unavailable", failureKind: isTimeout ? "timeout" : "network" };
-  } finally {
-    clearTimeout(timer);
+
+  let lastHttpStatus;
+  let lastFailureKind = "network";
+  for (let i = 0; i < candidates.length; i += 1) {
+    const apiUrl = candidates[i];
+    const hasMore = i < candidates.length - 1;
+    const ctrl = new AbortController();
+    const attemptTimeout = i === 0 ? (options.timeoutMs ?? RESOLVE_TIMEOUT_MS) : Math.min(options.timeoutMs ?? RESOLVE_TIMEOUT_MS, 5000);
+    const timer = setTimeout(() => ctrl.abort(), attemptTimeout);
+    try {
+      const res = await fetch(apiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ loginId, identifierKind: classified.kind }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        lastHttpStatus = res.status;
+        lastFailureKind = "http";
+        if (hasMore && RESOLVE_RETRY_STATUSES.has(res.status)) continue;
+        return { emails: [], lookup: "unavailable", httpStatus: res.status, failureKind: "http" };
+      }
+      const payload = await res.json().catch(() => null);
+      const emails = (Array.isArray(payload?.authEmails) ? payload.authEmails : [])
+        .map((email) => String(email ?? "").trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 5);
+      const result = { emails, lookup: emails.length ? "ok" : "not_found" };
+      await cacheResolveResult(cacheKey, result);
+      return result;
+    } catch (err) {
+      const isTimeout =
+        (err && typeof err === "object" && (err.name === "AbortError" || err.name === "TimeoutError")) ||
+        /timed out|timeout|aborted/i.test(String(err instanceof Error ? err.message : err ?? ""));
+      lastFailureKind = isTimeout ? "timeout" : "network";
+      if (hasMore) continue;
+      return { emails: [], lookup: "unavailable", failureKind: lastFailureKind };
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return {
+    emails: [],
+    lookup: "unavailable",
+    ...(typeof lastHttpStatus === "number" ? { httpStatus: lastHttpStatus } : {}),
+    failureKind: lastFailureKind,
+  };
 }

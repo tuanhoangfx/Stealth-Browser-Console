@@ -631,7 +631,7 @@ export function resolveClientH264MuxChannel(displayId: number, serial?: string |
   const disp = Math.max(0, Number(displayId) || 0) & 0x0f;
   const low = String(serial || "").trim().toLowerCase();
   if (!low || low.startsWith("ios:")) return disp;
-  let slot = 0;
+  let slot: number;
   if (low.includes("192.168.0.208") || low.includes("bluejay") || low.includes("2a221jegr")) {
     slot = 0;
   } else if (low.includes("192.168.0.253") || low.includes("33241fdh2004b9") || low.includes("panther")) {

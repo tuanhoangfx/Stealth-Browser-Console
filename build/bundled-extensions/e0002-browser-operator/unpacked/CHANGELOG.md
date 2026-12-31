@@ -2,6 +2,1846 @@
 
 ## 2026-12-31 - Patch bump for completed agent task
 
+- Version: `0.1.239`
+- Timestamp: 2026-12-31 14:49 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.238`
+- Timestamp: 2026-12-31 14:47 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.237`
+- Timestamp: 2026-12-31 14:44 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.236`
+- Timestamp: 2026-12-31 14:30 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.235`
+- Timestamp: 2026-12-31 14:29 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Queued P0002 telemetry flush, reCAPTCHA v3 support & totalBudgetMs guard
+
+- Version: `0.1.234`
+- Timestamp: 2026-12-31 14:21 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added /api/stealth/captcha/telemetry batch sync queue, reCAPTCHA v3 RecaptchaV3TaskProxyless support, 14-kind Solver matrix, fetchP0002Json totalBudgetMs cap, and updated test-captcha-solver-e2e.mjs.
+
+### Verification
+
+- E0002 run-tests.mjs (7/7 incl. test-captcha-solver-e2e & test-p0003-live-sw-e2e) + zero-popup-spawn PASS
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.233`
+- Timestamp: 2026-12-31 14:20 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.232`
+- Timestamp: 2026-12-31 14:20 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.231`
+- Timestamp: 2026-12-31 14:18 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.230`
+- Timestamp: 2026-12-31 14:17 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.229`
+- Timestamp: 2026-12-31 14:17 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.228`
+- Timestamp: 2026-12-31 14:16 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.227`
+- Timestamp: 2026-12-31 14:16 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.226`
+- Timestamp: 2026-12-31 14:15 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.225`
+- Timestamp: 2026-12-31 14:14 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.224`
+- Timestamp: 2026-12-31 14:13 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.223`
+- Timestamp: 2026-12-31 14:12 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.222`
+- Timestamp: 2026-12-31 14:12 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.221`
+- Timestamp: 2026-12-31 14:11 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Retry E0002 SheerID content sendMsg on MV3 SW wake-up
+
+- Version: `0.1.220`
+- Timestamp: 2026-12-31 14:11 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Retry transient Receiving end does not exist errors in content-sheerid-student.js sendMsg
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.219`
+- Timestamp: 2026-12-31 14:09 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.218`
+- Timestamp: 2026-12-31 14:09 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.217`
+- Timestamp: 2026-12-31 14:07 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.216`
+- Timestamp: 2026-12-31 14:07 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.215`
+- Timestamp: 2026-12-31 14:06 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.214`
+- Timestamp: 2026-12-31 14:05 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Align Operators & Web directories to Hub-UI SSOT (sans 12px/400, flat actions, no badge spam)
+
+- Version: `0.1.213`
+- Timestamp: 2026-12-31 14:05 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Switched E0002 Operators (Scope, Metrics) & Web (Category, Hyperlink, Feature) from badge/monospace 11px to Hub-UI SSOT plain text 12px/400 var(--font-sans) with hub-users-directory-body-text popover truncation support; removed heavy boxed badges on .operator-cell-badge and flattened table.routes-table .operator-action-btn inline controls; removed em-dash placeholder on empty Web Feature cells.
+
+### Verification
+
+- test-popup-dom-ssot.mjs OK (fullTab 1280x800, Scope & Hyperlink popovers, Pin toggle, active-tab pill, optionsOk)
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.212`
+- Timestamp: 2026-12-31 14:04 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.211`
+- Timestamp: 2026-12-31 14:03 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.210`
+- Timestamp: 2026-12-31 14:01 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.209`
+- Timestamp: 2026-12-31 13:59 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.208`
+- Timestamp: 2026-12-31 13:56 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.207`
+- Timestamp: 2026-12-31 13:48 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.206`
+- Timestamp: 2026-12-31 13:44 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.205`
+- Timestamp: 2026-12-31 13:41 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - reCAPTCHA Enterprise, Vision AI Fallback, 13-kind telemetry & official E2E suite
+
+- Version: `0.1.204`
+- Timestamp: 2026-12-31 13:35 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added reCAPTCHA Enterprise/Invisible detection, Vision AI fallback for custom sliders/OCR/puzzles, 13-kind Solver telemetry matrix in popup UI, and official scripts/test-captcha-solver-e2e.mjs wired into run-tests.mjs.
+
+### Verification
+
+- E0002 run-tests.mjs (7 suites incl. test-captcha-solver-e2e & test-popup-dom-ssot, 26 syntax checks, Hub-UI parity) PASSED
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.203`
+- Timestamp: 2026-12-31 13:35 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.202`
+- Timestamp: 2026-12-31 13:32 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.201`
+- Timestamp: 2026-12-31 12:37 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.200`
+- Timestamp: 2026-12-31 12:34 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.199`
+- Timestamp: 2026-12-31 12:33 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.198`
+- Timestamp: 2026-12-31 12:29 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.197`
+- Timestamp: 2026-12-31 12:28 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.196`
+- Timestamp: 2026-12-31 12:25 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.195`
+- Timestamp: 2026-12-31 12:23 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.194`
+- Timestamp: 2026-12-31 12:21 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.193`
+- Timestamp: 2026-12-31 12:20 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.192`
+- Timestamp: 2026-12-31 12:19 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Fix SheerID org-list Downshift selection & student-age biometric guard
+
+- Version: `0.1.191`
+- Timestamp: 2026-12-31 12:18 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Match aria-controls sid-org-list-item-* in content-sheerid-student.js, enforce 1995-2007 student age filter on code/email biometric matches in bg-student-vault.js, and expand broken mailbox filter
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs && node Tool/scripts/verify-js-undeclared-identifiers.mjs --code E0002
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.190`
+- Timestamp: 2026-12-31 12:17 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.189`
+- Timestamp: 2026-12-31 12:14 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.188`
+- Timestamp: 2026-12-31 12:10 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Main-World captcha callback bridge + GeeTest v3/v4 and AWS WAF detection
+
+- Version: `0.1.187`
+- Timestamp: 2026-12-31 12:09 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added chrome.scripting world MAIN callback execution for Turnstile/hCaptcha/GeeTest/AWS WAF data-callback and e0002:captcha-token events, plus automatic GeeTest v3/v4 and AWS WAF widget detection in E0002 content-fb-auth.js and background.js.
+
+### Verification
+
+- E0002 run-tests.mjs (6 suites, 26 syntax checks, Hub-UI parity) + test-e0002-captcha-offline.mjs PASS
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.186`
+- Timestamp: 2026-12-31 12:08 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.185`
+- Timestamp: 2026-12-31 12:06 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.184`
+- Timestamp: 2026-12-31 12:03 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.183`
+- Timestamp: 2026-12-31 06:19 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.182`
+- Timestamp: 2026-12-31 06:18 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.181`
+- Timestamp: 2026-12-31 06:16 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.180`
+- Timestamp: 2026-12-31 06:08 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Headed Token Bridge, OmoCaptcha/YesCaptcha multi-env fallback and GeeTest/AWS WAF
+
+- Version: `0.1.179`
+- Timestamp: 2026-12-31 06:08 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Wire Turnstile/hCaptcha/reCAPTCHA DOM injection + native setter in content-fb-auth.js; add Lenovo :8814 base & direct YesCaptcha/OmoCaptcha fallbacks in background.js/popup.js.
+
+### Verification
+
+- offline Chromium fixture + static SSOT + live-sw-e2e
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.178`
+- Timestamp: 2026-12-31 06:06 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Add operator-cdp sync CLI flag and script
+
+- Version: `0.1.177`
+- Timestamp: 2026-12-31 05:58 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Add --sync-cdp support to validate-cws-package-core and wire sync:cdp script in E0002 package.json
+
+### Verification
+
+- validate-store-package --sync-cdp + verify-cws-store --all --with-tests
+
+---
+## 2026-12-31 - Prefer Student-Aged Biometric & Fix Park University orgId
+
+- Version: `0.1.176`
+- Timestamp: 2026-12-31 05:52 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Prioritize 1995-2007 P0020 Biometric records for SheerID fallback matching and fix Park University SheerID orgId to 2542.
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs + verify-js-undeclared-identifiers --code E0002
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.175`
+- Timestamp: 2026-12-31 05:48 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.174`
+- Timestamp: 2026-12-31 05:48 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.173`
+- Timestamp: 2026-12-31 05:46 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.172`
+- Timestamp: 2026-12-31 05:44 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.171`
+- Timestamp: 2026-12-31 05:42 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Fix Google reCAPTCHA Checkbox Subframe Match, YesCaptcha Token & Points UI
+
+- Version: `0.1.170`
+- Timestamp: 2026-12-31 05:42 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Fixed content-fb-auth.js /recaptcha/ pathname detection + realistic pointer checkbox click + manifest HCaptcha/Turnstile/Google matchers, added E0002_SOLVE_CAPTCHA_TOKEN and YesCaptcha points+TopUp UI
+
+### Verification
+
+- Offline Google checkbox Playwright test, E0002 DOM/SW E2E
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.169`
+- Timestamp: 2026-12-31 05:36 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.168`
+- Timestamp: 2026-12-31 05:36 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - SheerID Batch Class Roster & Gmail Pre-fill Override
+
+- Version: `0.1.167`
+- Timestamp: 2026-12-31 05:34 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Auto-fill SheerID even when ElevenLabs pre-populates a non-.edu email and add persistent batch class student roster support in E0002 Student HUD.
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs + verify-js-undeclared-identifiers --code E0002
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.166`
+- Timestamp: 2026-12-31 05:30 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.165`
+- Timestamp: 2026-12-31 05:29 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.164`
+- Timestamp: 2026-12-31 04:54 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.163`
+- Timestamp: 2026-12-31 04:51 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Adjust DOM SSOT test watchdog for extended Solver & Vault checks
+
+- Version: `0.1.162`
+- Timestamp: 2026-12-31 04:51 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Set test-popup-dom-ssot.mjs watchdog timeoutMs=30000 for 20s full 8-screen E2E Playwright suite
+
+### Verification
+
+- E0002 run-tests.mjs, E0001 DOM SSOT
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.161`
+- Timestamp: 2026-12-31 04:50 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.160`
+- Timestamp: 2026-12-31 04:48 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.159`
+- Timestamp: 2026-12-31 04:47 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.158`
+- Timestamp: 2026-12-31 04:46 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.157`
+- Timestamp: 2026-12-31 04:45 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.156`
+- Timestamp: 2026-12-31 04:44 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Fix formatRelativeAge call in Solver Recent Solves list
+
+- Version: `0.1.155`
+- Timestamp: 2026-12-31 04:43 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Replaced undefined formatAgo with formatRelativeAge in popup.js renderSolverBreakdownAndMatrix
+
+### Verification
+
+- E0002 run-tests.mjs, E0001 DOM SSOT
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.154`
+- Timestamp: 2026-12-31 04:42 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.153`
+- Timestamp: 2026-12-31 04:40 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.152`
+- Timestamp: 2026-12-31 04:39 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.151`
+- Timestamp: 2026-12-31 04:38 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Recent Captcha Solves Latency UI & Vault P0020 Action Runner
+
+- Version: `0.1.150`
+- Timestamp: 2026-12-31 04:37 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added 10-entry Recent Solves + avgLatencyMs card in Solver tab, quick P0020 Action Runner in Vault tab, and extended DOM SSOT assertions
+
+### Verification
+
+- E0002 run-tests.mjs, E0001 DOM SSOT
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.149`
+- Timestamp: 2026-12-31 04:31 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.148`
+- Timestamp: 2026-12-31 04:24 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Live Solver Balances, Adaptive Allocation UI & 1-Row Fulltab Toolbar
+
+- Version: `0.1.147`
+- Timestamp: 2026-12-31 04:06 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Added per-provider live balances breakdown cards, Check Balances refresh action, adaptive cost/success routing matrix view, and single-row P0005-style directory toolbar at 1280px+ fulltab
+
+### Verification
+
+- E0002 run-tests.mjs, E0001 DOM SSOT
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.146`
+- Timestamp: 2026-12-31 04:05 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.145`
+- Timestamp: 2026-12-31 04:04 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.144`
+- Timestamp: 2026-12-31 03:48 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.143`
+- Timestamp: 2026-12-31 03:45 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.142`
+- Timestamp: 2026-12-31 03:39 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.141`
+- Timestamp: 2026-12-31 03:37 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Fix NewTab Prompt, Align Directory SSOT & Merge Multi-Source Solver
+
+- Version: `0.1.140`
+- Timestamp: 2026-12-31 03:36 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Replaced manifest chrome_url_overrides with background tabs.onCreated chrome://newtab interception to prevent Chrome 'Did you mean to change this page?' popup, aligned Operators & Web directory headers/icons/actions/widths (Action, Update, Refresh, Test Solver, full-tab expansion) with P0005 Order/Hub-UI SSOT, and merged OmoCaptcha footer entry into expanded Multi-Source Solver tab (OmoCaptcha, CapSolver, 2Captcha, Anti-Captcha, YesCaptcha, 9Router Vision AI).
+
+### Verification
+
+- E0002 run-tests.mjs ALL PASSED (6 suites + live SW E2E 9000 + validate-store-package 71 files + Hub-UI SSOT)
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.139`
+- Timestamp: 2026-12-31 03:35 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.138`
+- Timestamp: 2026-12-31 03:34 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.137`
+- Timestamp: 2026-12-31 03:25 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.136`
+- Timestamp: 2026-12-31 03:24 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.135`
+- Timestamp: 2026-12-31 03:18 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.134`
+- Timestamp: 2026-12-31 03:17 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Fix P0002_BASES / P0026_BASES ReferenceError & P0003 Auto-Login Unlock
+
+- Version: `0.1.133`
+- Timestamp: 2026-12-31 03:17 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Restored P0002_BASES and P0026_BASES in background.js, added try/catch fallback in E0002_GET_SOLVER_STATUS, added 8s timeout in popup sendRuntimeMessage so shell--auth-locked unlocks reliably via P0003 SSO, and verified in live SW E2E.
+
+### Verification
+
+- E0002 run-tests.mjs ALL PASSED (6 suites + live SW E2E newtab P0003 unlock + P0003 9007)
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.132`
+- Timestamp: 2026-12-31 03:15 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.131`
+- Timestamp: 2026-12-31 03:14 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Fix SheerID .edu Mailbox Filter
+
+- Version: `0.1.130`
+- Timestamp: 2026-12-31 03:14 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Restrict E0002 SheerID student selection to active mailbox-capable services and exclude broken forwarders.
+
+### Verification
+
+- node Extension/E0002-browser-operator/scripts/run-tests.mjs + verify-js-undeclared-identifiers --code E0002
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.129`
+- Timestamp: 2026-12-31 03:12 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.128`
+- Timestamp: 2026-12-31 03:11 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.127`
+- Timestamp: 2026-12-31 03:10 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
+- Version: `0.1.126`
+- Timestamp: 2026-12-31 02:52 (UTC+7)
+- Type: Patch
+- Status: Draft
+
+### Changes
+
+- Automatic patch bump after completed E0002 task.
+
+### Verification
+
+- pending
+
+---
+## 2026-12-31 - Unified P0020 Action SSOT + Conditional NewTab Operator Directory
+
+- Version: `0.1.125`
+- Timestamp: 2026-12-31 02:52 (UTC+7)
+- Type: Patch
+- Status: Verified
+
+### Changes
+
+- Shared hub-p0020-action-catalog-ssot across HUD and Popup, added conditional newtab.html opening popup.html?newtab=1#operators for interactive profiles while keeping Google.com for headless 8xxx/9xxx or user override, and added Settings NewTab toggle.
+
+### Verification
+
+- E0002 run-tests.mjs ALL PASSED (6 suites + live SW E2E 9004 + validate-store-package 72 files + 5-way OTP parity)
+
+---
+## 2026-12-31 - Patch bump for completed agent task
+
 - Version: `0.1.124`
 - Timestamp: 2026-12-31 02:51 (UTC+7)
 - Type: Patch

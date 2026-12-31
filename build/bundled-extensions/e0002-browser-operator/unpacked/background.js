@@ -14,7 +14,9 @@ import {
   STORAGE_E0002_DATA_AUTH,
   STORAGE_E0002_DETECTED_PROFILE,
   STORAGE_E0002_HUB_IDENTITY,
+  STORAGE_E0002_NEWTAB_MODE,
 } from "./supabase-config.js";
+import { isHeadlessOrBuyerProfileCode } from "./newtab.js";
 import {
   formatAuthGateError,
   isJwtExpired,
@@ -85,6 +87,7 @@ import {
 import {
   extractSheeridEmailVerificationLink as extractSheeridLinkFromMail,
   markEduClaimedInDatabox as markEduClaimedCore,
+  parseStudentRosterText,
   resolveStudentAssistForTab as resolveStudentAssistCore,
 } from "./bg-student-vault.js";
 
@@ -403,6 +406,18 @@ async function broadcastAuthStateToOpenTabs(sessionReady, detectedProfile = null
 /* ── P0003 Active Profile Auto-Detection delegated to @tool-workspace/hub-ui SSOT ── */
 
 /* ── Local Helper Endpoints (P0002 / P0026 / P0003 Hot-Reload) ─────────── */
+const P0026_BASES = [
+  "http://127.0.0.1:6027",
+  "http://localhost:6027",
+  "https://gen.elixcard.com",
+];
+const P0002_BASES = [
+  "http://127.0.0.1:3002",
+  "http://localhost:3002",
+  "http://127.0.0.1:5174",
+  "http://100.88.80.113:8814",
+];
+
 async function loadCheckoutRuntimeConfig() {
   try {
     const url = chrome.runtime.getURL("checkout-runtime.local.json");
@@ -438,7 +453,14 @@ async function fetchP0026Json(pathname, options = {}) {
 }
 
 async function fetchP0002Json(pathname, options = {}) {
+  const perAttemptTimeoutMs = Math.max(800, Math.min(Number(options.timeoutMs || 3500), 8000));
+  const deadline = options.totalBudgetMs ? Date.now() + Math.max(800, Number(options.totalBudgetMs)) : Infinity;
   for (const base of P0002_BASES) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 200) break;
+    const isRemote = base.includes("100.88.80.113");
+    const baseTimeout = isRemote ? Math.min(perAttemptTimeoutMs, 3000) : perAttemptTimeoutMs;
+    const stepTimeout = Math.max(300, Math.min(baseTimeout, remaining));
     try {
       const res = await fetch(`${base}${pathname}`, {
         ...options,
@@ -446,7 +468,7 @@ async function fetchP0002Json(pathname, options = {}) {
           "content-type": "application/json",
           ...(options.headers || {}),
         },
-        signal: AbortSignal.timeout(options.timeoutMs || 12000),
+        signal: AbortSignal.timeout(stepTimeout),
       });
       if (res.ok) return await res.json();
     } catch {
@@ -470,6 +492,11 @@ async function syncSolverConfigFromServer() {
     capsolverBalance: remote?.capsolver?.balance ?? null,
     twocaptchaConfigured: Boolean(remote?.twocaptcha?.configured),
     twocaptchaBalance: remote?.twocaptcha?.balance ?? null,
+    omocaptchaConfigured: Boolean(remote?.omocaptcha?.configured),
+    omocaptchaBalance: remote?.omocaptcha?.balance ?? null,
+    yescaptchaConfigured: Boolean(remote?.yescaptcha?.configured),
+    yescaptchaBalance: remote?.yescaptcha?.balance ?? null,
+    yescaptchaPoints: remote?.yescaptcha?.balancePoints ?? null,
     serverStats: remote?.stats || null,
     lastSyncedAt: new Date().toISOString(),
   };
@@ -787,7 +814,42 @@ chrome.commands?.onCommand?.addListener?.(async (command, tab) => {
     });
   }
 });
+async function maybeRedirectChromeNewTab(tab) {
+  const tabId = tab?.id;
+  if (typeof tabId !== "number") return false;
+  const rawUrl = String(tab?.pendingUrl || tab?.url || "").trim();
+  if (!/^chrome:\/\/newtab\/?(?:$|[?#])/i.test(rawUrl)) return false;
+  try {
+    const st = await chrome.storage.local.get([
+      STORAGE_E0002_NEWTAB_MODE,
+      STORAGE_E0002_DETECTED_PROFILE,
+    ]);
+    const mode = String(st?.[STORAGE_E0002_NEWTAB_MODE] || "directory").trim().toLowerCase();
+    const profCode = String(
+      stealthProfileDetector.getLastCachedProfile()?.code ||
+        st?.[STORAGE_E0002_DETECTED_PROFILE]?.code ||
+        st?.[STORAGE_E0002_DETECTED_PROFILE]?.profileCode ||
+        "",
+    ).trim();
+    if (mode === "google" || isHeadlessOrBuyerProfileCode(profCode)) {
+      return false;
+    }
+    const targetUrl = chrome.runtime.getURL("popup.html?newtab=1#operators");
+    await chrome.tabs.update(tabId, { url: targetUrl });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+chrome.tabs?.onCreated?.addListener?.((tab) => {
+  void maybeRedirectChromeNewTab(tab);
+});
+
 chrome.tabs?.onUpdated?.addListener?.((_tabId, changeInfo, tab) => {
+  if (changeInfo?.url && /^chrome:\/\/newtab\/?(?:$|[?#])/i.test(String(changeInfo.url))) {
+    void maybeRedirectChromeNewTab(tab);
+  }
   if (
     changeInfo?.status === "complete" &&
     !veteransRedirectedInSession &&
@@ -827,6 +889,42 @@ async function captureSenderTabBase64(sender) {
     /* tab not active or capture unavailable */
   }
   return "";
+}
+
+let telemetryFlushPromise = null;
+async function flushPendingCaptchaTelemetry(extraEvents = []) {
+  try {
+    if (extraEvents.length > 0) {
+      const state = await chrome.storage.local.get(["pendingTelemetryEvents"]);
+      const queued = Array.isArray(state.pendingTelemetryEvents) ? state.pendingTelemetryEvents : [];
+      const merged = [...queued, ...extraEvents].slice(-40);
+      await chrome.storage.local.set({ pendingTelemetryEvents: merged });
+    }
+    if (telemetryFlushPromise) {
+      await telemetryFlushPromise.catch(() => null);
+    }
+    const latestBefore = await chrome.storage.local.get(["pendingTelemetryEvents"]);
+    const pending = Array.isArray(latestBefore.pendingTelemetryEvents) ? latestBefore.pendingTelemetryEvents : [];
+    if (pending.length === 0) return { ok: true, flushedCount: 0 };
+    const batch = pending.slice(0, 25);
+    telemetryFlushPromise = fetchP0002Json("/api/stealth/captcha/telemetry", {
+      method: "POST",
+      body: JSON.stringify({ events: batch }),
+      timeoutMs: 3500,
+    }).catch(() => null);
+    const res = await telemetryFlushPromise;
+    telemetryFlushPromise = null;
+    if (res && res.ok) {
+      const latestAfter = await chrome.storage.local.get(["pendingTelemetryEvents"]);
+      const latestArr = Array.isArray(latestAfter.pendingTelemetryEvents) ? latestAfter.pendingTelemetryEvents : [];
+      await chrome.storage.local.set({ pendingTelemetryEvents: latestArr.slice(batch.length) });
+      return { ok: true, flushedCount: batch.length };
+    }
+    return { ok: false, flushedCount: 0 };
+  } catch {
+    telemetryFlushPromise = null;
+    return { ok: false, flushedCount: 0 };
+  }
 }
 
 /* ── Message Dispatcher ────────────────────────────────────────────────── */
@@ -1068,24 +1166,40 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   /* ── Solver Status & Captcha Solving (Gated by Login) ── */
   if (msg.type === "E0002_GET_SOLVER_STATUS") {
     (async () => {
-      void checkAndHotReloadFromStealthConsole();
-      const verifyQuery = msg.verify ? "?verify=1" : "";
-      const detectedProfile = await resolveActiveStealthProfile(sender, {
-        force: Boolean(msg.verify || msg.probeNonce),
-        probeNonce: msg.probeNonce || "",
-      });
-      const [planes, remote, stored] = await Promise.all([
-        getStoredAuthPlanes({ refresh: true, sender, knownProfileCode: detectedProfile?.code || "" }),
-        fetchP0002Json(`/api/stealth/captcha/config${verifyQuery}`, { timeoutMs: 8000 }),
-        chrome.storage.local.get(null),
-      ]);
-      const authSummary = buildAuthStatusPayload(planes, detectedProfile);
-      sendResponse({
-        ...authSummary,
-        remote,
-        stored,
-        activeTier: remote?.activeTier || stored.activeTier || "9router_vision",
-      });
+      try {
+        void checkAndHotReloadFromStealthConsole();
+        void flushPendingCaptchaTelemetry();
+        const verifyQuery = msg.verify ? "?verify=1" : "";
+        const detectedProfile = await resolveActiveStealthProfile(sender, {
+          force: Boolean(msg.verify || msg.probeNonce),
+          probeNonce: msg.probeNonce || "",
+        }).catch(() => null);
+        const [planes, remote, stored] = await Promise.all([
+          getStoredAuthPlanes({ refresh: true, sender, knownProfileCode: detectedProfile?.code || "" }),
+          fetchP0002Json(`/api/stealth/captcha/config${verifyQuery}`, { timeoutMs: 1800, totalBudgetMs: 2600 }).catch(() => null),
+          chrome.storage.local.get(null).catch(() => ({})),
+        ]);
+        const authSummary = buildAuthStatusPayload(planes, detectedProfile);
+        sendResponse({
+          ...authSummary,
+          remote,
+          stored,
+          localKindStats: stored?.solverKindStats || {},
+          activeTier: remote?.activeTier || stored?.activeTier || "9router_vision",
+        });
+      } catch (err) {
+        const stored = await chrome.storage.local.get(null).catch(() => ({}));
+        sendResponse({
+          ok: false,
+          sessionReady: Boolean(stored?.[STORAGE_E0002_DATA_AUTH]?.access_token),
+          authRequired: !stored?.[STORAGE_E0002_DATA_AUTH]?.access_token,
+          version: chrome.runtime.getManifest?.()?.version || "0.0.0",
+          remote: null,
+          stored,
+          activeTier: stored?.activeTier || "9router_vision",
+          error: String(err?.message || err),
+        });
+      }
     })();
     return true;
   }
@@ -1101,6 +1215,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         preferredProvider: msg.preferredProvider || "auto",
         ...(typeof msg.capsolverApiKey === "string" ? { capsolverApiKey: msg.capsolverApiKey.trim() } : {}),
         ...(typeof msg.twocaptchaApiKey === "string" ? { twocaptchaApiKey: msg.twocaptchaApiKey.trim() } : {}),
+        ...(typeof msg.omocaptchaApiKey === "string" ? { omocaptchaApiKey: msg.omocaptchaApiKey.trim() } : {}),
+        ...(typeof msg.anticaptchaApiKey === "string" ? { anticaptchaApiKey: msg.anticaptchaApiKey.trim() } : {}),
+        ...(typeof msg.yescaptchaApiKey === "string" ? { yescaptchaApiKey: msg.yescaptchaApiKey.trim() } : {}),
         ...(typeof msg.visionModel === "string" ? { visionModel: msg.visionModel.trim() } : {}),
         verify: true,
       };
@@ -1108,6 +1225,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         preferredProvider: payload.preferredProvider,
         ...(payload.capsolverApiKey !== undefined ? { capsolverApiKey: payload.capsolverApiKey } : {}),
         ...(payload.twocaptchaApiKey !== undefined ? { twocaptchaApiKey: payload.twocaptchaApiKey } : {}),
+        ...(payload.omocaptchaApiKey !== undefined ? { omocaptchaApiKey: payload.omocaptchaApiKey } : {}),
+        ...(payload.anticaptchaApiKey !== undefined ? { anticaptchaApiKey: payload.anticaptchaApiKey } : {}),
+        ...(payload.yescaptchaApiKey !== undefined ? { yescaptchaApiKey: payload.yescaptchaApiKey } : {}),
       });
       const remote = await fetchP0002Json("/api/stealth/captcha/config", {
         method: "POST",
@@ -1121,6 +1241,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           capsolverBalance: remote.capsolver?.balance ?? null,
           twocaptchaConfigured: Boolean(remote.twocaptcha?.configured),
           twocaptchaBalance: remote.twocaptcha?.balance ?? null,
+          omocaptchaConfigured: Boolean(remote.omocaptcha?.configured),
+          omocaptchaBalance: remote.omocaptcha?.balance ?? null,
+          anticaptchaConfigured: Boolean(remote.anticaptcha?.configured),
+          anticaptchaBalance: remote.anticaptcha?.balance ?? null,
+          yescaptchaConfigured: Boolean(remote.yescaptcha?.configured),
+          yescaptchaBalance: remote.yescaptcha?.balance ?? null,
+          yescaptchaPoints: remote.yescaptcha?.balancePoints ?? null,
           lastSyncedAt: new Date().toISOString(),
         });
       }
@@ -1129,12 +1256,76 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === "E0002_FLUSH_CAPTCHA_TELEMETRY") {
+    (async () => {
+      const authCheck = await requireAuthenticatedDataSession();
+      if (!authCheck.ok) {
+        sendResponse(authCheck);
+        return;
+      }
+      sendResponse(await flushPendingCaptchaTelemetry());
+    })();
+    return true;
+  }
+
+  const recordSolverMetric = async (storedObj, { provider, kind, action, solved, durationMs, reason = "", reasonUrl = "", syncRemote = true }) => {
+    const cleanKind = String(kind || "captcha").toLowerCase().trim() || "captcha";
+    const cleanProv = String(provider || "solver").toLowerCase().trim() || "solver";
+    const dur = Math.max(0, Math.round(Number(durationMs) || 0));
+    const atIso = new Date().toISOString();
+    const prevRecent = Array.isArray(storedObj.recentSolves) ? storedObj.recentSolves : [];
+    const entry = {
+      at: atIso,
+      provider: cleanProv,
+      subType: cleanKind,
+      action: String(action || (solved ? "solve" : "fail")),
+      durationMs: dur,
+      solved: Boolean(solved),
+      reason: String(reason || "").slice(0, 120),
+      ...(reasonUrl ? { url: String(reasonUrl).slice(0, 260) } : {}),
+    };
+    const nextRecent = [entry, ...prevRecent].slice(0, 20);
+    const kindStats = storedObj.solverKindStats && typeof storedObj.solverKindStats === "object" ? { ...storedObj.solverKindStats } : {};
+    const prevKind = kindStats[cleanKind] && typeof kindStats[cleanKind] === "object" ? kindStats[cleanKind] : { attempts: 0, successes: 0, totalDurationMs: 0, byProvider: {} };
+    const byProv = prevKind.byProvider && typeof prevKind.byProvider === "object" ? { ...prevKind.byProvider } : {};
+    const prevP = byProv[cleanProv] && typeof byProv[cleanProv] === "object" ? byProv[cleanProv] : { attempts: 0, successes: 0, totalDurationMs: 0 };
+    byProv[cleanProv] = {
+      attempts: (Number(prevP.attempts) || 0) + 1,
+      successes: (Number(prevP.successes) || 0) + (solved ? 1 : 0),
+      totalDurationMs: (Number(prevP.totalDurationMs) || 0) + dur,
+    };
+    kindStats[cleanKind] = {
+      attempts: (Number(prevKind.attempts) || 0) + 1,
+      successes: (Number(prevKind.successes) || 0) + (solved ? 1 : 0),
+      totalDurationMs: (Number(prevKind.totalDurationMs) || 0) + dur,
+      lastProvider: solved ? cleanProv : prevKind.lastProvider || cleanProv,
+      lastSolvedAt: solved ? atIso : prevKind.lastSolvedAt || null,
+      byProvider: byProv,
+    };
+    storedObj.recentSolves = nextRecent;
+    storedObj.solverKindStats = kindStats;
+    const patch = { recentSolves: nextRecent, solverKindStats: kindStats };
+    if (solved) {
+      storedObj.solvedCount = (Number(storedObj.solvedCount) || 0) + 1;
+      patch.solvedCount = storedObj.solvedCount;
+      patch.lastSolvedAt = atIso;
+      patch.lastProvider = cleanProv;
+    }
+    await chrome.storage.local.set(patch);
+    if (syncRemote) {
+      void flushPendingCaptchaTelemetry([entry]);
+    }
+  };
+
   if (msg.type === "E0002_SOLVE_CAPTCHA") {
     (async () => {
       const authCheck = await requireAuthenticatedDataSession();
       if (!authCheck.ok) {
-        sendResponse({ ...authCheck, solved: false, reason: "auth_required" });
-        return;
+        const detected = await resolveActiveStealthProfile(sender).catch(() => null);
+        if (isCustomer8xxxProfileCode(detected?.code)) {
+          sendResponse({ ...authCheck, solved: false, reason: "auth_required" });
+          return;
+        }
       }
 
       let imageBase64 = String(msg.imageBase64 || "").trim();
@@ -1149,15 +1340,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const stored = await chrome.storage.local.get([
         "preferredProvider",
         "capsolverApiKey",
+        "yescaptchaApiKey",
+        "omocaptchaApiKey",
         "solvedCount",
         "recentSolves",
+        "solverKindStats",
       ]);
-      const pushSolveHistory = async (entry) => {
-        const prev = Array.isArray(stored.recentSolves) ? stored.recentSolves : [];
-        const next = [entry, ...prev].slice(0, 15);
-        stored.recentSolves = next;
-        await chrome.storage.local.set({ recentSolves: next });
-      };
+      const challengeKind = String(msg.kind || msg.subType || "funcaptcha");
       const t0 = Date.now();
       const solvedRes = await fetchP0002Json("/api/stealth/captcha/solve", {
         method: "POST",
@@ -1168,29 +1357,168 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           viewportWidth: msg.viewportWidth || 1366,
           viewportHeight: msg.viewportHeight || 768,
           subType: msg.subType || "funcaptcha",
+          kind: challengeKind,
           provider: stored.preferredProvider || "auto",
         }),
         timeoutMs: 14000,
       });
 
       if (solvedRes && solvedRes.solved) {
-        const atIso = new Date().toISOString();
-        await chrome.storage.local.set({
-          solvedCount: (Number(stored.solvedCount) || 0) + 1,
-          lastSolvedAt: atIso,
-          lastProvider: solvedRes.provider || "9router_vision",
-        });
-        await pushSolveHistory({
-          at: atIso,
+        await recordSolverMetric(stored, {
           provider: solvedRes.provider || "9router_vision",
-          subType: msg.subType || "funcaptcha",
+          kind: challengeKind,
           action: solvedRes.action || "solve",
-          durationMs: Number(solvedRes.durationMs) || Date.now() - t0,
           solved: true,
-          reason: String(solvedRes.reason || "").slice(0, 120),
+          durationMs: Number(solvedRes.durationMs) || Date.now() - t0,
+          reason: solvedRes.reason || "",
+          syncRemote: false,
         });
         sendResponse(solvedRes);
         return;
+      }
+
+      if (stored.yescaptchaApiKey) {
+        try {
+          const cleanImg = imageBase64.replace(/^data:image\/[^;]+;base64,/, "");
+          const isHcap = msg.subType === "canvas" || msg.subType === "hcaptcha";
+          const isRecap = msg.subType === "recaptcha";
+          const task =
+            msg.subType === "text" || msg.subType === "text_ocr"
+              ? { type: "ImageToTextTask", body: cleanImg }
+              : isHcap
+                ? { type: "HCaptchaClassification", queries: [cleanImg], question: msg.question || "Click the matching image" }
+                : isRecap
+                  ? { type: "ReCaptchaV2Classification", image: cleanImg, question: msg.question || "" }
+                  : { type: "FunCaptchaClassification", images: [cleanImg], question: msg.question || "Pick the matching tile" };
+          const yesRes = await fetch("https://api.yescaptcha.com/createTask", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ clientKey: stored.yescaptchaApiKey, task }),
+            signal: AbortSignal.timeout(9000),
+          });
+          let yesBody = await yesRes.json().catch(() => null);
+          if (yesBody?.errorId === 0 && yesBody?.taskId && !yesBody?.solution) {
+            for (let poll = 0; poll < 6; poll += 1) {
+              await new Promise((r) => setTimeout(r, 1200));
+              const pollRes = await fetch("https://api.yescaptcha.com/getTaskResult", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ clientKey: stored.yescaptchaApiKey, taskId: yesBody.taskId }),
+                signal: AbortSignal.timeout(5000),
+              });
+              const pollBody = await pollRes.json().catch(() => null);
+              if (pollBody?.status === "ready" && pollBody?.solution) {
+                yesBody = pollBody;
+                break;
+              }
+              if (pollBody?.errorId && pollBody.errorId !== 0) break;
+            }
+          }
+          const objs = Array.isArray(yesBody?.solution?.objects) ? yesBody.solution.objects : [];
+          if (yesBody?.errorId === 0 && (objs.length > 0 || yesBody?.solution?.text)) {
+            const durationMs = Date.now() - t0;
+            const out = yesBody.solution.text
+              ? { ok: true, solved: true, provider: "yescaptcha_direct", action: "text", value: String(yesBody.solution.text).trim(), durationMs }
+              : { ok: true, solved: true, provider: "yescaptcha_direct", action: "tile", tileIndex: Number(objs[0]), tileIndices: objs.map(Number), objects: objs, durationMs };
+            await recordSolverMetric(stored, {
+              provider: "yescaptcha_direct",
+              kind: challengeKind,
+              action: out.action,
+              solved: true,
+              durationMs,
+              reason: `Direct ${task.type}`,
+            });
+            sendResponse(out);
+            return;
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+
+      if (stored.omocaptchaApiKey && /^tiktok_|^slider_puzzle$/i.test(challengeKind)) {
+        try {
+          const cleanImg = imageBase64.replace(/^data:image\/[^;]+;base64,/, "");
+          const omoType =
+            challengeKind === "tiktok_whirl"
+              ? "TiktokRotateWebTask"
+              : challengeKind === "tiktok_3d"
+                ? "Tiktok3DSelectObjectWebTask"
+                : "TiktokSliderWebTask";
+          const omoTask =
+            omoType === "TiktokRotateWebTask"
+              ? { type: omoType, imageBase64s: [cleanImg] }
+              : omoType === "Tiktok3DSelectObjectWebTask"
+                ? { type: omoType, imageBase64: cleanImg, widthView: msg.viewportWidth || 340, heightView: msg.viewportHeight || 212 }
+                : { type: omoType, imageBase64: cleanImg, widthView: msg.viewportWidth || 340 };
+          const cRes = await fetch("https://api.omocaptcha.com/v2/createTask", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ clientKey: stored.omocaptchaApiKey, task: omoTask }),
+            signal: AbortSignal.timeout(8000),
+          });
+          const cBody = await cRes.json().catch(() => null);
+          if (cBody?.errorId === 0 && cBody?.taskId) {
+            for (let poll = 0; poll < 6; poll += 1) {
+              await new Promise((r) => setTimeout(r, 1500));
+              const pRes = await fetch("https://api.omocaptcha.com/v2/getTaskResult", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ clientKey: stored.omocaptchaApiKey, taskId: cBody.taskId }),
+                signal: AbortSignal.timeout(5000),
+              });
+              const pBody = await pRes.json().catch(() => null);
+              if (pBody?.status === "ready" && pBody?.solution) {
+                const sol = pBody.solution;
+                const durationMs = Date.now() - t0;
+                const out =
+                  omoType === "Tiktok3DSelectObjectWebTask"
+                    ? {
+                        ok: true,
+                        solved: true,
+                        provider: "omocaptcha_direct",
+                        action: "click",
+                        points: [
+                          ...(sol.pointA ? [{ x: Number(sol.pointA.x), y: Number(sol.pointA.y) }] : []),
+                          ...(sol.pointB ? [{ x: Number(sol.pointB.x), y: Number(sol.pointB.y) }] : []),
+                        ],
+                        durationMs,
+                      }
+                    : omoType === "TiktokRotateWebTask"
+                      ? {
+                          ok: true,
+                          solved: true,
+                          provider: "omocaptcha_direct",
+                          action: "rotate",
+                          angleDeg: Number(sol.rotate ?? sol.angle ?? 0),
+                          offsetPx: Number(sol.end?.x ?? sol.distance ?? 0),
+                          durationMs,
+                        }
+                      : {
+                          ok: true,
+                          solved: true,
+                          provider: "omocaptcha_direct",
+                          action: "slide",
+                          offsetPx: Number(sol.end?.x ?? sol.distance ?? sol.x ?? 0),
+                          durationMs,
+                        };
+                await recordSolverMetric(stored, {
+                  provider: "omocaptcha_direct",
+                  kind: challengeKind,
+                  action: out.action,
+                  solved: true,
+                  durationMs,
+                  reason: `Direct ${omoType}`,
+                });
+                sendResponse(out);
+                return;
+              }
+              if (pBody?.errorId && pBody.errorId !== 0) break;
+            }
+          }
+        } catch {
+          /* ignore */
+        }
       }
 
       if (stored.capsolverApiKey) {
@@ -1211,13 +1539,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (capBody && capBody.errorId === 0 && capBody.solution) {
             const objs = Array.isArray(capBody.solution.objects) ? capBody.solution.objects : [];
             const durationMs = Date.now() - t0;
-            await pushSolveHistory({
-              at: new Date().toISOString(),
+            await recordSolverMetric(stored, {
               provider: "capsolver_direct",
-              subType: msg.subType || "funcaptcha",
+              kind: challengeKind,
               action: "tile",
-              durationMs,
               solved: true,
+              durationMs,
               reason: "Direct CapSolver fallback",
             });
             sendResponse({
@@ -1236,16 +1563,305 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
       }
 
-      await pushSolveHistory({
-        at: new Date().toISOString(),
+      await recordSolverMetric(stored, {
         provider: solvedRes?.provider || stored.preferredProvider || "auto",
-        subType: msg.subType || "funcaptcha",
+        kind: challengeKind,
         action: "fail",
-        durationMs: Number(solvedRes?.durationMs) || Date.now() - t0,
         solved: false,
+        durationMs: Number(solvedRes?.durationMs) || Date.now() - t0,
         reason: String(solvedRes?.reason || "solver_unavailable").slice(0, 120),
       });
       sendResponse(solvedRes || { ok: false, solved: false, reason: "solver_unavailable" });
+    })();
+    return true;
+  }
+
+  if (msg.type === "E0002_SOLVE_CAPTCHA_TOKEN") {
+    (async () => {
+      const authCheck = await requireAuthenticatedDataSession();
+      if (!authCheck.ok) {
+        const detected = await resolveActiveStealthProfile(sender).catch(() => null);
+        if (isCustomer8xxxProfileCode(detected?.code)) {
+          sendResponse({ ...authCheck, solved: false, reason: "auth_required" });
+          return;
+        }
+      }
+      const kind = String(msg.kind || "recaptcha").toLowerCase().trim();
+      const isV3 = kind.includes("recaptcha_v3") || kind === "v3";
+      const isEnterprise = !isV3 && (kind.includes("enterprise") || Boolean(msg.isEnterprise));
+      const websiteURL = String(msg.websiteURL || sender?.tab?.url || "").trim();
+      const websiteKey = String(msg.websiteKey || msg.captchaId || msg.gt || "").trim();
+      const isGeeTest = kind.includes("geetest");
+      const isAwsWaf = kind.includes("awswaf") || kind.includes("aws_waf");
+      if ((!websiteKey && !isAwsWaf) || !websiteURL) {
+        sendResponse({ ok: false, solved: false, reason: "missing_sitekey_or_url" });
+        return;
+      }
+      const stored = await chrome.storage.local.get([
+        "yescaptchaApiKey",
+        "omocaptchaApiKey",
+        "solvedCount",
+        "recentSolves",
+        "solverKindStats",
+      ]);
+      const tReq0 = Date.now();
+      const remoteRes = await fetchP0002Json("/api/stealth/captcha/solve-token", {
+        method: "POST",
+        body: JSON.stringify({
+          kind,
+          isEnterprise,
+          action: msg.action || "",
+          minScore: msg.minScore || undefined,
+          enterprisePayload: msg.enterprisePayload || undefined,
+          websiteURL,
+          websiteKey,
+          funcaptchaApiJSSubdomain: msg.funcaptchaApiJSSubdomain || "",
+          captchaId: msg.captchaId || "",
+          gt: msg.gt || "",
+          challenge: msg.challenge || "",
+          geetestApiServerSubdomain: msg.geetestApiServerSubdomain || "",
+          awsKey: msg.awsKey || "",
+          awsValue: msg.awsValue || "",
+          context: msg.context || "",
+          iv: msg.iv || "",
+        }),
+        timeoutMs: 35000,
+      });
+      if (remoteRes && remoteRes.solved) {
+        await recordSolverMetric(stored, {
+          provider: remoteRes.provider || "p0002_token",
+          kind,
+          action: "token",
+          solved: true,
+          durationMs: Number(remoteRes.durationMs) || Date.now() - tReq0,
+          reason: remoteRes.method || kind,
+          reasonUrl: websiteURL,
+          syncRemote: false,
+        });
+        sendResponse(remoteRes);
+        return;
+      }
+      // Direct YesCaptcha / OmoCaptcha fallback if Social Hub servers are unreachable
+      const directAttempts = [];
+      if (stored.yescaptchaApiKey) {
+        let task;
+        if (kind.includes("turnstile")) {
+          task = { type: "TurnstileTaskProxyless", websiteURL, websiteKey };
+        } else if (kind.includes("hcaptcha")) {
+          task = { type: "HCaptchaTaskProxyless", websiteURL, websiteKey };
+        } else if (kind.includes("funcaptcha") || kind.includes("arkose")) {
+          task = { type: "FunCaptchaTaskProxyLess", websiteURL, websitePublicKey: websiteKey };
+        } else if (isGeeTest) {
+          task =
+            kind.includes("v4") || msg.captchaId
+              ? { type: "GeeTestV4TaskProxyless", websiteURL, captchaId: msg.captchaId || websiteKey }
+              : {
+                  type: "GeeTestTaskProxyless",
+                  websiteURL,
+                  gt: msg.gt || websiteKey,
+                  challenge: String(msg.challenge || "").trim(),
+                  ...(msg.geetestApiServerSubdomain ? { geetestApiServerSubdomain: msg.geetestApiServerSubdomain } : {}),
+                };
+        } else if (isAwsWaf) {
+          task = {
+            type: "AwsWafTaskProxyless",
+            websiteURL,
+            ...(msg.awsKey ? { awsKey: msg.awsKey } : {}),
+            ...(msg.awsValue ? { awsValue: msg.awsValue } : {}),
+            ...(msg.context ? { context: msg.context } : {}),
+            ...(msg.iv ? { iv: msg.iv } : {}),
+          };
+        } else if (isV3) {
+          task = {
+            type: "RecaptchaV3TaskProxyless",
+            websiteURL,
+            websiteKey,
+            pageAction: String(msg.action || "submit").trim() || "submit",
+            minScore: Number(msg.minScore) || 0.7,
+          };
+        } else if (isEnterprise) {
+          task = {
+            type: "RecaptchaV2EnterpriseTaskProxyless",
+            websiteURL,
+            websiteKey,
+            ...(msg.enterprisePayload ? { enterprisePayload: msg.enterprisePayload } : {}),
+          };
+        } else {
+          task = { type: "NoCaptchaTaskProxyless", websiteURL, websiteKey };
+        }
+        directAttempts.push({ name: "yescaptcha_direct", base: "https://api.yescaptcha.com", key: stored.yescaptchaApiKey, task });
+      }
+      if (stored.omocaptchaApiKey && (kind.includes("recaptcha") || kind.includes("turnstile")) && !isEnterprise && !isV3) {
+        const task = kind.includes("turnstile")
+          ? { type: "TurnstileTask", websiteURL, websiteKey }
+          : { type: "RecaptchaV2TokenTask", websiteURL, websiteKey };
+        directAttempts.push({ name: "omocaptcha_direct", base: "https://api.omocaptcha.com/v2", key: stored.omocaptchaApiKey, task });
+      }
+      for (const att of directAttempts) {
+        const t0 = Date.now();
+        try {
+          const cRes = await fetch(`${att.base}/createTask`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ clientKey: att.key, task: att.task }),
+            signal: AbortSignal.timeout(8000),
+          });
+          const cBody = await cRes.json().catch(() => null);
+          if (cBody?.errorId === 0 && cBody.taskId) {
+            for (let poll = 0; poll < 8; poll += 1) {
+              await new Promise((r) => setTimeout(r, 2200));
+              const pRes = await fetch(`${att.base}/getTaskResult`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ clientKey: att.key, taskId: cBody.taskId }),
+                signal: AbortSignal.timeout(6000),
+              });
+              const pBody = await pRes.json().catch(() => null);
+              const sol = pBody?.solution || null;
+              const token = String(
+                sol?.gRecaptchaResponse ||
+                  sol?.token ||
+                  sol?.cookie ||
+                  sol?.captcha_output ||
+                  sol?.pass_token ||
+                  sol?.validate ||
+                  sol?.seccode ||
+                  "",
+              ).trim() || (sol?.lot_number || sol?.challenge ? JSON.stringify(sol) : "");
+              if (pBody?.status === "ready" && token) {
+                const dur = Date.now() - t0;
+                await recordSolverMetric(stored, {
+                  provider: att.name,
+                  kind,
+                  action: "token",
+                  solved: true,
+                  durationMs: dur,
+                  reason: `Direct ${att.task.type}`,
+                });
+                sendResponse({
+                  ok: true,
+                  solved: true,
+                  provider: att.name,
+                  method: `${att.name}_${att.task.type}`,
+                  token,
+                  solution: sol,
+                  durationMs: dur,
+                });
+                return;
+              }
+            }
+          }
+          await recordSolverMetric(stored, {
+            provider: att.name,
+            kind,
+            action: "fail",
+            solved: false,
+            durationMs: Date.now() - t0,
+            reason: cBody?.errorCode || "task_failed",
+          });
+        } catch (err) {
+          await recordSolverMetric(stored, {
+            provider: att.name,
+            kind,
+            action: "fail",
+            solved: false,
+            durationMs: Date.now() - t0,
+            reason: String(err?.message || "request_failed"),
+          });
+        }
+      }
+      sendResponse(remoteRes || { ok: false, solved: false, reason: "token_solver_unavailable" });
+    })();
+    return true;
+  }
+
+  if (msg.type === "E0002_INVOKE_PAGE_CALLBACK") {
+    (async () => {
+      const authCheck = await requireAuthenticatedDataSession();
+      if (!authCheck.ok) {
+        sendResponse({ ok: false, reason: "auth_required" });
+        return;
+      }
+      const tabId = typeof sender?.tab?.id === "number" ? sender.tab.id : await resolveSenderOrActiveTabId(sender);
+      const frameId = typeof sender?.frameId === "number" ? sender.frameId : undefined;
+      const token = String(msg.token || "").slice(0, 16384);
+      const kind = String(msg.kind || "").slice(0, 48);
+      const solution = msg.solution && typeof msg.solution === "object" ? msg.solution : null;
+      const safeNames = (Array.isArray(msg.callbackNames) ? msg.callbackNames : [])
+        .map((n) => String(n || "").trim())
+        .filter((n) => /^[A-Za-z_$][A-Za-z0-9_$.]{0,80}$/.test(n))
+        .slice(0, 16);
+      if (typeof tabId !== "number" || !chrome.scripting?.executeScript) {
+        sendResponse({ ok: false, reason: "scripting_unavailable" });
+        return;
+      }
+      try {
+        const execRes = await chrome.scripting.executeScript({
+          target: typeof frameId === "number" ? { tabId, frameIds: [frameId] } : { tabId },
+          world: "MAIN",
+          func: (tok, names, widgetKind, solObj) => {
+            const invoked = [];
+            for (const name of Array.isArray(names) ? names : []) {
+              const parts = String(name || "").split(".").filter(Boolean);
+              if (parts.length === 0) continue;
+              let ctxObj = window;
+              for (let i = 0; i < parts.length - 1; i += 1) {
+                ctxObj = ctxObj?.[parts[i]];
+                if (!ctxObj) break;
+              }
+              const fn = ctxObj?.[parts[parts.length - 1]];
+              if (typeof fn === "function") {
+                try {
+                  fn.call(ctxObj, solObj && (widgetKind.includes("geetest") || widgetKind.includes("awswaf")) ? solObj : tok, tok);
+                  invoked.push(name);
+                } catch {
+                  /* ignore page callback error */
+                }
+              }
+            }
+            if (widgetKind.includes("recaptcha") && window.___grecaptcha_cfg?.clients) {
+              try {
+                const clients = Object.values(window.___grecaptcha_cfg.clients);
+                const seenFns = new Set();
+                const walkClient = (node, depth = 0) => {
+                  if (!node || typeof node !== "object" || depth > 4) return;
+                  for (const [k, v] of Object.entries(node)) {
+                    if (k === "callback" && typeof v === "function" && !seenFns.has(v)) {
+                      seenFns.add(v);
+                      try {
+                        v(tok);
+                        invoked.push("grecaptcha.client.callback");
+                      } catch {
+                        /* ignore */
+                      }
+                    } else if (v && typeof v === "object" && !Array.isArray(v)) {
+                      walkClient(v, depth + 1);
+                    }
+                  }
+                };
+                clients.forEach((c) => walkClient(c, 0));
+              } catch {
+                /* ignore */
+              }
+            }
+            try {
+              window.dispatchEvent(
+                new CustomEvent("e0002:captcha-token", {
+                  detail: { token: tok, kind: widgetKind || "", solution: solObj || null },
+                }),
+              );
+            } catch {
+              /* ignore */
+            }
+            return { invoked };
+          },
+          args: [token, safeNames, kind, solution],
+        });
+        const firstResult = Array.isArray(execRes) && execRes[0]?.result ? execRes[0].result : { invoked: [] };
+        sendResponse({ ok: true, invoked: firstResult.invoked || [] });
+      } catch (err) {
+        sendResponse({ ok: false, reason: String(err?.message || err || "execute_failed") });
+      }
     })();
     return true;
   }
@@ -1867,6 +2483,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         requireSession: requireAuthenticatedDataSession,
       });
       sendResponse(res);
+    })();
+    return true;
+  }
+
+  if (msg.type === "E0002_STUDENT_SAVE_ROSTER") {
+    (async () => {
+      try {
+        const parsed = parseStudentRosterText(msg.rawText || "");
+        await chrome.storage.local.set({
+          e0002StudentRoster: parsed,
+          ...(msg.resetUsed ? { e0002UsedRosterEmails: [] } : {}),
+        });
+        sendResponse({ ok: true, count: parsed.length, students: parsed.slice(0, 5) });
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err?.message || err) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === "E0002_STUDENT_CLEAR_ROSTER") {
+    (async () => {
+      try {
+        await chrome.storage.local.remove(["e0002StudentRoster", "e0002UsedRosterEmails"]);
+        sendResponse({ ok: true, count: 0 });
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err?.message || err) });
+      }
     })();
     return true;
   }
