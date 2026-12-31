@@ -52,3 +52,4 @@ dist-deploy-*.tgz
 # Regenerated extension workspace mirrors (rebuilt into build/bundled-extensions.asar by sync-bundled-e0001/2)
 scripts/extensions-cache/
 build/bundled-extensions/*/unpacked-latest/
+.vite-active-lease.txt
