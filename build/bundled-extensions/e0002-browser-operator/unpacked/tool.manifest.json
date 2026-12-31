@@ -37,7 +37,7 @@
     "note": "CWS in_review v0.1.94 (live v0.1.72) — bpccbocjndlkbdfddfclmpgabcomlech"
   },
   "release": {
-    "version": "0.1.239",
+    "version": "0.1.265",
     "readiness": [
       "manifest-v3",
       "operator-cdp-contract",
@@ -65,9 +65,9 @@
     "chromeWebStorePublisherId": "2a7913fe-ce44-44df-817f-c62be3f9cef2",
     "privacyPolicy": "https://databox.infi28.com/e0002-privacy.html"
   },
-  "manifestUpdatedAt": "2026-12-31T07:49:20.280Z",
+  "manifestUpdatedAt": "2026-12-31T11:27:30.449Z",
   "versions": {
-    "current": "0.1.239",
+    "current": "0.1.265",
     "latestPublished": "0.1.72"
   },
   "ship": {
@@ -93,6 +93,6 @@
     "submittedVersion": "0.1.94",
     "submittedState": "PENDING_REVIEW",
     "publishedVersion": "0.1.72",
-    "queuedVersion": "0.1.239"
+    "queuedVersion": "0.1.265"
   }
 }

@@ -41,7 +41,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("message", (ev) => {
     const d = ev?.data;
     if (ev?.source !== window || !d || d.source !== "e0002-main" || d.type !== "E0002_GRECAP_EXECUTE_REQUEST") return;
-    if (!e0002SignedIn || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+    if (!fbAuthE0002SignedIn || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
       window.postMessage(
         { source: "e0002-cs", type: "E0002_GRECAP_EXECUTE_RESPONSE", callId: d.callId, solved: false },
         "*",
@@ -1429,27 +1429,27 @@ function runFacebookProfileWarmup(opts = {}) {
   return result;
 }
 
-const STORAGE_DATA_AUTH = "e0002-databox-auth-v1";
-let e0002SignedIn = false;
+const FB_AUTH_STORAGE_DATA_AUTH = "e0002-databox-auth-v1";
+let fbAuthE0002SignedIn = false;
 
 function syncAuthFlag() {
   try {
-    chrome.storage?.local?.get?.([STORAGE_DATA_AUTH], (st) => {
-      e0002SignedIn = Boolean(st?.[STORAGE_DATA_AUTH]?.access_token);
-      if (e0002SignedIn) tick(false);
+    chrome.storage?.local?.get?.([FB_AUTH_STORAGE_DATA_AUTH], (st) => {
+      fbAuthE0002SignedIn = Boolean(st?.[FB_AUTH_STORAGE_DATA_AUTH]?.access_token);
+      if (fbAuthE0002SignedIn) tick(false);
     });
   } catch {
-    e0002SignedIn = false;
+    fbAuthE0002SignedIn = false;
   }
 }
 syncAuthFlag();
 chrome.storage?.onChanged?.addListener?.((changes, area) => {
-  if (area === "local" && changes[STORAGE_DATA_AUTH]) syncAuthFlag();
+  if (area === "local" && changes[FB_AUTH_STORAGE_DATA_AUTH]) syncAuthFlag();
 });
 
 function tick(force = false) {
   try {
-    if (!e0002SignedIn) {
+    if (!fbAuthE0002SignedIn) {
       document.documentElement.dataset.e0002AuthState = "auth_required";
       return;
     }

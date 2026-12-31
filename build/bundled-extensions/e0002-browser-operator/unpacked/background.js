@@ -1866,6 +1866,134 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === "E0002_INSTALL_RECAPTCHA_EXEC_HOOK") {
+    (async () => {
+      const authCheck = await requireAuthenticatedDataSession();
+      if (!authCheck.ok) {
+        const detected = await resolveActiveStealthProfile(sender).catch(() => null);
+        if (isCustomer8xxxProfileCode(detected?.code)) {
+          sendResponse({ ok: false, reason: "auth_required" });
+          return;
+        }
+      }
+      const tabId = typeof sender?.tab?.id === "number" ? sender.tab.id : await resolveSenderOrActiveTabId(sender);
+      const frameId = typeof sender?.frameId === "number" ? sender.frameId : undefined;
+      if (typeof tabId !== "number" || !chrome.scripting?.executeScript) {
+        sendResponse({ ok: false, reason: "scripting_unavailable" });
+        return;
+      }
+      try {
+        const resArr = await chrome.scripting.executeScript({
+          target: typeof frameId === "number" ? { tabId, frameIds: [frameId] } : { tabId },
+          world: "MAIN",
+          func: () => {
+            if (window.__e0002GrecapExecHooked) return { ok: true, already: true };
+            window.__e0002GrecapExecHooked = true;
+            const wrapExecFn = (targetObj, isEnt) => {
+              if (!targetObj || typeof targetObj.execute !== "function" || targetObj.execute.__e0002Wrapped) return false;
+              const origExec = targetObj.execute.bind(targetObj);
+              const wrapped = function (siteKey, opts) {
+                const cleanKey = String(siteKey || "").trim();
+                const action = String(opts?.action || "submit").trim() || "submit";
+                if (!cleanKey) return origExec(siteKey, opts);
+                return new Promise((resolve, reject) => {
+                  const callId = `e0002_gr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                  const onResp = (ev) => {
+                    const d = ev?.data;
+                    if (
+                      ev?.source !== window ||
+                      !d ||
+                      d.source !== "e0002-cs" ||
+                      d.type !== "E0002_GRECAP_EXECUTE_RESPONSE" ||
+                      d.callId !== callId
+                    ) {
+                      return;
+                    }
+                    window.removeEventListener("message", onResp);
+                    clearTimeout(timer);
+                    if (d.solved && d.token) {
+                      resolve(String(d.token));
+                      return;
+                    }
+                    Promise.resolve(origExec(siteKey, opts)).then(resolve, reject);
+                  };
+                  const timer = setTimeout(() => {
+                    window.removeEventListener("message", onResp);
+                    Promise.resolve(origExec(siteKey, opts)).then(resolve, reject);
+                  }, 36000);
+                  window.addEventListener("message", onResp);
+                  window.postMessage(
+                    {
+                      source: "e0002-main",
+                      type: "E0002_GRECAP_EXECUTE_REQUEST",
+                      callId,
+                      sitekey: cleanKey,
+                      action,
+                      isEnterprise: Boolean(isEnt),
+                    },
+                    "*",
+                  );
+                });
+              };
+              wrapped.__e0002Wrapped = true;
+              try {
+                targetObj.execute = wrapped;
+              } catch {
+                try {
+                  Object.defineProperty(targetObj, "execute", { value: wrapped, configurable: true, writable: true });
+                } catch {
+                  return false;
+                }
+              }
+              return true;
+            };
+            const tryAttachAll = () => {
+              let count = 0;
+              if (window.grecaptcha) {
+                if (wrapExecFn(window.grecaptcha, false)) count += 1;
+                if (window.grecaptcha.enterprise && wrapExecFn(window.grecaptcha.enterprise, true)) count += 1;
+              }
+              return count;
+            };
+            const immediate = tryAttachAll();
+            let polls = 0;
+            const interval = setInterval(() => {
+              polls += 1;
+              tryAttachAll();
+              if (polls >= 24) clearInterval(interval);
+            }, 250);
+            return { ok: true, immediate };
+          },
+        });
+        sendResponse({ ok: true, ...(resArr?.[0]?.result || {}) });
+      } catch (err) {
+        sendResponse({ ok: false, reason: String(err?.message || err || "hook_failed") });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === "E0002_REPORT_CAPTCHA_DISCOVERY") {
+    (async () => {
+      const authCheck = await requireAuthenticatedDataSession();
+      if (!authCheck.ok) {
+        const detected = await resolveActiveStealthProfile(sender).catch(() => null);
+        if (isCustomer8xxxProfileCode(detected?.code)) {
+          sendResponse({ ok: false, reason: "auth_required" });
+          return;
+        }
+      }
+      const discoveries = Array.isArray(msg.discoveries) ? msg.discoveries.slice(0, 20) : [msg];
+      const remote = await fetchP0002Json("/api/stealth/captcha/discovery", {
+        method: "POST",
+        body: JSON.stringify({ discoveries, forcePgSync: Boolean(msg.forcePgSync) }),
+        timeoutMs: 6000,
+      }).catch(() => null);
+      sendResponse(remote || { ok: false, storedLocally: false });
+    })();
+    return true;
+  }
+
   /* ── Checkout Card Vault & ChatGPT Plan Sync (User-Scoped P0020) ── */
   if (
     msg.type === "E0002_GET_CHECKOUT_CARD" ||

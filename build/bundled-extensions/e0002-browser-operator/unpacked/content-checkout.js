@@ -824,15 +824,15 @@ if (IS_TOP_FRAME) {
   });
 }
 
-const STORAGE_DATA_AUTH = "e0002-databox-auth-v1";
-let e0002SignedIn = false;
+const CHECKOUT_STORAGE_DATA_AUTH = "e0002-databox-auth-v1";
+let checkoutE0002SignedIn = false;
 try {
-  chrome.storage?.local?.get?.([STORAGE_DATA_AUTH], (st) => {
-    e0002SignedIn = Boolean(st?.[STORAGE_DATA_AUTH]?.access_token);
+  chrome.storage?.local?.get?.([CHECKOUT_STORAGE_DATA_AUTH], (st) => {
+    checkoutE0002SignedIn = Boolean(st?.[CHECKOUT_STORAGE_DATA_AUTH]?.access_token);
   });
   chrome.storage?.onChanged?.addListener?.((changes, area) => {
-    if (area === "local" && changes[STORAGE_DATA_AUTH]) {
-      e0002SignedIn = Boolean(changes[STORAGE_DATA_AUTH].newValue?.access_token);
+    if (area === "local" && changes[CHECKOUT_STORAGE_DATA_AUTH]) {
+      checkoutE0002SignedIn = Boolean(changes[CHECKOUT_STORAGE_DATA_AUTH].newValue?.access_token);
     }
   });
 } catch {
@@ -880,7 +880,7 @@ function tickCheckoutOperator() {
     if (checkoutContextInvalidated) return;
     if (document.hidden) return;
     if (IS_TOP_FRAME) {
-      if (!e0002SignedIn) return;
+      if (!checkoutE0002SignedIn) return;
       const captchaVisible = detectVisibleCaptchaChallenge();
       const href = String(location.href || "");
       const pausedByHud = isCheckoutAutoFillPausedByHud();

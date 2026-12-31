@@ -702,39 +702,46 @@ export function createExtensionAuthSessionKit({
     }
     if (!isJwtExpired(auth)) return auth;
 
-    const url = `${auth.supabase_url.replace(/\/$/, "")}/auth/v1/token?grant_type=refresh_token`;
-    try {
-      const res = await fetchWithTimeout(
-        url,
-        {
-          method: "POST",
-          headers: {
-            apikey: auth.supabase_anon_key,
-            "Content-Type": "application/json",
+    const candidateBases = buildSupabaseAuthCandidateBases(auth.supabase_url);
+    for (let i = 0; i < candidateBases.length; i += 1) {
+      const url = `${candidateBases[i]}/auth/v1/token?grant_type=refresh_token`;
+      const hasMore = i < candidateBases.length - 1;
+      try {
+        const res = await fetchWithTimeout(
+          url,
+          {
+            method: "POST",
+            headers: {
+              apikey: auth.supabase_anon_key,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ refresh_token: auth.refresh_token }),
           },
-          body: JSON.stringify({ refresh_token: auth.refresh_token }),
-        },
-        10_000,
-      );
-      if (!res.ok) {
+          i === 0 ? 10_000 : 5_000,
+        );
+        if (!res.ok) {
+          if (hasMore && GATEWAY_AUTH_STATUSES.has(res.status)) continue;
+          return auth;
+        }
+        const data = await res.json();
+        const now = Math.floor(Date.now() / 1000);
+        const updated = {
+          ...auth,
+          access_token: data.access_token,
+          refresh_token: data.refresh_token ?? auth.refresh_token,
+          expires_at: data.expires_at ?? now + (data.expires_in ?? 3600),
+          ...userProfileFieldsFromAuthUser(data.user, data.access_token, auth.user_login_id ?? ""),
+        };
+        if (storageKey && globalThis.chrome?.storage?.local?.set) {
+          await chrome.storage.local.set({ [storageKey]: updated });
+        }
+        return updated;
+      } catch {
+        if (hasMore) continue;
         return auth;
       }
-      const data = await res.json();
-      const now = Math.floor(Date.now() / 1000);
-      const updated = {
-        ...auth,
-        access_token: data.access_token,
-        refresh_token: data.refresh_token ?? auth.refresh_token,
-        expires_at: data.expires_at ?? now + (data.expires_in ?? 3600),
-        ...userProfileFieldsFromAuthUser(data.user, data.access_token, auth.user_login_id ?? ""),
-      };
-      if (storageKey && globalThis.chrome?.storage?.local?.set) {
-        await chrome.storage.local.set({ [storageKey]: updated });
-      }
-      return updated;
-    } catch {
-      return auth;
     }
+    return auth;
   }
 
   async function requestHubPasswordReset(loginInput) {
@@ -743,30 +750,43 @@ export function createExtensionAuthSessionKit({
     if (!resolved.isEmailLogin || isHubTechnicalAuthEmail(resolved.authEmail)) {
       return "Link email on Tool Hub (Account), or ask an admin to reset your password.";
     }
-    const url = `${String(identityUrl).replace(/\/$/, "")}/auth/v1/recover`;
-    try {
-      const res = await fetchWithTimeout(url, {
-        method: "POST",
-        headers: {
-          apikey: identityAnonKey,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          email: resolved.authEmail,
-          gotrue_meta_security: {},
-          redirect_to: HUB_PASSWORD_RESET_REDIRECT,
-        }),
-      });
-      const text = await res.text();
-      if (!res.ok) {
-        return formatAuthGateError(
-          parseApiErrorBody(text) || formatGatewayAuthError(res.status) || `Password reset failed (${res.status})`,
+    const candidateBases = buildSupabaseAuthCandidateBases(identityUrl);
+    let lastErr = null;
+    for (let i = 0; i < candidateBases.length; i += 1) {
+      const url = `${candidateBases[i]}/auth/v1/recover`;
+      const hasMore = i < candidateBases.length - 1;
+      try {
+        const res = await fetchWithTimeout(
+          url,
+          {
+            method: "POST",
+            headers: {
+              apikey: identityAnonKey,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              email: resolved.authEmail,
+              gotrue_meta_security: {},
+              redirect_to: HUB_PASSWORD_RESET_REDIRECT,
+            }),
+          },
+          i === 0 ? AUTH_FETCH_TIMEOUT_MS : 6_000,
         );
+        const text = await res.text();
+        if (!res.ok) {
+          if (hasMore && GATEWAY_AUTH_STATUSES.has(res.status)) continue;
+          return formatAuthGateError(
+            parseApiErrorBody(text) || formatGatewayAuthError(res.status) || `Password reset failed (${res.status})`,
+          );
+        }
+        return "Check your inbox for a Hub password reset link.";
+      } catch (err) {
+        lastErr = err;
+        if (hasMore) continue;
+        return formatAuthGateError(err);
       }
-      return "Check your inbox for a Hub password reset link.";
-    } catch (err) {
-      return formatAuthGateError(err);
     }
+    return formatAuthGateError(lastErr || new Error("Password reset failed."));
   }
 
   async function updateExtensionUserPassword(

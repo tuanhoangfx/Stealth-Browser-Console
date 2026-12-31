@@ -5230,6 +5230,16 @@
     if (wantMountNow && !hudMounted) {
       ensureHudDom();
     }
+    const eagerCollapsedTimer =
+      !wantMountNow && !hudMounted
+        ? setTimeout(() => {
+            if (!hudMounted) {
+              ensureHudDom();
+              applyFlexibleRailTabForEnvironment({ onCheckout: isCheckoutSurface(), isIdleSurface: true, keepCollapsed: true });
+              setHudCollapsed(true);
+            }
+          }, 900)
+        : null;
 
     try {
       let probeNonce = "";
@@ -5380,6 +5390,7 @@
         }
       }
     } finally {
+      if (eagerCollapsedTimer) clearTimeout(eagerCollapsedTimer);
       refreshInFlight = false;
     }
   }
@@ -5688,5 +5699,105 @@
     if (document.visibilityState === "visible") retryMountIfMissing();
   });
 
+  const reportedExtendedGaps = new Set();
+  const scanExtendedCaptchaSignaturesAllUrls = () => {
+    try {
+      if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+      const bodySample = String(document.body?.innerText || "").slice(0, 700);
+      const detectors = [
+        {
+          vendorId: "datadome",
+          label: "DataDome Slider / DeviceCheck",
+          canVisionFallback: true,
+          recommendedProvider: "2captcha",
+          match: () =>
+            Boolean(
+              document.querySelector('iframe[src*="captcha-delivery.com"], script[src*="datadome"], #datadome') ||
+                /(?:^|;\s*)datadome=[^;]{16,}/i.test(String(document.cookie || "")),
+            ),
+        },
+        {
+          vendorId: "perimeterx",
+          label: "PerimeterX / HUMAN Press & Hold",
+          canVisionFallback: true,
+          recommendedProvider: "capsolver",
+          match: () =>
+            Boolean(
+              document.querySelector('#px-captcha, [id*="px-captcha" i], [class*="px-captcha" i], script[src*="px-cdn.net"]') ||
+                /press\s*&\s*hold/i.test(bodySample),
+            ),
+        },
+        {
+          vendorId: "friendly_captcha",
+          label: "Friendly Captcha (PoW)",
+          canVisionFallback: false,
+          recommendedProvider: "2captcha",
+          match: () => Boolean(document.querySelector('.frc-captcha, script[src*="friendlycaptcha"], input[name="frc-captcha-solution"]')),
+        },
+        {
+          vendorId: "mtcaptcha",
+          label: "MTCaptcha Token Widget",
+          canVisionFallback: true,
+          recommendedProvider: "2captcha",
+          match: () => Boolean(document.querySelector('#mtcaptcha, .mtcaptcha, script[src*="mtcaptcha"], input[name="mtcaptcha-verifiedtoken"]')),
+        },
+        {
+          vendorId: "yandex_smartcaptcha",
+          label: "Yandex SmartCaptcha",
+          canVisionFallback: true,
+          recommendedProvider: "2captcha",
+          match: () => Boolean(document.querySelector('.smart-captcha, script[src*="smartcaptcha.yandexcloud.net"]')),
+        },
+        {
+          vendorId: "tencent_captcha",
+          label: "Tencent TCaptcha Slider",
+          canVisionFallback: true,
+          recommendedProvider: "2captcha",
+          match: () => Boolean(document.querySelector('#tcaptcha_transform, script[src*="ssl.captcha.qq.com"]')),
+        },
+        {
+          vendorId: "keycaptcha",
+          label: "KeyCAPTCHA Jigsaw",
+          canVisionFallback: false,
+          recommendedProvider: "2captcha",
+          match: () => Boolean(document.querySelector('#KeyCAPTCHA, script[src*="keycaptcha.com"]')),
+        },
+        {
+          vendorId: "vercel_bot",
+          label: "Vercel Security Checkpoint",
+          canVisionFallback: false,
+          recommendedProvider: "stealth_warmup",
+          match: () => Boolean(document.querySelector("#vercel-challenge") || /Vercel Security Checkpoint/i.test(String(document.title || ""))),
+        },
+      ];
+      for (const d of detectors) {
+        if (!d.match()) continue;
+        document.documentElement.dataset.e0002DetectedGapVendor = d.vendorId;
+        const cleanHost = host.replace(/^www\./i, "").toLowerCase();
+        const sigKey = `${d.vendorId}:${cleanHost}`;
+        if (reportedExtendedGaps.has(sigKey)) continue;
+        reportedExtendedGaps.add(sigKey);
+        chrome.runtime.sendMessage({
+          type: "E0002_REPORT_CAPTCHA_DISCOVERY",
+          discoveries: [
+            {
+              vendorId: d.vendorId,
+              label: d.label,
+              url: String(location.href || ""),
+              host: cleanHost,
+              kind: d.vendorId,
+              canVisionFallback: d.canVisionFallback,
+              recommendedProvider: d.recommendedProvider,
+              at: new Date().toISOString(),
+            },
+          ],
+        });
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
   void loadVaultAssistAndAutoFill({ forceProfileDetect: false });
+  scanExtendedCaptchaSignaturesAllUrls();
 })();
