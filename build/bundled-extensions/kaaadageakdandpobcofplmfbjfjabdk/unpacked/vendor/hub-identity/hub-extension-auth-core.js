@@ -17,6 +17,28 @@ export const AUTH_FETCH_TIMEOUT_MS = 16_000;
 export const HUB_PASSWORD_RESET_REDIRECT = "https://infi28.com/";
 export const HUB_AUTH_GATEWAY_SIGN_IN_URL = "https://api.infi28.com/hub/auth/sign-in";
 export const HUB_AUTH_GATEWAY_SYNC_MIRROR_URL = "https://api.infi28.com/hub/auth/sync-mirror-password";
+const HUB_AUTH_GATEWAY_SIGN_IN_FALLBACK_URLS = [
+  HUB_AUTH_GATEWAY_SIGN_IN_URL,
+  "https://api.infi28.net/hub/auth/sign-in",
+  "https://hub.czpgo.workers.dev/__infi_proxy/api.infi28.com/hub/auth/sign-in",
+  "https://databox.czpgo.workers.dev/__infi_proxy/api.infi28.com/hub/auth/sign-in",
+];
+
+function buildSupabaseAuthCandidateBases(supabaseUrl) {
+  const clean = String(supabaseUrl ?? "").trim().replace(/\/$/, "");
+  if (!clean) return [];
+  const seen = new Set([clean]);
+  if (/^https:\/\/hub-api\.infi28\.com$/i.test(clean)) {
+    seen.add("https://hub-api.infi28.net");
+    seen.add("https://hub.czpgo.workers.dev/__infi_proxy/hub-api.infi28.com");
+    seen.add("https://databox.czpgo.workers.dev/__infi_proxy/hub-api.infi28.com");
+  } else if (/^https:\/\/sb-api\.infi28\.com$/i.test(clean)) {
+    seen.add("https://sb-api.infi28.net");
+    seen.add("https://databox.czpgo.workers.dev/__infi_proxy/sb-api.infi28.com");
+    seen.add("https://hub.czpgo.workers.dev/__infi_proxy/sb-api.infi28.com");
+  }
+  return Array.from(seen);
+}
 
 const INVALID_LOGIN = /invalid login credentials/i;
 const EMPTY_AUTH_ERROR = /^(?:\{\}|\[\]|\[object Object\])$/i;
@@ -274,45 +296,51 @@ export async function probeExtensionHubEndpoints(fetchImpl = fetch) {
   const targets = [
     { id: "hubApi", label: "hub-api.infi28.com", url: "https://hub-api.infi28.com/auth/v1/health" },
     { id: "apiGateway", label: "api.infi28.com", url: "https://api.infi28.com/health" },
+    { id: "hubMirrorNet", label: "hub-api.infi28.net", url: "https://hub-api.infi28.net/auth/v1/health" },
+    {
+      id: "hubWorker",
+      label: "hub.czpgo.workers.dev",
+      url: "https://hub.czpgo.workers.dev/__infi_proxy/hub-api.infi28.com/auth/v1/health",
+    },
   ];
-  const checks = await Promise.all(
-    targets.map(async (target) => {
-      const started = Date.now();
-      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
-      try {
-        const res = await fetchImpl(target.url, { method: "GET", signal: ctrl?.signal });
-        let detail = `HTTP ${res.status}`;
-        let maintenanceMessage = null;
-        if (String(res.headers?.get?.("content-type") ?? "").toLowerCase().includes("json")) {
-          const payload = await res.clone().json().catch(() => null);
-          if (payload?.maintenanceMessage) {
-            maintenanceMessage = String(payload.maintenanceMessage).trim();
-            detail = maintenanceMessage;
-          }
+  const probeOne = async (target) => {
+    const started = Date.now();
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
+    try {
+      const res = await fetchImpl(target.url, { method: "GET", signal: ctrl?.signal });
+      let detail = `HTTP ${res.status}`;
+      let maintenanceMessage = null;
+      if (String(res.headers?.get?.("content-type") ?? "").toLowerCase().includes("json")) {
+        const payload = await res.clone().json().catch(() => null);
+        if (payload?.maintenanceMessage) {
+          maintenanceMessage = String(payload.maintenanceMessage).trim();
+          detail = maintenanceMessage;
         }
-        return {
-          id: target.id,
-          label: target.label,
-          ok: res.status >= 200 && res.status < 500 && !maintenanceMessage,
-          status: res.status,
-          detail,
-          ms: Date.now() - started,
-        };
-      } catch (err) {
-        return {
-          id: target.id,
-          label: target.label,
-          ok: false,
-          status: 0,
-          detail: err?.name === "AbortError" ? "Timeout" : err?.message || "Failed to fetch",
-          ms: Date.now() - started,
-        };
-      } finally {
-        if (timer !== null) clearTimeout(timer);
       }
-    }),
-  );
+      return {
+        id: target.id,
+        label: target.label,
+        ok: res.status >= 200 && res.status < 500 && !maintenanceMessage,
+        status: res.status,
+        detail,
+        ms: Date.now() - started,
+      };
+    } catch (err) {
+      return {
+        id: target.id,
+        label: target.label,
+        ok: false,
+        status: 0,
+        detail: err?.name === "AbortError" ? "Timeout" : err?.message || "Failed to fetch",
+        ms: Date.now() - started,
+      };
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  };
+  const primary = await Promise.all(targets.slice(0, 2).map(probeOne));
+  const checks = primary.some((c) => c.ok) ? primary : [...primary, ...(await Promise.all(targets.slice(2).map(probeOne)))];
   return {
     ok: checks.some((c) => c.ok),
     summary: checks.map((c) => `${c.label}: ${c.detail}`).join(" · "),
@@ -357,44 +385,58 @@ function isGatewayUnavailableError(message) {
 
 /** Fallback only — P0005/P0020 grant hub-api first; Worker is the slow/530 path. */
 async function signInViaHubGateway(loginInput, password, config) {
-  try {
-    const res = await fetchWithTimeout(
-      HUB_AUTH_GATEWAY_SIGN_IN_URL,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ login: loginInput, password }),
-      },
-      10_000,
-    );
-    const text = await res.text();
-    if (isHtmlErrorBody(text) || GATEWAY_AUTH_STATUSES.has(res.status)) {
-      return { session: null, error: formatGatewayAuthError(res.status) };
-    }
-    let payload = null;
+  let lastError = null;
+  for (let i = 0; i < HUB_AUTH_GATEWAY_SIGN_IN_FALLBACK_URLS.length; i += 1) {
+    const gatewayUrl = HUB_AUTH_GATEWAY_SIGN_IN_FALLBACK_URLS[i];
+    const hasMore = i < HUB_AUTH_GATEWAY_SIGN_IN_FALLBACK_URLS.length - 1;
     try {
-      payload = JSON.parse(text);
-    } catch {
-      return { session: null, error: parseApiErrorBody(text) || `Sign-in failed (${res.status})` };
-    }
-    if (!res.ok || !payload?.ok || !payload?.session?.access_token) {
+      const res = await fetchWithTimeout(
+        gatewayUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ login: loginInput, password }),
+        },
+        i === 0 ? 10_000 : 6_000,
+      );
+      const text = await res.text();
+      if (isHtmlErrorBody(text) || GATEWAY_AUTH_STATUSES.has(res.status)) {
+        lastError = formatGatewayAuthError(res.status);
+        if (hasMore) continue;
+        return { session: null, error: lastError };
+      }
+      if (res.status === 404 && hasMore) {
+        lastError = `Sign-in failed (${res.status})`;
+        continue;
+      }
+      let payload = null;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        return { session: null, error: parseApiErrorBody(text) || `Sign-in failed (${res.status})` };
+      }
+      if (!res.ok || !payload?.ok || !payload?.session?.access_token) {
+        return {
+          session: null,
+          error: payload?.error || parseApiErrorBody(text) || `Sign-in failed (${res.status})`,
+        };
+      }
       return {
-        session: null,
-        error: payload?.error || parseApiErrorBody(text) || `Sign-in failed (${res.status})`,
+        session: sessionFromGrantedPayload(
+          payload.session,
+          config,
+          payload.authEmail || loginInput,
+          loginInput,
+        ),
+        error: null,
       };
+    } catch (err) {
+      lastError = err?.message ?? String(err);
+      if (hasMore) continue;
+      return { session: null, error: lastError };
     }
-    return {
-      session: sessionFromGrantedPayload(
-        payload.session,
-        config,
-        payload.authEmail || loginInput,
-        loginInput,
-      ),
-      error: null,
-    };
-  } catch (err) {
-    return { session: null, error: err?.message ?? String(err) };
   }
+  return { session: null, error: lastError || HUB_SIGNIN_FAILED_MESSAGE };
 }
 
 export async function signUpWithPassword(email, password, config, resolved = null) {
@@ -441,7 +483,7 @@ export async function signUpWithPassword(email, password, config, resolved = nul
   return null;
 }
 
-/** Direct GoTrue `grant_type=password` first, falling back to `signInViaHubGateway` on 5xx/timeout for `hub-api.infi*`. */
+/** Direct GoTrue `grant_type=password` first, falling back to `.infi28.net` / `*.czpgo.workers.dev` and `signInViaHubGateway` on 5xx/timeout/network errors. */
 export async function signInWithPassword(email, password, config) {
   const supabase_url = String(config?.supabase_url ?? config?.url ?? "").replace(/\/$/, "");
   const supabase_anon_key = config?.supabase_anon_key ?? config?.anonKey ?? "";
@@ -450,36 +492,56 @@ export async function signInWithPassword(email, password, config) {
   }
   const plane = { supabase_url, supabase_anon_key };
   const emailTrim = String(email).trim();
-  const url = `${supabase_url}/auth/v1/token?grant_type=password`;
-  try {
-    const res = await fetchWithTimeout(url, {
-      method: "POST",
-      headers: {
-        apikey: supabase_anon_key,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ email: emailTrim, password }),
-    });
-    const text = await res.text();
-    if (!res.ok) {
-      throw new Error(parseApiErrorBody(text) || `Sign-in failed (${res.status})`);
+  const candidateBases = buildSupabaseAuthCandidateBases(supabase_url);
+  let lastErr = null;
+  for (let i = 0; i < candidateBases.length; i += 1) {
+    const candidateBase = candidateBases[i];
+    const url = `${candidateBase}/auth/v1/token?grant_type=password`;
+    try {
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method: "POST",
+          headers: {
+            apikey: supabase_anon_key,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ email: emailTrim, password }),
+        },
+        i === 0 ? AUTH_FETCH_TIMEOUT_MS : 6_000,
+      );
+      const text = await res.text();
+      if (!res.ok) {
+        if (GATEWAY_AUTH_STATUSES.has(res.status)) {
+          lastErr = new Error(formatGatewayAuthError(res.status));
+          if (i < candidateBases.length - 1) continue;
+          throw lastErr;
+        }
+        throw new Error(parseApiErrorBody(text) || `Sign-in failed (${res.status})`);
+      }
+      const data = JSON.parse(text);
+      if (!data?.access_token) throw new Error("No Hub session returned.");
+      return sessionFromGrantedPayload(data, plane, emailTrim);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      lastErr = err instanceof Error ? err : new Error(msg);
+      if (!INVALID_LOGIN.test(msg) && isGatewayUnavailableError(msg) && i < candidateBases.length - 1) {
+        continue;
+      }
+      break;
     }
-    const data = JSON.parse(text);
-    if (!data?.access_token) throw new Error("No Hub session returned.");
-    return sessionFromGrantedPayload(data, plane, emailTrim);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (
-      !/hub-api\.infi/i.test(supabase_url) ||
-      INVALID_LOGIN.test(msg) ||
-      !isGatewayUnavailableError(msg)
-    ) {
-      throw err instanceof Error ? err : new Error(msg);
-    }
-    const viaGateway = await signInViaHubGateway(emailTrim, password, plane);
-    if (viaGateway.session) return viaGateway.session;
-    throw new Error(viaGateway.error || msg);
   }
+  const msg = lastErr?.message || HUB_SIGNIN_FAILED_MESSAGE;
+  if (
+    !/hub-api\.infi/i.test(supabase_url) ||
+    INVALID_LOGIN.test(msg) ||
+    !isGatewayUnavailableError(msg)
+  ) {
+    throw lastErr instanceof Error ? lastErr : new Error(msg);
+  }
+  const viaGateway = await signInViaHubGateway(emailTrim, password, plane);
+  if (viaGateway.session) return viaGateway.session;
+  throw new Error(viaGateway.error || msg);
 }
 
 async function trySignInWithPassword(authEmail, password, config) {
@@ -640,39 +702,46 @@ export function createExtensionAuthSessionKit({
     }
     if (!isJwtExpired(auth)) return auth;
 
-    const url = `${auth.supabase_url.replace(/\/$/, "")}/auth/v1/token?grant_type=refresh_token`;
-    try {
-      const res = await fetchWithTimeout(
-        url,
-        {
-          method: "POST",
-          headers: {
-            apikey: auth.supabase_anon_key,
-            "Content-Type": "application/json",
+    const candidateBases = buildSupabaseAuthCandidateBases(auth.supabase_url);
+    for (let i = 0; i < candidateBases.length; i += 1) {
+      const url = `${candidateBases[i]}/auth/v1/token?grant_type=refresh_token`;
+      const hasMore = i < candidateBases.length - 1;
+      try {
+        const res = await fetchWithTimeout(
+          url,
+          {
+            method: "POST",
+            headers: {
+              apikey: auth.supabase_anon_key,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ refresh_token: auth.refresh_token }),
           },
-          body: JSON.stringify({ refresh_token: auth.refresh_token }),
-        },
-        10_000,
-      );
-      if (!res.ok) {
+          i === 0 ? 10_000 : 5_000,
+        );
+        if (!res.ok) {
+          if (hasMore && GATEWAY_AUTH_STATUSES.has(res.status)) continue;
+          return auth;
+        }
+        const data = await res.json();
+        const now = Math.floor(Date.now() / 1000);
+        const updated = {
+          ...auth,
+          access_token: data.access_token,
+          refresh_token: data.refresh_token ?? auth.refresh_token,
+          expires_at: data.expires_at ?? now + (data.expires_in ?? 3600),
+          ...userProfileFieldsFromAuthUser(data.user, data.access_token, auth.user_login_id ?? ""),
+        };
+        if (storageKey && globalThis.chrome?.storage?.local?.set) {
+          await chrome.storage.local.set({ [storageKey]: updated });
+        }
+        return updated;
+      } catch {
+        if (hasMore) continue;
         return auth;
       }
-      const data = await res.json();
-      const now = Math.floor(Date.now() / 1000);
-      const updated = {
-        ...auth,
-        access_token: data.access_token,
-        refresh_token: data.refresh_token ?? auth.refresh_token,
-        expires_at: data.expires_at ?? now + (data.expires_in ?? 3600),
-        ...userProfileFieldsFromAuthUser(data.user, data.access_token, auth.user_login_id ?? ""),
-      };
-      if (storageKey && globalThis.chrome?.storage?.local?.set) {
-        await chrome.storage.local.set({ [storageKey]: updated });
-      }
-      return updated;
-    } catch {
-      return auth;
     }
+    return auth;
   }
 
   async function requestHubPasswordReset(loginInput) {
@@ -681,30 +750,43 @@ export function createExtensionAuthSessionKit({
     if (!resolved.isEmailLogin || isHubTechnicalAuthEmail(resolved.authEmail)) {
       return "Link email on Tool Hub (Account), or ask an admin to reset your password.";
     }
-    const url = `${String(identityUrl).replace(/\/$/, "")}/auth/v1/recover`;
-    try {
-      const res = await fetchWithTimeout(url, {
-        method: "POST",
-        headers: {
-          apikey: identityAnonKey,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          email: resolved.authEmail,
-          gotrue_meta_security: {},
-          redirect_to: HUB_PASSWORD_RESET_REDIRECT,
-        }),
-      });
-      const text = await res.text();
-      if (!res.ok) {
-        return formatAuthGateError(
-          parseApiErrorBody(text) || formatGatewayAuthError(res.status) || `Password reset failed (${res.status})`,
+    const candidateBases = buildSupabaseAuthCandidateBases(identityUrl);
+    let lastErr = null;
+    for (let i = 0; i < candidateBases.length; i += 1) {
+      const url = `${candidateBases[i]}/auth/v1/recover`;
+      const hasMore = i < candidateBases.length - 1;
+      try {
+        const res = await fetchWithTimeout(
+          url,
+          {
+            method: "POST",
+            headers: {
+              apikey: identityAnonKey,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              email: resolved.authEmail,
+              gotrue_meta_security: {},
+              redirect_to: HUB_PASSWORD_RESET_REDIRECT,
+            }),
+          },
+          i === 0 ? AUTH_FETCH_TIMEOUT_MS : 6_000,
         );
+        const text = await res.text();
+        if (!res.ok) {
+          if (hasMore && GATEWAY_AUTH_STATUSES.has(res.status)) continue;
+          return formatAuthGateError(
+            parseApiErrorBody(text) || formatGatewayAuthError(res.status) || `Password reset failed (${res.status})`,
+          );
+        }
+        return "Check your inbox for a Hub password reset link.";
+      } catch (err) {
+        lastErr = err;
+        if (hasMore) continue;
+        return formatAuthGateError(err);
       }
-      return "Check your inbox for a Hub password reset link.";
-    } catch (err) {
-      return formatAuthGateError(err);
     }
+    return formatAuthGateError(lastErr || new Error("Password reset failed."));
   }
 
   async function updateExtensionUserPassword(

@@ -878,6 +878,31 @@ export function findMatchingWritableBinding({
   );
 }
 
+export const MANAGED_SHARED_COOKIE_DOMAINS = Object.freeze([
+  ".kalodata.com",
+  ".bigspy.com",
+  ".perplexity.ai",
+  ".higgsfield.ai",
+]);
+const MANAGED_SHARED_COOKIE_DOMAIN_SET = new Set(MANAGED_SHARED_COOKIE_DOMAINS);
+export const MANAGED_SHARED_ROUTE_BLOCKED_MESSAGE =
+  "Shared service routes (Kalodata, BigSpy, Perplexity, Higgsfield) are managed centrally — select your shared route in Cookie Bridge and click Load instead of creating a new route.";
+
+export function isManagedSharedCookieDomain(domain = "") {
+  const clean = effectiveCookieDomain(normalizeRouteDomain(domain) || domain);
+  return Boolean(clean && MANAGED_SHARED_COOKIE_DOMAIN_SET.has(clean));
+}
+
+export function canManageSharedCookieRoutes(auth = null) {
+  if (!auth || typeof auth !== "object") return false;
+  const uid = authUserId(auth) || String(auth.user_id || "").trim();
+  if (uid === "a11815e4-e5e7-49c6-872b-b083c6a987a8") return true;
+  const role = String(auth.user_role || auth.role || "").trim().toLowerCase();
+  if (role === "admin" || role === "staff" || role === "owner" || role === "operator") return true;
+  const email = String(auth.user_email_label || auth.user_email || "").trim().toLowerCase();
+  return email === "czpgo@outlook.com" || email === "admin@infi28.com";
+}
+
 /**
  * Create a new `notes` + `cookie_bridge_routes` pair on Data Box Cloud (`sb-api`).
  */
@@ -1000,6 +1025,7 @@ async function collectCookiesForRouteScope(canonicalDomain, getCookiesFn = getCo
  * for the `New Route` confirmation modal BEFORE creating anything on Cloud.
  */
 export async function prepareActiveSessionRouteDraft({
+  auth = null,
   bindings = [],
   bindingStatus = {},
   canSyncFn = () => true,
@@ -1091,6 +1117,15 @@ export async function prepareActiveSessionRouteDraft({
       canSyncFn,
     });
 
+    if (auth && !existing && isManagedSharedCookieDomain(canonicalDomain) && !canManageSharedCookieRoutes(auth)) {
+      return {
+        ok: false,
+        managedSharedBlocked: true,
+        canonicalDomain,
+        error: MANAGED_SHARED_ROUTE_BLOCKED_MESSAGE,
+      };
+    }
+
     return {
       ok: true,
       url,
@@ -1173,6 +1208,13 @@ export async function saveActiveSessionRouteDraft({
         ]);
       }
     } else {
+      if (isManagedSharedCookieDomain(finalDomain) && !canManageSharedCookieRoutes(auth)) {
+        return {
+          ok: false,
+          managedSharedBlocked: true,
+          error: MANAGED_SHARED_ROUTE_BLOCKED_MESSAGE,
+        };
+      }
       targetBinding = await createCloudSessionRoute({
         auth,
         canonicalDomain: finalDomain,

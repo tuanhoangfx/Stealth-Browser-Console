@@ -2463,7 +2463,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg?.type === "CHECK_HOT_RELOAD") {
-    checkAndHotReloadFromStealthConsole(true)
+    checkAndHotReloadFromStealthConsole(true, { explicitNonceReload: Boolean(msg.explicit) })
       .then((r) => sendResponse(r))
       .catch((e) => sendResponse({ ok: false, error: String(e) }));
     return true;
@@ -2562,7 +2562,7 @@ function compareSemver(a, b) {
   return 0;
 }
 
-async function checkAndHotReloadFromStealthConsole(force = false) {
+async function checkAndHotReloadFromStealthConsole(force = false, { explicitNonceReload = false } = {}) {
   const now = Date.now();
   if (!force && now - lastHotReloadCheckAt < HOT_RELOAD_CHECK_MIN_MS) {
     return { ok: true, skipped: true };
@@ -2582,7 +2582,7 @@ async function checkAndHotReloadFromStealthConsole(force = false) {
     if (!res.ok) return { ok: false, status: res.status };
     const data = await res.json();
     const currentVersion = chrome.runtime.getManifest()?.version || "0.0.0";
-    const remoteReloadNonce = Number(data?.status?.reloadNonce || 0);
+    const remoteReloadNonce = Number(data?.status?.e0001ReloadNonce ?? data?.status?.reloadNonce ?? 0);
     const storedNonceRaw = await getLocal(STORAGE_RELOAD_NONCE, 0);
     const prevReloadNonce = Number(storedNonceRaw || 0);
     let nonceTriggered = false;
@@ -2590,6 +2590,7 @@ async function checkAndHotReloadFromStealthConsole(force = false) {
       if (prevReloadNonce === 0) {
         await chrome.storage.local.set({ [STORAGE_RELOAD_NONCE]: remoteReloadNonce });
       } else if (remoteReloadNonce > prevReloadNonce) {
+        await chrome.storage.local.set({ [STORAGE_RELOAD_NONCE]: remoteReloadNonce });
         nonceTriggered = true;
       }
     }
@@ -2607,8 +2608,10 @@ async function checkAndHotReloadFromStealthConsole(force = false) {
     for (const ver of candidates) {
       if (compareSemver(ver, newestRemote) > 0) newestRemote = ver;
     }
+    const versionUpgraded = compareSemver(newestRemote, currentVersion) > 0;
+    const shouldReload = versionUpgraded || (explicitNonceReload && nonceTriggered);
     if (
-      (nonceTriggered || compareSemver(newestRemote, currentVersion) > 0) &&
+      shouldReload &&
       activeLoadCookieLocks.size === 0 &&
       activeRuntimeOpsCount === 0
     ) {
@@ -2626,7 +2629,7 @@ async function checkAndHotReloadFromStealthConsole(force = false) {
       return {
         ok: true,
         reloading: true,
-        reason: nonceTriggered ? "reload-signal" : "version-bump",
+        reason: versionUpgraded ? "version-bump" : "reload-signal",
         from: currentVersion,
         to: newestRemote,
       };

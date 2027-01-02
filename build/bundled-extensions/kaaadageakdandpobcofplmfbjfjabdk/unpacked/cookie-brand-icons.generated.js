@@ -6715,6 +6715,366 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
     }
   },
   {
+    "label": "Resend",
+    "match": "(^|\\.)resend\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/resend.png",
+      "extensionSrc": "assets/brand-icons/resend.png"
+    }
+  },
+  {
+    "label": "Airwallex",
+    "match": "(^|\\.)airwallex\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/airwallex.png",
+      "extensionSrc": "assets/brand-icons/airwallex.png"
+    }
+  },
+  {
+    "label": "2Checkout",
+    "match": "(^|\\.)2checkout\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/2checkout.png",
+      "extensionSrc": "assets/brand-icons/2checkout.png"
+    }
+  },
+  {
+    "label": "IPRoyal",
+    "match": "(^|\\.)iproyal\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/iproyal.png",
+      "extensionSrc": "assets/brand-icons/iproyal.png"
+    }
+  },
+  {
+    "label": "Bizfly Cloud",
+    "match": "(^|\\.)bizflycloud\\.vn$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/bizfly-cloud.png",
+      "extensionSrc": "assets/brand-icons/bizfly-cloud.png"
+    }
+  },
+  {
+    "label": "TopProxy",
+    "match": "(^|\\.)topproxy\\.vn$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/topproxy.png",
+      "extensionSrc": "assets/brand-icons/topproxy.png"
+    }
+  },
+  {
+    "label": "Investing.com",
+    "match": "(^|\\.)investing\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/investing.png",
+      "extensionSrc": "assets/brand-icons/investing.png"
+    }
+  },
+  {
+    "label": "Social Blade",
+    "match": "(^|\\.)socialblade\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/social-blade.png",
+      "extensionSrc": "assets/brand-icons/social-blade.png"
+    }
+  },
+  {
+    "label": "Razer",
+    "match": "(^|\\.)razer\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/razer.png",
+      "extensionSrc": "assets/brand-icons/razer.png"
+    }
+  },
+  {
+    "label": "Webmoney",
+    "match": "(^|\\.)wmtransfer\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/webmoney.png",
+      "extensionSrc": "assets/brand-icons/webmoney.png"
+    }
+  },
+  {
+    "label": "Splashtop",
+    "match": "(^|\\.)splashtop\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/splashtop.png",
+      "extensionSrc": "assets/brand-icons/splashtop.png"
+    }
+  },
+  {
+    "label": "UGphone",
+    "match": "(^|\\.)ugphone\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/ugphone.png",
+      "extensionSrc": "assets/brand-icons/ugphone.png"
+    }
+  },
+  {
+    "label": "MultCloud",
+    "match": "(^|\\.)multcloud\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/multcloud.png",
+      "extensionSrc": "assets/brand-icons/multcloud.png"
+    }
+  },
+  {
+    "label": "Myspace",
+    "match": "(^|\\.)myspace\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/myspace.png",
+      "extensionSrc": "assets/brand-icons/myspace.png"
+    }
+  },
+  {
+    "label": "FastStone",
+    "match": "(^|\\.)faststone\\.org$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/faststone.png",
+      "extensionSrc": "assets/brand-icons/faststone.png"
+    }
+  },
+  {
+    "label": "Howkteam",
+    "match": "(^|\\.)howkteam\\.vn$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/howkteam.png",
+      "extensionSrc": "assets/brand-icons/howkteam.png"
+    }
+  },
+  {
+    "label": "MMO4ME",
+    "match": "(^|\\.)mmo4me\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/mmo4me.png",
+      "extensionSrc": "assets/brand-icons/mmo4me.png"
+    }
+  },
+  {
+    "label": "NganLuong",
+    "match": "(^|\\.)nganluong\\.vn$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/nganluong.png",
+      "extensionSrc": "assets/brand-icons/nganluong.png"
+    }
+  },
+  {
+    "label": "Rawpixel",
+    "match": "(^|\\.)rawpixel\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/rawpixel.png",
+      "extensionSrc": "assets/brand-icons/rawpixel.png"
+    }
+  },
+  {
+    "label": "Pxhere",
+    "match": "(^|\\.)pxhere\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/pxhere.png",
+      "extensionSrc": "assets/brand-icons/pxhere.png"
+    }
+  },
+  {
+    "label": "Wallhaven",
+    "match": "(^|\\.)wallhaven\\.cc$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/wallhaven.png",
+      "extensionSrc": "assets/brand-icons/wallhaven.png"
+    }
+  },
+  {
+    "label": "Zenflowchart",
+    "match": "(^|\\.)zenflowchart\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/zenflowchart.png",
+      "extensionSrc": "assets/brand-icons/zenflowchart.png"
+    }
+  },
+  {
+    "label": "OP.GG",
+    "match": "(^|\\.)op\\.gg$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/opgg.png",
+      "extensionSrc": "assets/brand-icons/opgg.png"
+    }
+  },
+  {
+    "label": "HFM",
+    "match": "(^|\\.)hfm\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/hfm.png",
+      "extensionSrc": "assets/brand-icons/hfm.png"
+    }
+  },
+  {
+    "label": "TMGM",
+    "match": "(^|\\.)tmgm\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/tmgm.png",
+      "extensionSrc": "assets/brand-icons/tmgm.png"
+    }
+  },
+  {
+    "label": "FBS",
+    "match": "(^|\\.)fbs\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/fbs.png",
+      "extensionSrc": "assets/brand-icons/fbs.png"
+    }
+  },
+  {
+    "label": "Popads",
+    "match": "(^|\\.)popads\\.net$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/popads.png",
+      "extensionSrc": "assets/brand-icons/popads.png"
+    }
+  },
+  {
+    "label": "Manycam",
+    "match": "(^|\\.)manycam\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/manycam.png",
+      "extensionSrc": "assets/brand-icons/manycam.png"
+    }
+  },
+  {
+    "label": "Shophunter",
+    "match": "(^|\\.)shophunter\\.io$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/shophunter.png",
+      "extensionSrc": "assets/brand-icons/shophunter.png"
+    }
+  },
+  {
+    "label": "Shipito",
+    "match": "(^|\\.)shipito\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/shipito.png",
+      "extensionSrc": "assets/brand-icons/shipito.png"
+    }
+  },
+  {
+    "label": "OmoCaptcha",
+    "match": "(^|\\.)omocaptcha\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/omocaptcha.png",
+      "extensionSrc": "assets/brand-icons/omocaptcha.png"
+    }
+  },
+  {
+    "label": "Swapface",
+    "match": "(^|\\.)swapface\\.org$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/swapface.png",
+      "extensionSrc": "assets/brand-icons/swapface.png"
+    }
+  },
+  {
+    "label": "SMIT",
+    "match": "(^|\\.)smit\\.vn$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/smit.png",
+      "extensionSrc": "assets/brand-icons/smit.png"
+    }
+  },
+  {
+    "label": "VietPN",
+    "match": "(^|\\.)vietpn\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/vietpn.png",
+      "extensionSrc": "assets/brand-icons/vietpn.png"
+    }
+  },
+  {
+    "label": "dongvanfb.net",
+    "match": "(^|\\.)dongvanfb\\.net$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/dongvanfb.png",
+      "extensionSrc": "assets/brand-icons/dongvanfb.png"
+    }
+  },
+  {
+    "label": "genfarmer.com",
+    "match": "(^|\\.)genfarmer\\.com$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/genfarmer.png",
+      "extensionSrc": "assets/brand-icons/genfarmer.png"
+    }
+  },
+  {
+    "label": "okko.tv",
+    "match": "(^|\\.)okko\\.tv$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/okko-tv.png",
+      "extensionSrc": "assets/brand-icons/okko-tv.png"
+    }
+  },
+  {
+    "label": "Rentcode",
+    "match": "(^|\\.)rentcode\\.co$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/rentcode.png",
+      "extensionSrc": "assets/brand-icons/rentcode.png"
+    }
+  },
+  {
+    "label": "Adflex",
+    "match": "(^|\\.)adflex\\.vn$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/adflex.png",
+      "extensionSrc": "assets/brand-icons/adflex.png"
+    }
+  },
+  {
+    "label": "Smax AI",
+    "match": "(^|\\.)smax\\.ai$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/smax-ai.png",
+      "extensionSrc": "assets/brand-icons/smax-ai.png"
+    }
+  },
+  {
     "label": "Docker",
     "match": "docker",
     "source": {
@@ -6752,7 +7112,7 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
   },
   {
     "label": "Proxy",
-    "match": "^proxy\\b|\\bproxy\\b",
+    "match": "^proxy\\b|\\bproxy\\b|dtproxy|2proxy|minproxy|proxyfb|zingproxy|proxyvnn",
     "source": {
       "type": "local",
       "webSrc": "/assets/brand-icons/proxy.png",
@@ -6838,6 +7198,132 @@ export const COOKIE_BRAND_ICON_REGISTRY = Object.freeze([
       "type": "local",
       "webSrc": "/assets/brand-icons/verify-info-us.png",
       "extensionSrc": "assets/brand-icons/verify-info-us.png"
+    }
+  },
+  {
+    "label": "Material",
+    "match": "^material$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/material.png",
+      "extensionSrc": "assets/brand-icons/material.png"
+    }
+  },
+  {
+    "label": "Partner",
+    "match": "^partner$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/partner.png",
+      "extensionSrc": "assets/brand-icons/partner.png"
+    }
+  },
+  {
+    "label": "Card",
+    "match": "^card$|^c-v-v$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/card.png",
+      "extensionSrc": "assets/brand-icons/card.png"
+    }
+  },
+  {
+    "label": "Bank",
+    "match": "^bank$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/bank.png",
+      "extensionSrc": "assets/brand-icons/bank.png"
+    }
+  },
+  {
+    "label": "SIM",
+    "match": "^sim$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/sim.png",
+      "extensionSrc": "assets/brand-icons/sim.png"
+    }
+  },
+  {
+    "label": "9Router",
+    "match": "\\b9router\\b",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/9router.png",
+      "extensionSrc": "assets/brand-icons/9router.png"
+    }
+  },
+  {
+    "label": "CRM",
+    "match": "^crm$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/crm.png",
+      "extensionSrc": "assets/brand-icons/crm.png"
+    }
+  },
+  {
+    "label": "Notepad",
+    "match": "^notepad$",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/notepad.png",
+      "extensionSrc": "assets/brand-icons/notepad.png"
+    }
+  },
+  {
+    "label": "Textsms.net",
+    "match": "textsms",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/textsms.png",
+      "extensionSrc": "assets/brand-icons/textsms.png"
+    }
+  },
+  {
+    "label": "iMindMap",
+    "match": "imindmap",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/imindmap.png",
+      "extensionSrc": "assets/brand-icons/imindmap.png"
+    }
+  },
+  {
+    "label": "Via / Clone Shop",
+    "match": "123muavia\\.com|accfb247\\.com|clonegiare\\.com|maxvia88\\.com|muabmvia\\.com|sellclone\\.net|sonclone\\.com|trieuclone\\.com|via2fa\\.vn|via902\\.vn|viaphi\\.com|viaxmdt\\.com|vlclone\\.com|vuavia\\.io|toolfb\\.vn|gmailvip\\.vn|jsnguyenlieu\\.com|nguyenlieummo\\.vn|nguyenlieutot\\.com|nhungoc\\.me|nladsgiare\\.com|selltainguyenmmo\\.com|ongtrum\\.pro|dotronghoa\\.shop|shop\\.xuanlich\\.com",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/via-shop.png",
+      "extensionSrc": "assets/brand-icons/via-shop.png"
+    }
+  },
+  {
+    "label": "SMM Panel",
+    "match": "247post\\.vn|buffsieutoc\\.shop|hhklikesub|hongtienmedia\\.com|like\\.vn|like68\\.vn|likesub123\\.com|smmo\\.vn|topmxh\\.vn|tuongtacmax\\.com|ads7979\\.com|\\bfffads\\b",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/smm-panel.png",
+      "extensionSrc": "assets/brand-icons/smm-panel.png"
+    }
+  },
+  {
+    "label": "OTP / Mail Pool",
+    "match": "\\binboxme\\b|kichhoat\\.net|selltoolmmo",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/otp-pool.png",
+      "extensionSrc": "assets/brand-icons/otp-pool.png"
+    }
+  },
+  {
+    "label": "MMO / Utility",
+    "match": "^thiendia$|^xamvn$|^checkerviet$|^w88$|^kucasino$|by\\.com\\.vn|active\\s*ph[ầa]n\\s*m[ềe]m|^cameyo|^datienich|^goprommo$|^gplus$|ios\\s*auto\\s*touch|^lution$|^mi\\s*home$|^pinggo$|^prismascribe$|sharegiare\\.xyz|shareprompt\\.net|^shipxanh$|^sorafy$|^thuetaikhoanbanquyen$|^unkeyapp$|visualviet\\.com|wawuji\\.com",
+    "source": {
+      "type": "local",
+      "webSrc": "/assets/brand-icons/mmo-tool.png",
+      "extensionSrc": "assets/brand-icons/mmo-tool.png"
     }
   }
 ]);

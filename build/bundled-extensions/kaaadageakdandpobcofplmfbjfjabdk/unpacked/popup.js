@@ -2583,6 +2583,7 @@ async function openNewRouteModalFromActiveSession() {
     }
 
     const draft = await prepareActiveSessionRouteDraft({
+      auth: { ...auth, user_role: auth.user_role || currentUserRole },
       bindings: lastBindings,
       bindingStatus: lastBindingStatus,
       canSyncFn: (b) => bindingRoleInfo(b).canSync,
@@ -2642,7 +2643,7 @@ async function runSubmitNewRouteModal(rawTitle, rawDomain) {
 
   try {
     const res = await saveActiveSessionRouteDraft({
-      auth: pendingNewRouteAuth,
+      auth: { ...pendingNewRouteAuth, user_role: pendingNewRouteAuth.user_role || currentUserRole },
       draft: pendingNewRouteDraft,
       noteTitleOverride: editedTitle,
       domainOverride: editedDomain,

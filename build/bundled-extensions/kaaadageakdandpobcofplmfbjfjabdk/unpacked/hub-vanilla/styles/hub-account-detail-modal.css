@@ -57,6 +57,46 @@
   max-height: min(var(--hub-modal-max-h), var(--hub-modal-max-vh));
 }
 
+/* Read-only ADM Detail modal wrapper — block edits/actions while preserving copy controls (SSOT). */
+.hub-adm-read-only-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  min-inline-size: 0;
+}
+
+.hub-adm-read-only-fieldset :is(
+  .hub-adm-click-edit,
+  .hub-adm-click-filter__trigger,
+  .hub-adm-click-date,
+  .hub-adm-click-edit__input,
+  .hub-adm-click-edit__textarea,
+  .hub-adm-note-line-trigger,
+  textarea.hub-adm-note-textarea,
+  input.field,
+  select.field,
+  button:not(.hub-directory-copy-wrap):not(.twofa-copy-control-wrap):not(.hub-copy-badge):not(.hub-adm-copy-value-badge):not(.hub-directory-metric-badge):not([aria-label^="Copy"])
+) {
+  pointer-events: none;
+  cursor: default;
+}
+
+.hub-adm-read-only-fieldset :is(
+  .hub-directory-copy-wrap,
+  .twofa-copy-control-wrap,
+  .hub-copy-badge,
+  .hub-adm-copy-value-badge,
+  .hub-directory-metric-badge,
+  button[aria-label^="Copy"]
+) {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
 /* Layout 3 + XL Workspace (`size="xl"`): ~+20% viewport height + balanced TOC/rail proportions. */
 .modal-shell.hub-tool-detail-modal.hub-account-detail-modal.hub-tool-detail-modal--xl {
   --hub-modal-max-h: 922px;
@@ -1996,4 +2036,28 @@
 .hub-adm-note-textarea--searching::selection {
   color: transparent;
   background: rgba(129, 140, 248, 0.45);
+}
+
+@keyframes hubAdmFocusPulse {
+  0% {
+    box-shadow:
+      0 0 0 1px rgba(56, 189, 248, 0.85),
+      0 0 0 4px rgba(56, 189, 248, 0.28);
+    background-color: rgba(56, 189, 248, 0.14);
+  }
+  65% {
+    box-shadow:
+      0 0 0 1px rgba(56, 189, 248, 0.55),
+      0 0 0 2px rgba(56, 189, 248, 0.16);
+    background-color: rgba(56, 189, 248, 0.08);
+  }
+  100% {
+    box-shadow: none;
+    background-color: transparent;
+  }
+}
+
+.hub-adm-inline-field--focus-pulse {
+  border-radius: 0.45rem;
+  animation: hubAdmFocusPulse 2s ease-out 1;
 }
